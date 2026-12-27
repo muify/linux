@@ -1,0 +1,319 @@
+import path from 'node:path';
+import type {
+  LibraryData,
+  LibraryFolder,
+  PersistedPlaybackState,
+  PlaylistsData,
+  QueueEntry,
+  RecentItem,
+  RepeatMode,
+  Settings,
+  Track
+} from '../shared/types';
+import { MAX_PLAYLIST_DESCRIPTION, MAX_PLAYLIST_NAME, MAX_PLAYLISTS, MAX_PLAYLIST_TRACKS } from '../shared/playlists';
+import { defaultSettings, emptyLibrary, emptyPlaylists } from '../shared/types';
+import type { SettingsPatch } from '../shared/api';
+
+export class ValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ValidationError';
+  }
+}
+
+const TRACK_ID_RE = /^t_[a-f0-9]{16}$/;
+const PLAYLIST_ID_RE = /^[A-Za-z0-9_-]{6,64}$/;
+const COVER_ID_RE = /^[a-f0-9]{24,64}\.(jpg|jpeg|png|webp|gif)$/;
+
+export function isValidTrackId(value: unknown): value is string {
+  return typeof value === 'string' && TRACK_ID_RE.test(value);
+}
+
+export function isValidCoverId(value: unknown): value is string {
+  return typeof value === 'string' && COVER_ID_RE.test(value);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function finiteNumber(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function nonNegativeInt(value: unknown): number | null {
+  const num = finiteNumber(value);
+  if (num === null || num < 0) return null;
+  return Math.trunc(num);
+}
+
+function positiveIntOrNull(value: unknown): number | null {
+  const num = finiteNumber(value);
+  if (num === null || num <= 0) return null;
+  return Math.trunc(num);
+}
+
+function stringOr(value: unknown, fallback: string, maxLength = 500): string {
+  if (typeof value !== 'string') return fallback;
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return fallback;
+  return trimmed.slice(0, maxLength);
+}
+
+/** True when `child` is the same as, or nested inside, `parent`. */
+export function isPathInside(child: string, parent: string): boolean {
+  const rel = path.relative(path.resolve(parent), path.resolve(child));
+  if (rel === '') return true;
+  return !rel.startsWith('..') && !path.isAbsolute(rel);
+}
+
+// ---------------------------------------------------------------------------
+// Library
+// ---------------------------------------------------------------------------
+
+export function sanitizeTrack(raw: unknown): Track | null {
+  if (!isRecord(raw)) return null;
+  if (!isValidTrackId(raw.id)) return null;
+  if (typeof raw.path !== 'string' || raw.path.length === 0 || raw.path.length > 4096) return null;
+  if (!path.isAbsolute(raw.path)) return null;
+  const now = Date.now();
+  const coverId = isValidCoverId(raw.coverId) ? raw.coverId : null;
+  return {
+    id: raw.id,
+    path: path.normalize(raw.path),
+    title: stringOr(raw.title, 'Unknown Title'),
+    artist: stringOr(raw.artist, 'Unknown Artist'),
+    album: stringOr(raw.album, 'Unknown Album'),
+    albumArtist: stringOr(raw.albumArtist, 'Unknown Artist'),
+    trackNumber: positiveIntOrNull(raw.trackNumber),
+    discNumber: positiveIntOrNull(raw.discNumber),
+    year: positiveIntOrNull(raw.year) ?? (positiveIntOrNull(raw.year) === null ? null : null),
+    genre: typeof raw.genre === 'string' && raw.genre.trim().length > 0 ? raw.genre.trim().slice(0, 200) : null,
+    durationMs: nonNegativeInt(raw.durationMs) ?? 0,
+    coverId,
+    format: stringOr(raw.format, 'Audio', 60),
+    bitrate: positiveIntOrNull(raw.bitrate),
+    sampleRate: positiveIntOrNull(raw.sampleRate),
+    lyrics: typeof raw.lyrics === 'string' && raw.lyrics.length > 0 ? raw.lyrics.slice(0, 200000) : null,
+    size: nonNegativeInt(raw.size) ?? 0,
+    mtimeMs: finiteNumber(raw.mtimeMs) ?? 0,
+    addedAt: finiteNumber(raw.addedAt) ?? now,
+    updatedAt: finiteNumber(raw.updatedAt) ?? now
+  };
+}
+
+export function sanitizeLibraryData(raw: unknown): LibraryData | null {
+  if (!isRecord(raw)) return null;
+  if (raw.version !== 1) return null;
+  if (!Array.isArray(raw.folders)) return null;
+  if (!isRecord(raw.tracks)) return null;
+  const folders: LibraryFolder[] = [];
+  const seenFolders = new Set<string>();
+  for (const item of raw.folders) {
+    if (!isRecord(item) || typeof item.path !== 'string' || !path.isAbsolute(item.path)) continue;
+    const folderPath = path.resolve(item.path);
+    if (seenFolders.has(folderPath)) continue;
+    seenFolders.add(folderPath);
+    folders.push({
+      path: folderPath,
+      addedAt: finiteNumber(item.addedAt) ?? Date.now(),
+      lastScanAt: finiteNumber(item.lastScanAt) ?? null
+    });
+    if (folders.length >= 64) break;
+  }
+  const tracks: Record<string, Track> = {};
+  for (const [key, value] of Object.entries(raw.tracks)) {
+    const track = sanitizeTrack(value);
+    if (track && track.id === key) tracks[key] = track;
+  }
+  return {
+    version: 1,
+    folders,
+    tracks,
+    lastScanAt: finiteNumber(raw.lastScanAt) ?? null
+  };
+}
+
+export function loadLibraryData(raw: unknown): LibraryData {
+  return sanitizeLibraryData(raw) ?? emptyLibrary();
+}
+
+// ---------------------------------------------------------------------------
+// Playlists
+// ---------------------------------------------------------------------------
+
+/**
+ * Strict validation for playlists received over IPC. Throws ValidationError
+ * with a human-readable message; returns a clean copy containing only known
+ * fields.
+ */
+export function sanitizePlaylistsForSave(raw: unknown): PlaylistsData {
+  if (!isRecord(raw)) throw new ValidationError('Playlists payload must be an object.');
+  if (raw.version !== 1) throw new ValidationError('Unsupported playlists version.');
+  if (!Array.isArray(raw.likedTrackIds)) throw new ValidationError('likedTrackIds must be an array.');
+  if (!Array.isArray(raw.playlists)) throw new ValidationError('playlists must be an array.');
+  if (raw.likedTrackIds.length > MAX_PLAYLIST_TRACKS) throw new ValidationError('Too many liked songs.');
+  if (raw.playlists.length > MAX_PLAYLISTS) throw new ValidationError('Too many playlists.');
+  const likedSeen = new Set<string>();
+  const likedTrackIds: string[] = [];
+  for (const id of raw.likedTrackIds) {
+    if (!isValidTrackId(id)) throw new ValidationError('Invalid track id in liked songs.');
+    if (!likedSeen.has(id)) {
+      likedSeen.add(id);
+      likedTrackIds.push(id);
+    }
+  }
+  const playlistIds = new Set<string>();
+  const playlists = raw.playlists.map((entry, index) => {
+    if (!isRecord(entry)) throw new ValidationError(`Playlist ${index + 1} is invalid.`);
+    if (typeof entry.id !== 'string' || !PLAYLIST_ID_RE.test(entry.id)) {
+      throw new ValidationError(`Playlist ${index + 1} has an invalid id.`);
+    }
+    if (playlistIds.has(entry.id)) throw new ValidationError('Duplicate playlist id.');
+    playlistIds.add(entry.id);
+    if (typeof entry.name !== 'string') throw new ValidationError('Playlist name must be a string.');
+    const name = entry.name.replace(/\s+/g, ' ').trim();
+    if (name.length === 0 || name.length > MAX_PLAYLIST_NAME) throw new ValidationError('Invalid playlist name.');
+    if (typeof entry.description !== 'string') throw new ValidationError('Playlist description must be a string.');
+    const description = entry.description.trim();
+    if (description.length > MAX_PLAYLIST_DESCRIPTION) throw new ValidationError('Playlist description is too long.');
+    if (!Array.isArray(entry.trackIds) || entry.trackIds.length > MAX_PLAYLIST_TRACKS) {
+      throw new ValidationError('Invalid playlist track list.');
+    }
+    const seen = new Set<string>();
+    const trackIds: string[] = [];
+    for (const trackId of entry.trackIds) {
+      if (!isValidTrackId(trackId)) throw new ValidationError('Invalid track id in playlist.');
+      if (!seen.has(trackId)) {
+        seen.add(trackId);
+        trackIds.push(trackId);
+      }
+    }
+    const now = Date.now();
+    const createdAt = finiteNumber(entry.createdAt) ?? now;
+    const updatedAt = finiteNumber(entry.updatedAt) ?? createdAt;
+    return { id: entry.id, name, description, trackIds, createdAt, updatedAt };
+  });
+  return {
+    version: 1,
+    likedTrackIds,
+    likedUpdatedAt: finiteNumber(raw.likedUpdatedAt) ?? 0,
+    playlists
+  };
+}
+
+export function loadPlaylistsData(raw: unknown): PlaylistsData {
+  try {
+    return sanitizePlaylistsForSave(raw);
+  } catch {
+    return emptyPlaylists();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Settings
+// ---------------------------------------------------------------------------
+
+export function sanitizeSettingsForLoad(raw: unknown): Settings | null {
+  if (!isRecord(raw) || raw.version !== 1) return null;
+  if (typeof raw.autoCheckUpdates !== 'boolean') return null;
+  const lastCheck =
+    raw.lastUpdateCheckAt === null || raw.lastUpdateCheckAt === undefined
+      ? null
+      : finiteNumber(raw.lastUpdateCheckAt);
+  return { version: 1, autoCheckUpdates: raw.autoCheckUpdates, lastUpdateCheckAt: lastCheck };
+}
+
+export function loadSettingsData(raw: unknown): Settings {
+  return sanitizeSettingsForLoad(raw) ?? defaultSettings();
+}
+
+export function sanitizeSettingsPatch(raw: unknown): SettingsPatch {
+  if (!isRecord(raw) || typeof raw.autoCheckUpdates !== 'boolean') {
+    throw new ValidationError('autoCheckUpdates must be a boolean.');
+  }
+  return { autoCheckUpdates: raw.autoCheckUpdates };
+}
+
+// ---------------------------------------------------------------------------
+// Playback state
+// ---------------------------------------------------------------------------
+
+const REPEAT_MODES: RepeatMode[] = ['off', 'all', 'one'];
+const RECENT_TYPES = new Set(['album', 'artist', 'playlist', 'liked', 'mix']);
+
+export function sanitizePlaybackState(raw: unknown): PersistedPlaybackState | null {
+  if (!isRecord(raw)) return null;
+  if (raw.version !== 1) return null;
+  if (!Array.isArray(raw.queue) || raw.queue.length > 20000) return null;
+  const queue: QueueEntry[] = [];
+  const uids = new Set<string>();
+  for (const item of raw.queue) {
+    if (!isRecord(item)) return null;
+    if (typeof item.uid !== 'string' || item.uid.length === 0 || item.uid.length > 128) return null;
+    if (!isValidTrackId(item.trackId)) return null;
+    if (uids.has(item.uid)) return null;
+    uids.add(item.uid);
+    queue.push({ uid: item.uid, trackId: item.trackId });
+  }
+  let currentIndex = finiteNumber(raw.currentIndex);
+  if (currentIndex === null || !Number.isInteger(currentIndex)) return null;
+  if (queue.length === 0) {
+    if (currentIndex !== -1) return null;
+  } else if (currentIndex < -1 || currentIndex >= queue.length) {
+    return null;
+  }
+  if (typeof raw.shuffle !== 'boolean') return null;
+  if (typeof raw.repeat !== 'string' || !REPEAT_MODES.includes(raw.repeat as RepeatMode)) return null;
+  const volume = finiteNumber(raw.volume);
+  if (volume === null) return null;
+  if (typeof raw.muted !== 'boolean') return null;
+  const positionMs = nonNegativeInt(raw.positionMs);
+  if (positionMs === null) return null;
+  const recentlyPlayed: RecentItem[] = [];
+  if (Array.isArray(raw.recentlyPlayed)) {
+    for (const entry of raw.recentlyPlayed.slice(0, 20)) {
+      if (!isRecord(entry)) continue;
+      if (typeof entry.type !== 'string' || !RECENT_TYPES.has(entry.type)) continue;
+      if (typeof entry.id !== 'string' || entry.id.length === 0 || entry.id.length > 200) continue;
+      const playedAt = finiteNumber(entry.playedAt);
+      if (playedAt === null) continue;
+      recentlyPlayed.push({ type: entry.type as RecentItem['type'], id: entry.id, playedAt });
+    }
+  }
+  return {
+    version: 1,
+    queue,
+    currentIndex,
+    shuffle: raw.shuffle,
+    repeat: raw.repeat as RepeatMode,
+    volume: Math.max(0, Math.min(1, volume)),
+    muted: raw.muted,
+    positionMs: Math.min(positionMs, 24 * 60 * 60 * 1000),
+    recentlyPlayed
+  };
+}
+
+// ---------------------------------------------------------------------------
+// External URLs
+// ---------------------------------------------------------------------------
+
+/**
+ * shell.openExternal allowlist: only HTTPS pages under github.com/muify/linux
+ * (the project's own repository, releases and issue tracker).
+ */
+export function isAllowedExternalUrl(raw: unknown): boolean {
+  if (typeof raw !== 'string' || raw.length === 0 || raw.length > 2048) return false;
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== 'https:') return false;
+  if (url.username || url.password) return false;
+  if (url.port && url.port !== '443') return false;
+  if (url.hostname.toLowerCase() !== 'github.com') return false;
+  const pathname = url.pathname.toLowerCase().replace(/\/+$/, '');
+  return pathname === '/muify/linux' || pathname.startsWith('/muify/linux/');
+}

@@ -1,0 +1,102 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Test, package and publish
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out the tagged commit
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Verify the tag matches package.json
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./package.json').version")"
+          if [ "${GITHUB_REF_NAME}" != "v${VERSION}" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match package.json version v${VERSION}."
+            exit 1
+          fi
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Build main process and renderer
+        run: npm run build
+
+      - name: Package AppImage and .deb
+        run: npx electron-builder --linux AppImage deb --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+      - name: Rename artifacts and write checksums
+        id: artifacts
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./package.json').version")"
+          mkdir -p release-upload
+          APPIMAGE_SRC="$(find release -maxdepth 1 -type f -name "muify-linux-${VERSION}-*.AppImage" | head -n 1)"
+          DEB_SRC="$(find release -maxdepth 1 -type f -name "muify-linux-${VERSION}-*.deb" | head -n 1)"
+          if [ -z "${APPIMAGE_SRC}" ] || [ -z "${DEB_SRC}" ]; then
+            echo "::error::Expected AppImage and .deb outputs were not produced in release/."
+            ls -la release || true
+            exit 1
+          fi
+          APPIMAGE="muify-linux-v${VERSION}.AppImage"
+          DEB="muify-linux-v${VERSION}.deb"
+          cp "${APPIMAGE_SRC}" "release-upload/${APPIMAGE}"
+          cp "${DEB_SRC}" "release-upload/${DEB}"
+          chmod +x "release-upload/${APPIMAGE}"
+          (
+            cd release-upload
+            sha256sum "${APPIMAGE}" "${DEB}" > sha256sums.txt
+            sha256sum "${APPIMAGE}" > "${APPIMAGE}.sha256"
+            sha256sum "${DEB}" > "${DEB}.sha256"
+            cat sha256sums.txt
+          )
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.artifacts.outputs.version }}
+        run: |
+          set -euo pipefail
+          TAG="v${VERSION}"
+          gh release create "${TAG}" \
+            "release-upload/muify-linux-${TAG}.AppImage" \
+            "release-upload/muify-linux-${TAG}.deb" \
+            "release-upload/sha256sums.txt" \
+            "release-upload/muify-linux-${TAG}.AppImage.sha256" \
+            "release-upload/muify-linux-${TAG}.deb.sha256" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "Muify ${TAG}" \
+            --generate-notes \
+            --verify-tag
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: muify-linux-v${{ steps.artifacts.outputs.version }}
+          path: release-upload/*
+          if-no-files-found: error

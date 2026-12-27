@@ -1,0 +1,235 @@
+import { useEffect, useRef, useState } from 'react';
+import type { CSSProperties, DragEvent as ReactDragEvent } from 'react';
+import type { Route } from '../../shared/types';
+import { ContextMenu } from './components/ContextMenu';
+import { FolderPlusIcon } from './components/Icons';
+import { ModalHost } from './components/Modals';
+import { NowPlayingPanel } from './components/NowPlayingPanel';
+import type { NowPlayingTab } from './components/NowPlayingPanel';
+import { PlaybackBar } from './components/PlaybackBar';
+import { Sidebar } from './components/Sidebar';
+import { TopBar } from './components/TopBar';
+import { AlbumScreen } from './screens/AlbumScreen';
+import { ArtistScreen } from './screens/ArtistScreen';
+import { HomeScreen } from './screens/HomeScreen';
+import { LibraryScreen } from './screens/LibraryScreen';
+import { LikedScreen } from './screens/LikedScreen';
+import { MixScreen } from './screens/MixScreen';
+import { PlaylistScreen } from './screens/PlaylistScreen';
+import { SearchScreen } from './screens/SearchScreen';
+import { SettingsScreen } from './screens/SettingsScreen';
+import { useLibrary } from './state/library';
+import { useNavigation } from './state/navigation';
+import { usePlayer } from './state/player';
+import { useToast } from './state/toast';
+import { useUI } from './state/ui';
+import { cx, heroTopFor } from './utils';
+
+function heroColorForRoute(route: Route): string {
+  switch (route.name) {
+    case 'home':
+      return '#1f4d3a';
+    case 'search':
+      return '#183f36';
+    case 'library':
+      return '#1c4234';
+    case 'liked':
+      return '#2c2a6b';
+    case 'settings':
+      return '#1b3a2d';
+    case 'mix':
+      return heroTopFor(route.id);
+    case 'playlist':
+    case 'album':
+    case 'artist':
+      return heroTopFor(route.id);
+    default:
+      return '#1f4d3a';
+  }
+}
+
+function ScreenRouter() {
+  const { route } = useNavigation();
+  switch (route.name) {
+    case 'home':
+      return <HomeScreen />;
+    case 'search':
+      return <SearchScreen />;
+    case 'library':
+      return <LibraryScreen />;
+    case 'playlist':
+      return <PlaylistScreen key={route.id} playlistId={route.id} />;
+    case 'liked':
+      return <LikedScreen />;
+    case 'album':
+      return <AlbumScreen key={route.id} albumId={route.id} />;
+    case 'artist':
+      return <ArtistScreen key={route.id} artistId={route.id} />;
+    case 'mix':
+      return <MixScreen key={route.id} mixId={route.id} />;
+    case 'settings':
+      return <SettingsScreen />;
+    default:
+      return <HomeScreen />;
+  }
+}
+
+function isTypingTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  const tag = target.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  if (target.closest('[role="slider"], [role="textbox"]')) return true;
+  return false;
+}
+
+const NOW_PLAYING_STORAGE_KEY = 'muify.nowPlayingOpen';
+
+export function AppShell() {
+  const { route, scrollToTopSignal } = useNavigation();
+  const { addFolders } = useLibrary();
+  const { togglePlay } = usePlayer();
+  const { contextMenu, closeContextMenu } = useUI();
+  const { toast } = useToast();
+  const scrollRef = useRef<HTMLDivElement>(null);
+
+  const [nowOpen, setNowOpen] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem(NOW_PLAYING_STORAGE_KEY);
+      if (saved === '1') return true;
+      if (saved === '0') return false;
+    } catch {
+      // localStorage may be unavailable; fall through to the viewport default
+    }
+    return window.innerWidth >= 1240;
+  });
+  const [nowTab, setNowTab] = useState<NowPlayingTab>('queue');
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(NOW_PLAYING_STORAGE_KEY, nowOpen ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  }, [nowOpen]);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el) el.scrollTop = 0;
+  }, [route, scrollToTopSignal]);
+
+  // Space toggles playback whenever focus is not in a typing field, slider,
+  // open dialog or context menu.
+  const contextMenuRef = useRef(false);
+  contextMenuRef.current = contextMenu !== null;
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.code !== 'Space' && event.key !== ' ') return;
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.defaultPrevented) return;
+      if (isTypingTarget(event.target)) return;
+      if (document.querySelector('dialog[open]')) return;
+      if (contextMenuRef.current) return;
+      event.preventDefault();
+      if (!event.repeat) togglePlay();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [togglePlay]);
+
+  const handleOpenQueue = () => {
+    if (nowOpen && nowTab === 'queue') {
+      setNowOpen(false);
+      return;
+    }
+    setNowTab('queue');
+    setNowOpen(true);
+  };
+
+  // Drag and drop folders/files anywhere in the window to add them.
+  const [dragActive, setDragActive] = useState(false);
+  const dragDepthRef = useRef(0);
+  const hasFiles = (event: ReactDragEvent) => Array.from(event.dataTransfer.types).includes('Files');
+
+  const handleDragEnter = (event: ReactDragEvent<HTMLDivElement>) => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    dragDepthRef.current += 1;
+    setDragActive(true);
+  };
+  const handleDragOver = (event: ReactDragEvent<HTMLDivElement>) => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+  };
+  const handleDragLeave = (event: ReactDragEvent<HTMLDivElement>) => {
+    if (!hasFiles(event)) return;
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) setDragActive(false);
+  };
+  const handleDrop = (event: ReactDragEvent<HTMLDivElement>) => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    dragDepthRef.current = 0;
+    setDragActive(false);
+    const files = Array.from(event.dataTransfer.files);
+    const paths = files
+      .map((file) => {
+        try {
+          return window.muify.getPathForFile(file);
+        } catch {
+          return '';
+        }
+      })
+      .filter((value) => value.length > 0);
+    if (paths.length === 0) {
+      toast('Drop folders from this computer to add them to Muify.', 'error');
+      return;
+    }
+    void addFolders(paths);
+  };
+
+  return (
+    <div
+      className={cx('app', nowOpen && 'has-now-playing')}
+      style={{ '--hero-top': heroColorForRoute(route) } as CSSProperties}
+      onDragEnter={handleDragEnter}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+    >
+      <div className="app-body">
+        <Sidebar />
+        <main className="main-panel panel" id="main-content">
+          <TopBar />
+          <div className="main-scroll" ref={scrollRef} id="main-scroll">
+            <ScreenRouter />
+          </div>
+        </main>
+        {nowOpen ? (
+          <NowPlayingPanel tab={nowTab} onTabChange={setNowTab} onClose={() => setNowOpen(false)} />
+        ) : null}
+      </div>
+      <PlaybackBar
+        panelOpen={nowOpen}
+        panelTab={nowTab}
+        onTogglePanel={() => setNowOpen((open) => !open)}
+        onOpenQueue={handleOpenQueue}
+      />
+      {dragActive ? (
+        <div className="drop-overlay" aria-hidden="true">
+          <div className="drop-overlay__card">
+            <img src="./icons/muify-icon.svg" alt="" width={64} height={64} draggable={false} />
+            <FolderPlusIcon size={34} />
+            <p className="drop-overlay__title">Drop to add music</p>
+            <p className="drop-overlay__text">
+              Muify scans the folder on this computer. Nothing is uploaded, and existing playlists stay untouched.
+            </p>
+          </div>
+        </div>
+      ) : null}
+      {contextMenu ? <ContextMenu menu={contextMenu} onClose={closeContextMenu} /> : null}
+      <ModalHost />
+    </div>
+  );
+}

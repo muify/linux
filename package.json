@@ -1,0 +1,115 @@
+{
+  "name": "muify-linux",
+  "productName": "Muify",
+  "version": "1.0.0",
+  "description": "A polished, local-first desktop music client for Linux.",
+  "license": "MIT",
+  "author": "Muify contributors <muify@users.noreply.github.com>",
+  "homepage": "https://github.com/muify/linux",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/muify/linux.git"
+  },
+  "bugs": {
+    "url": "https://github.com/muify/linux/issues"
+  },
+  "main": "dist/main/main.js",
+  "scripts": {
+    "build": "npm run build:node && npm run build:renderer",
+    "build:node": "tsc -p tsconfig.node.json",
+    "build:renderer": "vite build",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.node.json --noEmit",
+    "start": "npm run build && electron .",
+    "dev": "npm run build:node && vite build --watch --mode development",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "dist": "npm run build && electron-builder --linux AppImage deb --publish never",
+    "dist:dir": "npm run build && electron-builder --linux dir --publish never"
+  },
+  "dependencies": {
+    "music-metadata": "7.14.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "~5.9.3",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  },
+  "build": {
+    "appId": "com.muify.linux",
+    "productName": "Muify",
+    "executableName": "muify",
+    "copyright": "Copyright © 2026 Muify contributors",
+    "asar": true,
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "package.json",
+      "LICENSE",
+      "README.md"
+    ],
+    "extraResources": [
+      {
+        "from": "build/icons",
+        "to": "icons",
+        "filter": [
+          "muify-icon-512.png",
+          "muify-icon-256.png",
+          "muify-icon-192.png",
+          "muify-icon-128.png"
+        ]
+      }
+    ],
+    "linux": {
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "deb",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icons",
+      "category": "AudioVideo",
+      "executableName": "muify",
+      "synopsis": "Local-first desktop music player",
+      "description": "Muify is a polished, local-first desktop music client for Linux. It indexes your own music folders, reads tags and cover art, and plays MP3, FLAC, M4A, OGG, Opus, WAV and WebM files without an account or a connection.",
+      "desktop": {
+        "entry": {
+          "Name": "Muify",
+          "GenericName": "Music Player",
+          "Comment": "Play and organize your local music library",
+          "Categories": "AudioVideo;Audio;Player;",
+          "Keywords": "music;player;audio;local;offline;playlist;library;",
+          "StartupWMClass": "Muify",
+          "StartupNotify": "true",
+          "Terminal": "false",
+          "Type": "Application"
+        }
+      },
+      "artifactName": "muify-linux-${version}-${arch}.${ext}"
+    },
+    "appImage": {
+      "artifactName": "muify-linux-${version}-${arch}.${ext}"
+    },
+    "deb": {
+      "artifactName": "muify-linux-${version}-${arch}.${ext}"
+    }
+  }
+}

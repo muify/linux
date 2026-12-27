@@ -1,0 +1,203 @@
+/**
+ * Core data model shared by the Electron main process, the preload bridge,
+ * the renderer and the unit tests. Keep this file free of Node or DOM APIs.
+ */
+
+export const APP_VERSION = '1.0.0';
+export const GITHUB_OWNER = 'muify';
+export const GITHUB_REPO = 'linux';
+export const GITHUB_RELEASES_API = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest`;
+export const PROJECT_URL = `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}`;
+
+export const AUDIO_EXTENSIONS = ['mp3', 'flac', 'm4a', 'ogg', 'oga', 'opus', 'wav', 'webm'] as const;
+
+export interface Track {
+  /** Deterministic id derived from the absolute file path: `t_<16 hex>`. */
+  id: string;
+  path: string;
+  title: string;
+  artist: string;
+  album: string;
+  albumArtist: string;
+  trackNumber: number | null;
+  discNumber: number | null;
+  year: number | null;
+  genre: string | null;
+  durationMs: number;
+  /** Cached cover file name inside userData/covers, e.g. `<sha1>.jpg`. */
+  coverId: string | null;
+  format: string;
+  bitrate: number | null;
+  sampleRate: number | null;
+  lyrics: string | null;
+  size: number;
+  mtimeMs: number;
+  addedAt: number;
+  updatedAt: number;
+}
+
+export interface LibraryFolder {
+  path: string;
+  addedAt: number;
+  lastScanAt: number | null;
+}
+
+export interface LibraryData {
+  version: 1;
+  folders: LibraryFolder[];
+  tracks: Record<string, Track>;
+  lastScanAt: number | null;
+}
+
+export interface Playlist {
+  id: string;
+  name: string;
+  description: string;
+  trackIds: string[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface PlaylistsData {
+  version: 1;
+  likedTrackIds: string[];
+  likedUpdatedAt: number;
+  playlists: Playlist[];
+}
+
+export interface Settings {
+  version: 1;
+  autoCheckUpdates: boolean;
+  lastUpdateCheckAt: number | null;
+}
+
+export type RepeatMode = 'off' | 'all' | 'one';
+
+export interface QueueEntry {
+  uid: string;
+  trackId: string;
+}
+
+export interface QueueSnapshot {
+  queue: QueueEntry[];
+  currentIndex: number;
+  shuffle: boolean;
+  repeat: RepeatMode;
+}
+
+export type RecentItemType = 'album' | 'artist' | 'playlist' | 'liked' | 'mix';
+
+export interface RecentItem {
+  type: RecentItemType;
+  id: string;
+  playedAt: number;
+}
+
+export interface PersistedPlaybackState extends QueueSnapshot {
+  version: 1;
+  volume: number;
+  muted: boolean;
+  positionMs: number;
+  recentlyPlayed: RecentItem[];
+}
+
+export type LibraryTab = 'playlists' | 'artists' | 'albums';
+export type SettingsSection = 'library' | 'updates' | 'about';
+
+export type Route =
+  | { name: 'home' }
+  | { name: 'search' }
+  | { name: 'library'; tab?: LibraryTab }
+  | { name: 'playlist'; id: string }
+  | { name: 'liked' }
+  | { name: 'album'; id: string }
+  | { name: 'artist'; id: string }
+  | { name: 'mix'; id: string }
+  | { name: 'settings'; section?: SettingsSection };
+
+export type ScanPhase = 'discovering' | 'reading' | 'saving' | 'done' | 'error';
+
+export interface ScanProgress {
+  phase: ScanPhase;
+  /** Files found during discovery (grows while phase === 'discovering'). */
+  found: number;
+  /** Number of audio files to inspect (known once discovery finishes). */
+  total: number;
+  /** Number of audio files inspected so far. */
+  processed: number;
+  currentFile: string | null;
+  added: number;
+  updated: number;
+  removed: number;
+  warnings: string[];
+  startedAt: number;
+  finishedAt: number | null;
+}
+
+export interface Album {
+  id: string;
+  title: string;
+  artist: string;
+  albumArtist: string;
+  year: number | null;
+  genre: string | null;
+  trackIds: string[];
+  coverId: string | null;
+  durationMs: number;
+  addedAt: number;
+}
+
+export interface Artist {
+  id: string;
+  name: string;
+  trackIds: string[];
+  albumIds: string[];
+  coverId: string | null;
+  genre: string | null;
+  durationMs: number;
+  addedAt: number;
+}
+
+export interface Mix {
+  id: string;
+  title: string;
+  description: string;
+  subtitle: string;
+  trackIds: string[];
+  coverIds: string[];
+  seed: string;
+}
+
+export type MixKind = 'genre' | 'liked' | 'library';
+
+export const DEFAULT_SETTINGS: Settings = {
+  version: 1,
+  autoCheckUpdates: true,
+  lastUpdateCheckAt: null
+};
+
+export const DEFAULT_PLAYLISTS: PlaylistsData = {
+  version: 1,
+  likedTrackIds: [],
+  likedUpdatedAt: 0,
+  playlists: []
+};
+
+export const DEFAULT_LIBRARY: LibraryData = {
+  version: 1,
+  folders: [],
+  tracks: {},
+  lastScanAt: null
+};
+
+export function emptyLibrary(): LibraryData {
+  return { version: 1, folders: [], tracks: {}, lastScanAt: null };
+}
+
+export function emptyPlaylists(): PlaylistsData {
+  return { version: 1, likedTrackIds: [], likedUpdatedAt: 0, playlists: [] };
+}
+
+export function defaultSettings(): Settings {
+  return { ...DEFAULT_SETTINGS };
+}
