@@ -11,12 +11,12 @@ const readmeSource = readFileSync(path.join(root, 'README.md'), 'utf8');
 const lock = JSON.parse(readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
 
 describe('Linux desktop integration', () => {
-  it('keeps the release and app version in sync for 1.0.4', () => {
-    expect(pkg.version).toBe('1.0.4');
-    expect(lock.version).toBe('1.0.4');
-    expect(lock.packages[''].version).toBe('1.0.4');
-    expect(typesSource).toContain("APP_VERSION = '1.0.4'");
-    expect(readmeSource).toContain('Version **1.0.4**');
+  it('keeps the release and app version in sync for 1.0.5', () => {
+    expect(pkg.version).toBe('1.0.5');
+    expect(lock.version).toBe('1.0.5');
+    expect(lock.packages[''].version).toBe('1.0.5');
+    expect(typesSource).toContain("APP_VERSION = '1.0.5'");
+    expect(readmeSource).toContain('Version **1.0.5**');
   });
 
   it('uses one reverse-DNS identity for the Electron app ID, WM_CLASS and desktop file', () => {
@@ -26,6 +26,7 @@ describe('Linux desktop integration', () => {
     expect(pkg.build.linux.desktop.entry.StartupWMClass).toBe(desktopId);
     expect(pkg.build.appId).toBe(desktopId);
     expect(mainSource).toContain('app.disableHardwareAcceleration()');
+    expect(mainSource).toContain('ensureCanonicalDesktopEntry');
     const setDesktopName = mainSource.indexOf(`app.setDesktopName('${desktopId}.desktop')`);
     const ready = mainSource.indexOf('app.whenReady');
     expect(setDesktopName).toBeGreaterThan(-1);
@@ -44,7 +45,7 @@ describe('Linux desktop integration', () => {
 
   it('keeps the packaged runtime lean', () => {
     expect(pkg.build.electronLanguages).toEqual(['en-US']);
-    expect(pkg.build.compression).toBe('maximum');
+    expect(pkg.build.compression).toBe('normal');
     expect(pkg.build.files).toContain('!node_modules/**/*.map');
     expect(pkg.dependencies.undici).toBeTruthy();
     expect(pkg.dependencies['webrtc-polyfill']).toMatch(/^file:vendor\/webrtc-polyfill-/);

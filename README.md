@@ -8,7 +8,7 @@ It works fully offline; metadata enrichment, Internet Archive discovery, contain
 are optional features you configure or invoke yourself. Implementation-neutral client specs
 live in [`docs/specs/`](docs/specs/README.md).
 
-Built with Electron, React, TypeScript and Vite. Version **1.0.4**.
+Built with Electron, React, TypeScript and Vite. Version **1.0.5**.
 
 ![Muify home screen with the sample library playing](docs/screenshots/home.png)
 
@@ -93,7 +93,9 @@ Built with Electron, React, TypeScript and Vite. Version **1.0.4**.
 - **Desktop integration** — the app identity, Wayland `app_id`, X11 `WM_CLASS` and installed
   desktop entry all use `com.muify.linux`; icons ship from 16–512 px plus SVG, the installer
   always writes the desktop entry with a vector fallback, and startup migrates v1.0.0
-  `muify.desktop` entries so GNOME can show the icon and pin Muify to the Dash.
+  `muify.desktop` entries so GNOME can show the icon and pin Muify to the Dash. When launched
+  from an AppImage, startup also repairs/refreshes the canonical `Muify` entry and icons to
+  point at the running AppImage path (fixing dead launchers left by moves/updates).
 - **Performance** — local search uses a cached pre-normalized index with a cached collator
   (thousands of tracks search in a few milliseconds after index warm-up), typing search no
   longer re-renders the whole app, route screens load lazily, download/torrent/enrichment/
@@ -103,8 +105,9 @@ Built with Electron, React, TypeScript and Vite. Version **1.0.4**.
   (software compositing) which roughly halves idle Electron memory and avoids the
   Wayland/Vulkan startup path. The packaged runtime drops locale files other than en-US,
   source maps, non-Linux native prebuilds, unused stream polyfill builds and the
-  libdatachannel/WebRTC native addon (WebTorrent uses TCP/uTP), and compresses releases with
-  maximum compression.
+  libdatachannel/WebRTC native addon (WebTorrent uses TCP/uTP), and uses normal gzip
+  compression for AppImages so the FUSE runtime boots in ~1–2 seconds instead of ~35 seconds
+  with XZ (the AppImage is ~25 MB larger).
 - **Accessible** — real buttons, `aria-label`/`aria-pressed`/`aria-current` states, visible
   focus rings, semantic tables/tabs/menus, native `<dialog>` modals with focus trapping and
   Escape handling, keyboard-navigable context menus (Shift+F10 / ContextMenu key on track
@@ -176,28 +179,28 @@ curl -fsSL https://raw.githubusercontent.com/muify/linux/main/install.sh | bash
 This downloads the latest GitHub Release AppImage, verifies its SHA-256 checksum, installs
 it as `~/.local/bin/muify`, and adds the Muify desktop entry (`com.muify.linux.desktop`)
 and icons under `~/.local/share`. Re-run the same command to update. It never touches your
-library (`~/.config/Muify`). Pass `MUIFY_VERSION=v1.0.4` to pin a release, or
+library (`~/.config/Muify`). Pass `MUIFY_VERSION=v1.0.5` to pin a release, or
 `MUIFY_INSTALL_DIR=~/bin` to choose another location.
 
 The desktop entry identity matches Electron's Wayland app ID and X11 `WM_CLASS`
 (`com.muify.linux`), so Ubuntu/GNOME groups the running window with the launcher icon and
 lets you pin Muify to the Dash. Release builds ship raster icons from 16 to 512 px plus a
 vector fallback, and upgrades/removes the legacy v1.0.0 `muify.desktop` entry. If you
-installed v1.0.0, re-run the installer (or reinstall the 1.0.4 `.deb`) and refresh the
+installed v1.0.0, re-run the installer (or reinstall the 1.0.5 `.deb`) and refresh the
 desktop database with `update-desktop-database ~/.local/share/applications` if your
 launcher still shows the old entry.
 
 ### Manual AppImage
 
 ```bash
-chmod +x muify-linux-v1.0.4.AppImage
-./muify-linux-v1.0.4.AppImage
+chmod +x muify-linux-v1.0.5.AppImage
+./muify-linux-v1.0.5.AppImage
 ```
 
 ### Debian / Ubuntu (.deb)
 
 ```bash
-sudo apt install ./muify-linux-v1.0.4.deb
+sudo apt install ./muify-linux-v1.0.5.deb
 muify
 ```
 
@@ -205,7 +208,7 @@ Release checksums are published alongside every build as `sha256sums.txt` and pe
 `.sha256` files:
 
 ```bash
-sha256sum -c muify-linux-v1.0.4.AppImage.sha256
+sha256sum -c muify-linux-v1.0.5.AppImage.sha256
 ```
 
 ### From source
@@ -250,7 +253,7 @@ Seek and volume sliders support the usual arrow, Page Up/Down, Home and End keys
 ```bash
 npm run typecheck    # tsc for renderer (src/renderer, src/shared) and main/preload
 npm run build        # tsc main/preload -> dist, Vite renderer -> dist/renderer
-npm test             # Vitest unit suite (297 tests across 39 files)
+npm test             # Vitest unit suite (300 tests across 39 files)
 npm run dist         # build + electron-builder AppImage and .deb into release/
 npm run dist:dir     # unpacked Linux build only
 ```
@@ -282,7 +285,8 @@ npm run dist:dir     # unpacked Linux build only
 - `tests/torrent.test.ts`, `tests/torrent-service.test.ts` — magnet/bencode inspection,
   index parsing/ranking/junk filtering, opt-in gating, task lifecycle and audio-only import.
 - `tests/packaging.test.ts`, `tests/desktop-entry.test.ts` — release/desktop identity, icon
-  set completeness, installer fallback and legacy `muify.desktop` migration.
+  set completeness, installer fallback, legacy `muify.desktop` migration, and canonical
+  launcher repair for moved/updated AppImages.
 - `tests/store-library.test.ts` — atomic JSON store + reload/corruption recovery, real
   scanning of the CC sample MP3s, deterministic IDs, cover caching/pruning, incremental
   rescans, unavailable folders, folder removal and external folder art.
@@ -442,14 +446,14 @@ tests/                  Vitest unit tests
 
 ## Releasing
 
-The version lives in `package.json` (`1.0.4`). Pushing a tag `v1.0.4` runs
+The version lives in `package.json` (`1.0.5`). Pushing a tag `v1.0.5` runs
 `.github/workflows/release.yml`, which:
 
 1. verifies the tag matches `package.json`,
 2. runs `npm test`,
 3. builds main + renderer,
 4. packages the AppImage and `.deb` with electron-builder,
-5. renames them to `muify-linux-v1.0.4.AppImage` and `muify-linux-v1.0.4.deb`, writes
+5. renames them to `muify-linux-v1.0.5.AppImage` and `muify-linux-v1.0.5.deb`, writes
    `sha256sums.txt` plus per-asset `.sha256` files,
 6. creates the GitHub Release with `gh release create` and uploads the artifacts.
 

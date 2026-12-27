@@ -33,7 +33,7 @@ import { TorrentService } from './torrent-service';
 import { OpenCatalogClient } from './catalog-client';
 import { InternetArchiveClient } from './archive-client';
 import { LyricsService } from './lyrics-service';
-import { migrateLegacyDesktopEntry } from './desktop-entry';
+import { ensureCanonicalDesktopEntry, migrateLegacyDesktopEntry } from './desktop-entry';
 import { defaultHistoryState, sanitizeHistoryState } from '../shared/history';
 import type { HistoryState } from '../shared/history';
 import { defaultEnrichmentState, sanitizeEnrichmentState } from '../shared/enrichment';
@@ -1800,9 +1800,17 @@ if (!gotSingleInstanceLock) {
       registerIpc();
       protocol.handle('muify', (request) => handleMuifyProtocol(request));
       if (process.platform === 'linux') {
-        await migrateLegacyDesktopEntry({ iconSource: resolveWindowIcon() }).catch((error) =>
+        const iconSource = resolveWindowIcon();
+        await migrateLegacyDesktopEntry({ iconSource }).catch((error) =>
           logError('desktop entry migration failed', error)
         );
+        if (process.env.APPIMAGE) {
+          await ensureCanonicalDesktopEntry({
+            appImagePath: process.env.APPIMAGE,
+            iconSource,
+            iconSourceDir: path.dirname(iconSource)
+          }).catch((error) => logError('desktop entry repair failed', error));
+        }
       }
       createWindow();
       registerMediaKeys();

@@ -91,13 +91,19 @@ informationally in Settings); legacy `crossfadeSeconds` fields are dropped on lo
   MUST NOT skip the desktop entry.
 - **LINUX-04** On startup, packaged app (or dev session where legacy entry exists) migrates
   an old Muify `muify.desktop` entry to `com.muify.linux.desktop` (preserving its Exec),
-  copies fallback icon if the hicolor icon is missing, and removes the legacy file. This
-  ensures in-app AppImage updates fix dash/dock association and pinning without requiring
-  reinstall; `.deb` upgrades replace the entry via package manager.
+  copies fallback icon if the hicolor icon is missing, and removes the legacy file. When
+  running from an AppImage, startup MUST also repair/refresh the canonical
+  `com.muify.linux.desktop` (`Exec="<APPIMAGE>" %U`) and `muify` icons to point at the
+  currently running executable path, recovering launchers left pointing at a deleted or
+  renamed binary after updates/re-integration. Non-AppImage/dev runs leave existing entries
+  untouched. This ensures in-app AppImage updates fix dash/dock association and pinning
+  without requiring reinstall; `.deb` upgrades replace the entry via package manager.
 - **LINUX-05** Package targets x86_64 AppImage and `.deb`; AppImage includes desktop entry,
   icons and mime metadata. In-app updates replace AppImage atomically with checksum; media
   keys via globalShortcut with in-window fallback; MPRIS/desktop integration follows
-  platform APIs.
+  platform APIs. AppImage packaging MUST NOT use XZ compression (which makes the legacy
+  FUSE2 runtime spend ~30–40 s decompressing Electron at startup); use normal gzip
+  compression for fast startup.
 - **LINUX-06** Desktop entry `Exec`/icon paths must be valid, executable file mode 755,
   desktop file readable 644; do not depend solely on remote icon download at install time.
 
@@ -127,5 +133,6 @@ informationally in Settings); legacy `crossfadeSeconds` fields are dropped on lo
   before packaging, checksums published for every artifact.
 - **PERF-04** Desktop clients avoid background cloud-audio mirroring (downloads are
   user-driven/on-demand), keep startup lightweight (metadata pruning before bootstrap, lazy
-  covers/screens), and the Linux Electron build uses software compositing to roughly halve
-  idle memory and avoid the Wayland/Vulkan initialization path.
+  covers/screens), AppImages use fast gzip compression instead of XZ, and the Linux Electron
+  build uses software compositing to roughly halve idle memory and avoid the
+  Wayland/Vulkan initialization path.

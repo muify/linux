@@ -175,6 +175,7 @@ describe('TorrentService', () => {
     expect(downloading.totalBytes).toBe(11100000);
     const handle = h.handles[0];
     expect(handle.files.map((file) => file.selected)).toEqual([true, true, false]);
+    await h.torrentStore.flush();
     expect(JSON.parse(fs.readFileSync(path.join(h.root, 'torrents.json'), 'utf8')).tasks[0].status).toBe('downloading');
 
     handle.downloaded = 6000000;
