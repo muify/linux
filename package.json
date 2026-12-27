@@ -2,7 +2,7 @@
   "name": "muify-linux",
   "productName": "Muify",
   "desktopName": "com.muify.linux.desktop",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "A polished, local-first desktop music client for Linux.",
   "license": "MIT",
   "author": "Muify contributors <muify@users.noreply.github.com>",
@@ -29,7 +29,9 @@
   },
   "dependencies": {
     "music-metadata": "7.14.0",
-    "webtorrent": "^3.0.21"
+    "undici": "^7.30.5",
+    "webtorrent": "^3.0.21",
+    "webrtc-polyfill": "file:vendor/webrtc-polyfill-1.2.2.tgz"
   },
   "devDependencies": {
     "@types/node": "^24.19.5",
@@ -50,6 +52,10 @@
     "executableName": "muify",
     "copyright": "Copyright © 2026 Muify contributors",
     "asar": true,
+    "compression": "maximum",
+    "electronLanguages": [
+      "en-US"
+    ],
     "directories": {
       "output": "release",
       "buildResources": "build"
@@ -58,7 +64,25 @@
       "dist/**/*",
       "package.json",
       "LICENSE",
-      "README.md"
+      "README.md",
+      "!node_modules/**/*.map",
+      "!node_modules/**/prebuilds/win32-*/**",
+      "!node_modules/**/prebuilds/darwin-*/**",
+      "!node_modules/**/prebuilds/android-*/**",
+      "!node_modules/**/prebuilds/ios-*/**",
+      "!node_modules/**/prebuilds/linux-arm64/**",
+      "!node_modules/utp-native/deps/**",
+      "!node_modules/utf-8-validate/deps/**",
+      "!node_modules/web-streams-polyfill/es6/**",
+      "!node_modules/web-streams-polyfill/es2018/**",
+      "!node_modules/web-streams-polyfill/ponyfill/**",
+      "!node_modules/web-streams-polyfill/dist/polyfill*",
+      "!node_modules/web-streams-polyfill/dist/ponyfill.js",
+      "!node_modules/web-streams-polyfill/dist/ponyfill.mjs",
+      "!node_modules/web-streams-polyfill/dist/ponyfill.es6.js",
+      "!node_modules/web-streams-polyfill/dist/ponyfill.es6.mjs",
+      "!node_modules/web-streams-polyfill/dist/ponyfill.es2018.mjs",
+      "!node_modules/web-streams-polyfill/dist/types/**"
     ],
     "extraResources": [
       {

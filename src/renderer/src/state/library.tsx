@@ -8,13 +8,11 @@ import type { HistoryState } from '../../../shared/history';
 import type {
   AlbumTracklistResult,
   ArtistProfile,
-  EnrichmentProgress,
   EnrichmentState,
   EnrichmentSummary
 } from '../../../shared/enrichment';
-import type { DownloadTask, SmartDownloadState } from '../../../shared/downloads';
-import type { TorrentTask } from '../../../shared/torrent';
 import type { CatalogAlbum, CatalogArtist, CatalogTrackHit } from '../../../shared/catalog';
+import { warmSearchIndex } from '../../../shared/search';
 import {
   addTracksToPlaylist as addTracksPure,
   createPlaylist as createPlaylistPure,
@@ -44,7 +42,6 @@ import type {
   LibraryTab,
   Playlist,
   PlaylistsData,
-  ScanProgress,
   Settings,
   Track
 } from '../../../shared/types';
@@ -80,8 +77,6 @@ interface LibraryContextValue {
   playlistsData: PlaylistsData;
   playlists: Playlist[];
   settings: Settings;
-  scan: ScanProgress | null;
-  isScanning: boolean;
   isAddingFolder: boolean;
   isLiked: (trackId: string) => boolean;
   likedCount: number;
@@ -90,13 +85,7 @@ interface LibraryContextValue {
   imports: ImportStatus;
   history: HistoryState;
   enrichment: EnrichmentState;
-  enrichmentProgress: EnrichmentProgress;
-  downloads: DownloadTask[];
-  smartDownloads: Record<string, SmartDownloadState>;
-  torrents: TorrentTask[];
   isTrackPlayable: (track: Track | null | undefined) => boolean;
-  downloadTaskFor: (trackId: string) => DownloadTask | null;
-  smartStateFor: (trackId: string) => SmartDownloadState | null;
   updateSettings: (patch: SettingsPatch) => Promise<boolean>;
   pinPlaylist: (id: string, pinned: boolean) => Promise<boolean>;
   sortPlaylist: (id: string, mode: PlaylistSortMode) => Promise<boolean>;
@@ -130,6 +119,7 @@ interface LibraryContextValue {
   configureCloud: (input: CloudConfigureInput) => Promise<FormActionResult>;
   setCloudUseForDownloads: (value: boolean) => Promise<boolean>;
   syncCloud: () => Promise<boolean>;
+  cancelCloudSync: () => Promise<boolean>;
   disconnectCloud: () => Promise<boolean>;
   downloadCloudTrack: (trackId: string) => Promise<boolean>;
   requestCloudTrack: (trackId: string) => Promise<boolean>;
@@ -137,6 +127,7 @@ interface LibraryContextValue {
   requestCloudArtist: (artistId: string) => Promise<boolean>;
   connectTelegram: (token: string) => Promise<FormActionResult>;
   setTelegramServerUrl: (url: string) => Promise<FormActionResult>;
+  setTelegramProxyUrl: (url: string) => Promise<FormActionResult>;
   syncTelegram: () => Promise<boolean>;
   disconnectTelegram: () => Promise<boolean>;
   importSpotifyBackups: (mode: 'files' | 'folder') => Promise<ImportActionResult>;
@@ -158,34 +149,19 @@ function makePlaylistId(): string {
   return `pl_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
 }
 
-function scanSummary(progress: ScanProgress): string {
-  const parts: string[] = [];
-  if (progress.added > 0) parts.push(`${progress.added} added`);
-  if (progress.updated > 0) parts.push(`${progress.updated} updated`);
-  if (progress.removed > 0) parts.push(`${progress.removed} removed`);
-  if (parts.length === 0) return 'Library is up to date.';
-  return `Library updated: ${parts.join(', ')}.`;
-}
-
 export function LibraryProvider({ initial, children }: { initial: BootstrapData; children: ReactNode }) {
   const { toast } = useToast();
   const [library, setLibrary] = useState<LibraryData>(initial.library);
   const [playlistsData, setPlaylistsData] = useState<PlaylistsData>(initial.playlists);
   const [settings, setSettings] = useState<Settings>(initial.settings);
-  const [scan, setScan] = useState<ScanProgress | null>(initial.scan);
   const [cloud, setCloud] = useState<CloudStatus>(initial.cloud);
   const [telegram, setTelegram] = useState<TelegramStatus>(initial.telegram);
   const [imports, setImports] = useState<ImportStatus>(initial.imports);
   const [history, setHistory] = useState<HistoryState>(initial.history);
   const [enrichment, setEnrichment] = useState<EnrichmentState>(initial.enrichment);
-  const [enrichmentProgress, setEnrichmentProgress] = useState<EnrichmentProgress>(initial.enrichmentProgress);
-  const [downloads, setDownloads] = useState<DownloadTask[]>(initial.downloads);
-  const [smartDownloads, setSmartDownloads] = useState<Record<string, SmartDownloadState>>(initial.smartDownloads);
-  const [torrents, setTorrents] = useState<TorrentTask[]>(initial.torrents);
   const [isAddingFolder, setIsAddingFolder] = useState(false);
   const playlistsRef = useRef(playlistsData);
   playlistsRef.current = playlistsData;
-  const scanRef = useRef<ScanProgress | null>(initial.scan);
 
   useEffect(() => {
     const offLibrary = window.muify.onLibraryUpdated((updated) => {
@@ -210,33 +186,6 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
     const offEnrichment = window.muify.onEnrichmentState((state) => {
       setEnrichment(state);
     });
-    const offEnrichmentProgress = window.muify.onEnrichmentProgress((progress) => {
-      setEnrichmentProgress(progress);
-    });
-    const offDownloads = window.muify.onDownloadsState((tasks) => {
-      setDownloads(tasks);
-    });
-    const offSmartDownloads = window.muify.onSmartDownloadsState((states) => {
-      setSmartDownloads(states);
-    });
-    const offTorrents = window.muify.onTorrentState((tasks) => {
-      setTorrents(tasks);
-    });
-    const offScan = window.muify.onScanProgress((progress) => {
-      const previous = scanRef.current;
-      scanRef.current = progress;
-      setScan(progress);
-      if (progress.phase === 'done' && previous?.phase !== 'done') {
-        const changed = progress.added + progress.updated + progress.removed > 0;
-        if (progress.warnings.length > 0) {
-          toast(progress.warnings[0], 'error');
-        } else if (changed) {
-          toast(scanSummary(progress), 'success');
-        }
-      } else if (progress.phase === 'error' && previous?.phase !== 'error') {
-        toast(progress.warnings[progress.warnings.length - 1] ?? 'The library scan failed.', 'error');
-      }
-    });
     return () => {
       offLibrary();
       offPlaylists();
@@ -245,13 +194,9 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
       offImports();
       offHistory();
       offEnrichment();
-      offEnrichmentProgress();
-      offDownloads();
-      offSmartDownloads();
-      offTorrents();
-      offScan();
     };
   }, [toast]);
+
 
   const commitPlaylists = useCallback(
     async (updater: (current: PlaylistsData) => PlaylistsData): Promise<PlaylistMutationResult> => {
@@ -717,6 +662,17 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
     }
   }, [toast]);
 
+  const cancelCloudSync = useCallback(async (): Promise<boolean> => {
+    try {
+      const stopped = await window.muify.cloudCancelSync();
+      if (stopped) toast('Stopping cloud sync…', 'info');
+      return stopped;
+    } catch (error) {
+      toast(cleanErrorMessage(error, 'The cloud sync could not be stopped.'), 'error');
+      return false;
+    }
+  }, [toast]);
+
   const disconnectCloud = useCallback(async (): Promise<boolean> => {
     try {
       const status = await window.muify.cloudDisconnect();
@@ -826,6 +782,16 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
     }
   }, []);
 
+  const setTelegramProxyUrl = useCallback(async (url: string): Promise<FormActionResult> => {
+    try {
+      const status = await window.muify.telegramSetProxyUrl(url);
+      setTelegram(status);
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: cleanErrorMessage(error, 'That Telegram proxy URL could not be saved.') };
+    }
+  }, []);
+
   const syncTelegram = useCallback(async (): Promise<boolean> => {
     try {
       const result = await window.muify.telegramSync();
@@ -871,14 +837,6 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
   );
 
   const isLiked = useCallback((trackId: string) => playlistsData.likedTrackIds.includes(trackId), [playlistsData.likedTrackIds]);
-  const downloadTaskFor = useCallback(
-    (trackId: string) => downloads.find((task) => task.trackId === trackId) ?? null,
-    [downloads]
-  );
-  const smartStateFor = useCallback(
-    (trackId: string) => smartDownloads[trackId] ?? null,
-    [smartDownloads]
-  );
 
   const sortedPlaylists = useMemo(
     () =>
@@ -892,6 +850,27 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
 
   const albums = useMemo(() => getAlbums(library), [library]);
   const artists = useMemo(() => getArtists(library, albums), [library, albums]);
+
+  // Warm the local search index during idle time so the first keystroke is instant.
+  useEffect(() => {
+    let cancelled = false;
+    const run = () => {
+      if (!cancelled) warmSearchIndex(library, playlistsData, albums, artists);
+    };
+    const idle = window.requestIdleCallback;
+    if (typeof idle === 'function') {
+      const id = idle(run, { timeout: 2500 });
+      return () => {
+        cancelled = true;
+        window.cancelIdleCallback?.(id);
+      };
+    }
+    const timer = window.setTimeout(run, 400);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [library, playlistsData, albums, artists]);
   const mixes = useMemo(() => getMixes(library, playlistsData), [library, playlistsData]);
   const genres = useMemo(() => getGenres(library), [library]);
   const stats = useMemo(() => getLibraryStats(library), [library]);
@@ -912,8 +891,6 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
       playlistsData,
       playlists: sortedPlaylists,
       settings,
-      scan,
-      isScanning: scan !== null && scan.phase !== 'done' && scan.phase !== 'error',
       isAddingFolder,
       isLiked,
       likedCount: playlistsData.likedTrackIds.filter((id) => Boolean(library.tracks[id])).length,
@@ -922,13 +899,7 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
       imports,
       history,
       enrichment,
-      enrichmentProgress,
-      downloads,
-      smartDownloads,
-      torrents,
       isTrackPlayable,
-      downloadTaskFor,
-      smartStateFor,
       updateSettings,
       pinPlaylist,
       sortPlaylist,
@@ -962,6 +933,7 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
       configureCloud,
       setCloudUseForDownloads,
       syncCloud,
+      cancelCloudSync,
       disconnectCloud,
       downloadCloudTrack,
       requestCloudTrack,
@@ -969,6 +941,7 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
       requestCloudArtist,
       connectTelegram,
       setTelegramServerUrl,
+      setTelegramProxyUrl,
       syncTelegram,
       disconnectTelegram,
       importSpotifyBackups,
@@ -986,7 +959,6 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
       playlistsData,
       sortedPlaylists,
       settings,
-      scan,
       isAddingFolder,
       isLiked,
       cloud,
@@ -994,13 +966,7 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
       imports,
       history,
       enrichment,
-      enrichmentProgress,
-      downloads,
-      smartDownloads,
-      torrents,
       isTrackPlayable,
-      downloadTaskFor,
-      smartStateFor,
       updateSettings,
       pinPlaylist,
       sortPlaylist,
@@ -1034,6 +1000,7 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
       configureCloud,
       setCloudUseForDownloads,
       syncCloud,
+      cancelCloudSync,
       disconnectCloud,
       downloadCloudTrack,
       requestCloudTrack,
@@ -1041,6 +1008,7 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
       requestCloudArtist,
       connectTelegram,
       setTelegramServerUrl,
+      setTelegramProxyUrl,
       syncTelegram,
       disconnectTelegram,
       importSpotifyBackups,

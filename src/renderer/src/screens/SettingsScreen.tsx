@@ -23,6 +23,7 @@ import {
   ShieldIcon,
   TrashIcon
 } from '../components/Icons';
+import { useActivity } from '../state/activity';
 import { useLibrary } from '../state/library';
 import { CloudArchiveCard, SpotifyImportCard, TelegramCard } from '../components/SourceSettings';
 import {
@@ -97,8 +98,6 @@ export function SettingsScreen() {
     library,
     tracks,
     stats,
-    scan,
-    isScanning,
     isAddingFolder,
     addFolders,
     rescan,
@@ -107,6 +106,7 @@ export function SettingsScreen() {
     updateSettings,
     verifyLibraryFiles
   } = useLibrary();
+  const { scan, isScanning } = useActivity();
   const { updateState, installError, checkNow, downloadNow, installNow, clearInstallError } = useUpdates();
   const { route } = useNavigation();
   const { openModal } = useUI();

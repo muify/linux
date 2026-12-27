@@ -11,6 +11,7 @@ import {
   emptyTelegramState,
   invalidTelegramTokenMessage,
   idleTelegramProgress,
+  normalizeTelegramProxyUrl,
   normalizeTelegramServerUrl,
   normalizeTelegramToken,
   pendingFileToPlanned,
@@ -31,7 +32,8 @@ import type {
 import type { JsonStore } from './store';
 import type { LibraryService } from './library';
 import type { PlaylistService } from './playlists';
-import { TelegramBotClient, TelegramClientError } from './telegram-client';
+import { TelegramBotClient, TelegramClientError, createTelegramProxyFetch } from './telegram-client';
+import type { TelegramProxyFetchHandle } from './telegram-client';
 
 export class TelegramServiceError extends Error {
   constructor(message: string) {
@@ -46,6 +48,8 @@ export interface TelegramServiceDeps {
   playlistService: PlaylistService;
   userDataDir: string;
   fetchImpl?: typeof fetch;
+  /** Test/injection seam for Telegram-only proxying. */
+  createProxyFetch?: (proxyUrl: string) => TelegramProxyFetchHandle | null;
   onState?: (status: TelegramStatus) => void;
   onProgress?: (progress: TelegramProgress) => void;
   now?: () => number;
@@ -115,6 +119,7 @@ export class TelegramService {
   private now: () => number;
   private readonly telegramDir: string;
   private readonly tempDir: string;
+  private proxyCache: { url: string; fetchImpl: typeof fetch; close?: () => void } | null = null;
 
   constructor(private readonly deps: TelegramServiceDeps) {
     this.fetchImpl = deps.fetchImpl ?? fetch;
@@ -134,6 +139,7 @@ export class TelegramService {
       botId: state.botId,
       botUsername: state.botUsername,
       apiBaseUrl: state.apiBaseUrl,
+      proxyUrl: state.proxyUrl ?? '',
       lastSyncAt: state.lastSyncAt,
       lastSummary: state.lastSummary,
       lastError: state.lastError,
@@ -159,12 +165,44 @@ export class TelegramService {
     if (this.syncing) throw new TelegramServiceError(`Wait for the current Telegram sync to finish before ${reason}.`);
   }
 
+  private clearProxyCache(): void {
+    try {
+      this.proxyCache?.close?.();
+    } catch {
+      // ignore proxy close failures
+    }
+    this.proxyCache = null;
+  }
+
+  private fetchForProxy(proxyUrl: string): typeof fetch {
+    if (!proxyUrl) {
+      this.clearProxyCache();
+      return this.fetchImpl;
+    }
+    if (this.proxyCache?.url === proxyUrl) return this.proxyCache.fetchImpl;
+    this.clearProxyCache();
+    const factory = this.deps.createProxyFetch ?? createTelegramProxyFetch;
+    const created = factory(proxyUrl);
+    if (!created) return this.fetchImpl;
+    this.proxyCache = { url: proxyUrl, fetchImpl: created.fetchImpl, close: created.close };
+    return created.fetchImpl;
+  }
+
+  private clientFor(state: TelegramState): TelegramBotClient {
+    return new TelegramBotClient(state.apiBaseUrl, this.fetchForProxy(state.proxyUrl ?? ''));
+  }
+
+  /** Close proxy sockets/agents when the app quits. */
+  dispose(): void {
+    this.clearProxyCache();
+  }
+
   async connect(rawToken: string): Promise<TelegramStatus> {
     const token = normalizeTelegramToken(rawToken);
     if (!token) throw new TelegramServiceError(invalidTelegramTokenMessage(rawToken));
     this.assertNotSyncing('changing the token');
     const current = this.getState();
-    const client = new TelegramBotClient(current.apiBaseUrl, this.fetchImpl);
+    const client = this.clientFor(current);
     let bot;
     try {
       bot = await client.getMe(token);
@@ -177,7 +215,7 @@ export class TelegramService {
     const next: TelegramState = sameToken
       ? { ...latest, botId: bot.id, botUsername: bot.username ?? '', lastError: '' }
       : {
-          ...emptyTelegramState(latest.apiBaseUrl),
+          ...emptyTelegramState(latest.apiBaseUrl, latest.proxyUrl ?? ''),
           token,
           botId: bot.id,
           botUsername: bot.username ?? ''
@@ -200,10 +238,24 @@ export class TelegramService {
     return this.status();
   }
 
+  async setProxyUrl(rawUrl: string): Promise<TelegramStatus> {
+    const normalized = normalizeTelegramProxyUrl(rawUrl);
+    if (normalized === null) {
+      throw new TelegramServiceError('Enter a valid HTTP(S) proxy URL, for example http://127.0.0.1:10808, or leave it blank.');
+    }
+    this.assertNotSyncing('changing the proxy');
+    const current = this.getState();
+    if ((current.proxyUrl ?? '') === normalized) return this.status();
+    if (normalized !== (current.proxyUrl ?? '')) this.clearProxyCache();
+    await this.deps.store.save({ ...current, proxyUrl: normalized, lastError: '' });
+    this.emitState();
+    return this.status();
+  }
+
   async disconnect(): Promise<TelegramStatus> {
     this.assertNotSyncing('disconnecting the bot');
     const current = this.getState();
-    await this.deps.store.save(emptyTelegramState(current.apiBaseUrl));
+    await this.deps.store.save(emptyTelegramState(current.apiBaseUrl, current.proxyUrl ?? ''));
     this.progress = idleTelegramProgress();
     this.emitState();
     return this.status();
@@ -216,7 +268,7 @@ export class TelegramService {
     if (!token) throw new TelegramServiceError('Connect your Telegram bot first.');
     this.syncing = true;
     const server = telegramServerConfig(initial.apiBaseUrl);
-    const client = new TelegramBotClient(initial.apiBaseUrl, this.fetchImpl);
+    const client = this.clientFor(initial);
     const maxBytes = server.maxDownloadBytes;
     const localServer = server.isLocal;
     let state = initial;

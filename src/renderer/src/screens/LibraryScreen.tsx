@@ -1,6 +1,7 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import {
+  compareText,
   formatLongDuration,
   normalizeText,
   songCountLabel
@@ -23,6 +24,8 @@ const TABS: Array<{ id: LibraryTab; label: string }> = [
 
 type SortMode = 'name' | 'added' | 'year' | 'tracks';
 
+const LIBRARY_PAGE_SIZE = 120;
+
 export function LibraryScreen() {
   const { route, navigate } = useNavigation();
   const { playlists, albums, artists, stats, addFolders, isAddingFolder, tracksById } = useLibrary();
@@ -31,8 +34,13 @@ export function LibraryScreen() {
   const [filter, setFilter] = useState('');
   const [sort, setSort] = useState<SortMode>('name');
   const [view, setView] = useState<'grid' | 'list'>('grid');
+  const [visibleCount, setVisibleCount] = useState(LIBRARY_PAGE_SIZE);
   const activeTab: LibraryTab = route.name === 'library' ? route.tab ?? 'playlists' : 'playlists';
   const normalizedFilter = normalizeText(filter);
+
+  useEffect(() => {
+    setVisibleCount(LIBRARY_PAGE_SIZE);
+  }, [activeTab, normalizedFilter, sort, view]);
 
   const downloadedAlbums = useMemo(
     () => albums.filter((album) => album.trackIds.some((id) => Boolean(tracksById[id]?.path))),
@@ -76,7 +84,7 @@ export function LibraryScreen() {
     if (sort === 'added') return list.slice().sort((a, b) => byPinned(a, b) || b.createdAt - a.createdAt);
     return list
       .slice()
-      .sort((a, b) => byPinned(a, b) || a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }));
+      .sort((a, b) => byPinned(a, b) || compareText(a.name, b.name));
   }, [normalizedFilter, playlists, sort]);
 
   const filteredArtists = useMemo(() => {
@@ -85,7 +93,7 @@ export function LibraryScreen() {
     );
     if (sort === 'tracks') return list.slice().sort((a, b) => b.trackIds.length - a.trackIds.length);
     if (sort === 'added') return list.slice().sort((a, b) => b.addedAt - a.addedAt);
-    return list.slice().sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }));
+    return list.slice().sort((a, b) => compareText(a.name, b.name));
   }, [artists, normalizedFilter, sort]);
 
   const filteredAlbums = useMemo(() => {
@@ -94,10 +102,10 @@ export function LibraryScreen() {
         ? true
         : normalizeText(`${album.title} ${album.artist} ${album.albumArtist}`).includes(normalizedFilter)
     );
-    if (sort === 'year') return list.slice().sort((a, b) => (b.year ?? 0) - (a.year ?? 0) || a.title.localeCompare(b.title));
+    if (sort === 'year') return list.slice().sort((a, b) => (b.year ?? 0) - (a.year ?? 0) || compareText(a.title, b.title));
     if (sort === 'added') return list.slice().sort((a, b) => b.addedAt - a.addedAt);
     if (sort === 'tracks') return list.slice().sort((a, b) => b.trackIds.length - a.trackIds.length);
-    return list.slice().sort((a, b) => a.title.localeCompare(b.title, 'en', { sensitivity: 'base' }));
+    return list.slice().sort((a, b) => compareText(a.title, b.title));
   }, [activeTab, albums, downloadedAlbums, normalizedFilter, sort]);
 
   const addMusicButton = (variant: 'primary' | 'outline' = 'outline') => (
@@ -221,7 +229,7 @@ export function LibraryScreen() {
           filteredPlaylists.length > 0 || normalizedFilter.length === 0 ? (
             <div className={cx('card-grid', isList && 'card-grid--list')}>
               <LikedCard />
-              {filteredPlaylists.map((playlist) => (
+              {filteredPlaylists.slice(0, visibleCount).map((playlist) => (
                 <PlaylistCard key={playlist.id} playlist={playlist} />
               ))}
               {normalizedFilter.length === 0 ? <CreatePlaylistCard /> : null}
@@ -232,7 +240,7 @@ export function LibraryScreen() {
         ) : activeTab === 'artists' ? (
           filteredArtists.length > 0 ? (
             <div className={cx('card-grid', isList && 'card-grid--list')}>
-              {filteredArtists.map((artist) => (
+              {filteredArtists.slice(0, visibleCount).map((artist) => (
                 <ArtistCard key={artist.id} artist={artist} />
               ))}
             </div>
@@ -249,11 +257,21 @@ export function LibraryScreen() {
             />
           )
         ) : filteredAlbums.length > 0 ? (
-          <div className={cx('card-grid', isList && 'card-grid--list')}>
-            {filteredAlbums.map((album) => (
-              <AlbumCard key={album.id} album={album} />
-            ))}
-          </div>
+          <>
+            <div className={cx('card-grid', isList && 'card-grid--list')}>
+              {filteredAlbums.slice(0, visibleCount).map((album) => (
+                <AlbumCard key={album.id} album={album} />
+              ))}
+            </div>
+            {filteredAlbums.length > visibleCount ? (
+              <div className="library-more">
+                <button type="button" className="btn btn--outline" onClick={() => setVisibleCount((count) => count + LIBRARY_PAGE_SIZE)}>
+                  Show {Math.min(LIBRARY_PAGE_SIZE, filteredAlbums.length - visibleCount).toLocaleString()} more of{' '}
+                  {(filteredAlbums.length - visibleCount).toLocaleString()} remaining
+                </button>
+              </div>
+            ) : null}
+          </>
         ) : (
           <EmptyState
             compact

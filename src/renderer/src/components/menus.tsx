@@ -3,7 +3,7 @@ import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react';
 import { albumIdFor, artistIdFor } from '../../../shared/library';
 import type { Album, Artist, Mix, Playlist, Track } from '../../../shared/types';
 import { useLibrary } from '../state/library';
-import { useNavigation } from '../state/navigation';
+import { useNavigation, useSearch } from '../state/navigation';
 import { usePlayer } from '../state/player';
 import type { RecentInput } from '../state/player-logic';
 import { useToast } from '../state/toast';
@@ -54,7 +54,8 @@ export function useTrackMenu() {
   } = useLibrary();
   const { openContextMenu, openContextMenuAtElement, openModal } = useUI();
   const { toast } = useToast();
-  const { navigate, openSearch } = useNavigation();
+  const { navigate } = useNavigation();
+  const { openSearch } = useSearch();
 
   const buildItems = useCallback(
     (track: Track, options: TrackMenuOptions = {}): MenuItem[] => {

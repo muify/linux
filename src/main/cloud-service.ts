@@ -13,7 +13,7 @@ import type { CloudState, CloudStatus, CloudSyncProgress, CloudSyncResult } from
 import { mergeCloudArchive } from '../shared/cloud-merge';
 import type { CloudStats } from '../shared/cloud-merge';
 import { getAlbums, getArtists } from '../shared/library';
-import type { Track } from '../shared/types';
+import type { PlaylistsData, Track } from '../shared/types';
 import type { JsonStore } from './store';
 import type { LibraryService } from './library';
 import type { PlaylistService } from './playlists';
@@ -95,11 +95,13 @@ function summarizeSync(
 
 export class CloudService {
   private syncing = false;
+  private syncController: AbortController | null = null;
   private progress: CloudSyncProgress = idleCloudProgress();
   private now: () => number;
   private autoDownloadLimit: number;
   private fetchImpl: typeof fetch;
   private readonly audioDir: string;
+  private linkedCountCache: { library: unknown; count: number } | null = null;
 
   constructor(private readonly deps: CloudServiceDeps) {
     this.now = deps.now ?? (() => Date.now());
@@ -114,9 +116,15 @@ export class CloudService {
 
   status(): CloudStatus {
     const library = this.deps.libraryService.getLibrary();
-    let linkedTrackCount = 0;
-    for (const track of Object.values(library.tracks)) {
-      if (track.cloud?.trackId) linkedTrackCount += 1;
+    let linkedTrackCount: number;
+    if (this.linkedCountCache?.library === library) {
+      linkedTrackCount = this.linkedCountCache.count;
+    } else {
+      linkedTrackCount = 0;
+      for (const track of Object.values(library.tracks)) {
+        if (track.cloud?.trackId) linkedTrackCount += 1;
+      }
+      this.linkedCountCache = { library, count: linkedTrackCount };
     }
     return cloudStatusFromState(this.getState(), linkedTrackCount, this.syncing, this.progress);
   }
@@ -131,8 +139,15 @@ export class CloudService {
     this.emitState();
   }
 
-  private client(state: CloudState): CloudClient {
-    return new CloudClient(state.baseUrl, state.token, this.fetchImpl);
+  private client(state: CloudState, signal: AbortSignal | null = null): CloudClient {
+    return new CloudClient(state.baseUrl, state.token, this.fetchImpl, signal);
+  }
+
+  /** Stop an in-progress sync. Returns false when no sync is running. */
+  cancelSync(): boolean {
+    if (!this.syncing || !this.syncController) return false;
+    this.syncController.abort();
+    return true;
   }
 
   async configure(input: CloudConfigureInput): Promise<CloudStatus> {
@@ -192,6 +207,15 @@ export class CloudService {
     const current = this.getState();
     if (!current.enabled || !current.token) throw new CloudServiceError('Connect your cloud archive first.');
     this.syncing = true;
+    const controller = new AbortController();
+    this.syncController = controller;
+    let lastPageProgressAt = 0;
+    const reportPage = (update: Partial<CloudSyncProgress>): void => {
+      const nowMs = Date.now();
+      if (nowMs - lastPageProgressAt < 350) return;
+      lastPageProgressAt = nowMs;
+      this.setProgress({ ...this.progress, ...update });
+    };
     this.setProgress({
       running: true,
       phase: 'Checking archive',
@@ -202,7 +226,7 @@ export class CloudService {
       downloaded: 0
     });
     try {
-      const client = this.client(current);
+      const client = this.client(current, controller.signal);
       const stats: CloudStats = await client.getStats();
       const since = current.lastSyncAt !== null ? Math.max(0, current.lastSyncAt - SYNC_OVERLAP_MS) : 0;
 
@@ -215,15 +239,30 @@ export class CloudService {
         tracksFetched: 0,
         downloaded: 0
       });
-      const artists = await client.fetchManifest('artists', since);
+      const artists = await client.fetchManifest('artists', since, (fetched) => {
+        reportPage({
+          message: `Fetching archive artists… ${fetched.toLocaleString()}${stats.artists.total > 0 ? ` of ${stats.artists.total.toLocaleString()}` : ''}`,
+          artistsFetched: fetched
+        });
+      });
       this.setProgress({ ...this.progress, phase: 'Fetching albums', message: 'Fetching archive albums…', artistsFetched: artists.items.length });
-      const albums = await client.fetchManifest('albums', since);
+      const albums = await client.fetchManifest('albums', since, (fetched) => {
+        reportPage({
+          message: `Fetching archive albums… ${fetched.toLocaleString()}${stats.albums.total > 0 ? ` of ${stats.albums.total.toLocaleString()}` : ''}`,
+          albumsFetched: fetched
+        });
+      });
       this.setProgress({ ...this.progress, phase: 'Fetching tracks', message: 'Fetching archive tracks…', albumsFetched: albums.items.length });
-      const tracks = await client.fetchManifest('tracks', since);
+      const tracks = await client.fetchManifest('tracks', since, (fetched) => {
+        reportPage({
+          message: `Fetching archive tracks… ${fetched.toLocaleString()}${stats.tracks.total > 0 ? ` of ${stats.tracks.total.toLocaleString()}` : ''}`,
+          tracksFetched: fetched
+        });
+      });
       this.setProgress({
         ...this.progress,
         phase: 'Merging',
-        message: `Merging ${tracks.items.length} tracks into your library…`,
+        message: `Merging ${tracks.items.length.toLocaleString()} tracks into your library…`,
         tracksFetched: tracks.items.length
       });
 
@@ -243,12 +282,16 @@ export class CloudService {
         cloudAudioAvailable: 0,
         playlistTracks: 0
       };
+      const playlistsBeforeMerge = this.deps.playlistService.get();
+      let mergedPlaylists: PlaylistsData | null = null;
       await this.deps.libraryService.mutateLibrary((library) => {
-        const merged = mergeCloudArchive(library, this.deps.playlistService.get(), manifest);
+        const merged = mergeCloudArchive(library, playlistsBeforeMerge, manifest);
         mergeSummary = merged.summary;
+        mergedPlaylists = merged.playlists;
         return merged.library;
       });
       await this.deps.playlistService.mutate((playlists) => {
+        if (playlists === playlistsBeforeMerge && mergedPlaylists) return mergedPlaylists;
         return mergeCloudArchive(this.deps.libraryService.getLibrary(), playlists, manifest).playlists;
       });
 
@@ -286,13 +329,13 @@ export class CloudService {
         tracksUpdated: mergeSummary.tracksUpdated
       };
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Cloud archive sync failed.';
+      const stopped = controller.signal.aborted;
+      const message = stopped ? 'Cloud sync stopped.' : error instanceof Error ? error.message : 'Cloud archive sync failed.';
       const latest = this.getState();
-      await this.deps.store.save({ ...latest, lastError: message });
-      throw error instanceof CloudClientError || error instanceof CloudServiceError
-        ? new CloudServiceError(message)
-        : new CloudServiceError(message);
+      await this.deps.store.save({ ...latest, lastError: stopped ? '' : message });
+      throw new CloudServiceError(message);
     } finally {
+      if (this.syncController === controller) this.syncController = null;
       this.syncing = false;
       this.progress = idleCloudProgress();
       this.deps.onProgress?.(this.progress);

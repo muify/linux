@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { formatBytes, formatRelativeTime, songCountLabel } from '../../../shared/library';
+import { normalizeTelegramProxyUrl } from '../../../shared/telegram';
 import type { CloudStats } from '../../../shared/cloud';
 import { useLibrary } from '../state/library';
 import { useToast } from '../state/toast';
@@ -84,6 +85,7 @@ export function CloudArchiveCard() {
     configureCloud,
     setCloudUseForDownloads,
     syncCloud,
+    cancelCloudSync,
     disconnectCloud
   } = useLibrary();
   const { toast } = useToast();
@@ -226,6 +228,11 @@ export function CloudArchiveCard() {
                   <RefreshIcon size={18} className={cloud.syncing ? 'spin' : undefined} />
                   {cloud.syncing ? 'Syncing…' : 'Sync now'}
                 </button>
+                {cloud.syncing ? (
+                  <button type="button" className="btn btn--ghost" onClick={() => void cancelCloudSync()} title="Stop the current cloud sync">
+                    Stop sync
+                  </button>
+                ) : null}
                 <button type="button" className="btn btn--ghost" onClick={() => void handleDisconnect()} disabled={busy}>
                   Disconnect
                 </button>
@@ -248,7 +255,7 @@ export function CloudArchiveCard() {
             className="switch"
             checked={cloud.useForDownloads}
             onChange={(event) => void setCloudUseForDownloads(event.target.checked)}
-            disabled={!connected || busy}
+            disabled={!connected || connecting || disconnecting}
             aria-label="Use cloud for missing downloads"
           />
         </label>
@@ -288,24 +295,32 @@ export function CloudArchiveCard() {
 }
 
 export function TelegramCard() {
-  const { telegram, connectTelegram, setTelegramServerUrl, syncTelegram, disconnectTelegram } = useLibrary();
+  const { telegram, connectTelegram, setTelegramServerUrl, setTelegramProxyUrl, syncTelegram, disconnectTelegram } = useLibrary();
   const { toast } = useToast();
   const [token, setToken] = useState('');
   const [serverUrl, setServerUrl] = useState(telegram.apiBaseUrl);
+  const [proxyUrl, setProxyUrl] = useState(telegram.proxyUrl ?? '');
   const [tokenError, setTokenError] = useState<string | null>(null);
   const [serverError, setServerError] = useState<string | null>(null);
+  const [proxyError, setProxyError] = useState<string | null>(null);
   const [connecting, setConnecting] = useState(false);
   const [savingServer, setSavingServer] = useState(false);
+  const [savingProxy, setSavingProxy] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
 
   useEffect(() => {
     setServerUrl(telegram.apiBaseUrl);
   }, [telegram.apiBaseUrl]);
 
+  useEffect(() => {
+    setProxyUrl(telegram.proxyUrl ?? '');
+  }, [telegram.proxyUrl]);
+
   const connected = telegram.connected;
-  const busy = connecting || savingServer || disconnecting || telegram.syncing;
+  const busy = connecting || savingServer || savingProxy || disconnecting || telegram.syncing;
   const progress = telegram.progress;
   const serverDirty = serverUrl.trim().replace(/\/+$/, '') !== telegram.apiBaseUrl;
+  const proxyDirty = proxyUrl.trim() !== (telegram.proxyUrl ?? '');
 
   const handleConnect = async (event: FormEvent) => {
     event.preventDefault();
@@ -337,6 +352,28 @@ export function TelegramCard() {
       );
     } else {
       setServerError(result.error ?? 'That Telegram server URL is not valid.');
+    }
+  };
+
+  const handleSaveProxy = async () => {
+    if (busy) return;
+    setProxyError(null);
+    if (normalizeTelegramProxyUrl(proxyUrl) === null) {
+      setProxyError('Enter a valid HTTP(S) proxy URL, for example http://127.0.0.1:10808, or leave it blank.');
+      return;
+    }
+    setSavingProxy(true);
+    const result = await setTelegramProxyUrl(proxyUrl);
+    setSavingProxy(false);
+    if (result.ok) {
+      toast(
+        proxyUrl.trim().length === 0
+          ? 'Telegram proxy cleared — connecting directly.'
+          : `Telegram will use proxy ${normalizeTelegramProxyUrl(proxyUrl)} for its checks and downloads.`,
+        'info'
+      );
+    } else {
+      setProxyError(result.error ?? 'That Telegram proxy URL could not be saved.');
     }
   };
 
@@ -415,6 +452,28 @@ export function TelegramCard() {
                 Leave blank for api.telegram.org. A self-hosted local Bot API server raises the limit to 2 GB per file.
               </span>
             </label>
+            <label className="field">
+              <span className="field__label">
+                Proxy URL <span className="field__optional">optional · Telegram only</span>
+              </span>
+              <input
+                className="input"
+                type="text"
+                value={proxyUrl}
+                onChange={(event) => {
+                  setProxyUrl(event.target.value);
+                  if (proxyError) setProxyError(null);
+                }}
+                placeholder="http://127.0.0.1:10808"
+                autoComplete="off"
+                spellCheck={false}
+                disabled={connecting || savingServer || disconnecting || savingProxy}
+                aria-invalid={Boolean(proxyError)}
+              />
+              <span className="field__hint field__hint--left">
+                HTTP(S) proxy used only for Telegram checks and file downloads. Other features connect directly.
+              </span>
+            </label>
           </div>
           {tokenError ? (
             <p className="form-error" role="alert">
@@ -424,6 +483,11 @@ export function TelegramCard() {
           {serverError ? (
             <p className="form-error" role="alert">
               {serverError}
+            </p>
+          ) : null}
+          {proxyError ? (
+            <p className="form-error" role="alert">
+              {proxyError}
             </p>
           ) : null}
           <div className="source-actions">
@@ -443,6 +507,16 @@ export function TelegramCard() {
                 disabled={busy || !serverDirty}
               >
                 {savingServer ? 'Saving…' : 'Save server'}
+              </button>
+            ) : null}
+            {proxyDirty || telegram.proxyUrl ? (
+              <button
+                type="button"
+                className="btn btn--outline"
+                onClick={() => void handleSaveProxy()}
+                disabled={busy || !proxyDirty}
+              >
+                {savingProxy ? 'Saving…' : telegram.proxyUrl && proxyUrl.trim().length === 0 ? 'Clear proxy' : 'Save proxy'}
               </button>
             ) : null}
             {connected ? (

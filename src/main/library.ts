@@ -1,11 +1,18 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { parseFile, selectCover } from 'music-metadata';
 import type { LibraryData, LibraryFolder, ScanProgress, Track, TrackSource } from '../shared/types';
 import { AUDIO_EXTENSIONS } from '../shared/types';
 import type { JsonStore } from './store';
 import { isPathInside, isValidCoverId } from './validation';
+
+let musicMetadataPromise: Promise<typeof import('music-metadata')> | null = null;
+
+/** Load the tag parser lazily so app startup doesn't pay for it until a scan/import needs it. */
+function loadMusicMetadata(): Promise<typeof import('music-metadata')> {
+  if (!musicMetadataPromise) musicMetadataPromise = import('music-metadata');
+  return musicMetadataPromise;
+}
 
 const AUDIO_EXT_SET = new Set<string>(AUDIO_EXTENSIONS);
 const EXTERNAL_COVER_BASENAMES = ['cover', 'folder', 'front', 'album', 'artwork'];
@@ -326,6 +333,7 @@ async function buildTrack(filePath: string, stat: { size: number; mtimeMs: numbe
   let embeddedPicture: { data: Buffer; format: string } | null = null;
 
   try {
+    const { parseFile, selectCover } = await loadMusicMetadata();
     const metadata = await parseFile(filePath, { duration: true, skipCovers: false });
     const common = metadata.common ?? ({} as typeof metadata.common);
     const format = metadata.format ?? ({} as typeof metadata.format);

@@ -75,6 +75,19 @@ describe('searchLibrary', () => {
     expect(result.top).toBeNull();
   });
 
+  it('refreshes its cached index when the library or playlists change', () => {
+    const refreshedLibrary = makeLibrary([
+      ...library.tracks ? Object.values(library.tracks) : [],
+      makeTrack({ id: trackIdFor(5), title: 'New Horizon', artist: 'Fresh Artist', album: 'New Album', albumArtist: 'Fresh Artist' })
+    ]);
+    expect(searchLibrary(refreshedLibrary, playlists, 'horizon').songs.map((track) => track.title)).toEqual(['New Horizon']);
+    const refreshedPlaylists = makePlaylists({
+      ...playlists,
+      playlists: [...playlists.playlists, makePlaylist({ id: 'pl_new', name: 'New Mix', description: '', trackIds: [] })]
+    });
+    expect(searchLibrary(library, refreshedPlaylists, 'new mix').playlists.map((playlist) => playlist.name)).toEqual(['New Mix']);
+  });
+
   it('respects the per-section limit', () => {
     const result = searchLibrary(library, playlists, 'kai engel', { limitPerSection: 1 });
     expect(result.songs).toHaveLength(1);

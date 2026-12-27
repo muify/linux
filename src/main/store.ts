@@ -114,7 +114,9 @@ export class JsonStore<T> {
   async save(data: T): Promise<void> {
     this.cache = data;
     this.loaded = true;
-    const serialized = JSON.stringify(data, null, 2);
+    // Compact JSON keeps large libraries (cloud archives, imports) much smaller
+    // and makes atomic snapshots considerably faster to write and parse.
+    const serialized = JSON.stringify(data);
     const job = this.writeChain.catch(() => undefined).then(() => atomicWriteFile(this.filePath, serialized));
     // Keep the chain fulfilled; callers still observe errors through `job`.
     this.writeChain = job.catch(() => undefined);

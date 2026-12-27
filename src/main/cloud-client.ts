@@ -48,6 +48,7 @@ export interface CloudDownloadRequestResult {
 const USER_AGENT = 'Muify/1.0 (Linux; local music client)';
 const MANIFEST_LIMIT = 500;
 const MAX_MANIFEST_PAGES = 500;
+const REQUEST_TIMEOUT_MS = 25_000;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -57,8 +58,27 @@ export class CloudClient {
   constructor(
     private readonly baseUrl: string,
     private readonly token: string,
-    private readonly fetchImpl: typeof fetch = fetch
+    private readonly fetchImpl: typeof fetch = fetch,
+    private readonly signal: AbortSignal | null = null
   ) {}
+
+  private linkAbort(controller: AbortController): () => void {
+    const signal = this.signal;
+    if (!signal) return () => undefined;
+    if (signal.aborted) {
+      controller.abort();
+      return () => undefined;
+    }
+    const onAbort = () => controller.abort();
+    signal.addEventListener('abort', onAbort, { once: true });
+    return () => signal.removeEventListener('abort', onAbort);
+  }
+
+  private abortError(): CloudClientError {
+    return this.signal?.aborted
+      ? new CloudClientError('Cloud sync stopped.', null, 'aborted')
+      : new CloudClientError('The cloud archive took too long to respond. Try again.', null, 'timeout');
+  }
 
   private url(pathname: string): string {
     return `${this.baseUrl.replace(/\/+$/, '')}${pathname}`;
@@ -94,21 +114,31 @@ export class CloudClient {
 
   private async requestJson<T>(pathname: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
     const headers = this.authHeaders(init.body !== undefined ? { 'Content-Type': 'application/json' } : {});
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    const unlinkAbort = this.linkAbort(controller);
     let response: Response;
+    let text = '';
     try {
       response = await this.fetchImpl(this.url(pathname), {
         method: init.method ?? 'GET',
         headers,
-        body: init.body !== undefined ? JSON.stringify(init.body) : undefined
+        body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
+        signal: controller.signal
       });
-    } catch {
+      try {
+        text = await response.text();
+      } catch {
+        if (controller.signal.aborted) throw this.abortError();
+        text = '';
+      }
+    } catch (error) {
+      if (error instanceof CloudClientError) throw error;
+      if (controller.signal.aborted) throw this.abortError();
       throw new CloudClientError("Couldn't reach the cloud archive. Check your connection and the server URL.");
-    }
-    let text = '';
-    try {
-      text = await response.text();
-    } catch {
-      text = '';
+    } finally {
+      clearTimeout(timer);
+      unlinkAbort();
     }
     let parsed: unknown = null;
     if (text.length > 0) {
@@ -118,8 +148,8 @@ export class CloudClient {
         parsed = null;
       }
     }
-    if (!response.ok) throw this.httpError(response.status, parsed);
-    if (parsed === null) throw new CloudClientError('The cloud archive returned an unexpected response.', response.status, 'invalid_response');
+    if (!response!.ok) throw this.httpError(response!.status, parsed);
+    if (parsed === null) throw new CloudClientError('The cloud archive returned an unexpected response.', response!.status, 'invalid_response');
     return parsed as T;
   }
 
@@ -135,7 +165,8 @@ export class CloudClient {
 
   async fetchManifest<T = Record<string, unknown>>(
     kind: 'artists' | 'albums' | 'tracks',
-    since: number
+    since: number,
+    onProgress?: (fetched: number, pages: number) => void
   ): Promise<CloudManifestResult<T>> {
     const safeSince = Number.isFinite(since) && since > 0 ? Math.trunc(since) : 0;
     const items: T[] = [];
@@ -153,6 +184,7 @@ export class CloudClient {
       for (const item of data.items) {
         if (isRecord(item)) items.push(item as T);
       }
+      onProgress?.(items.length, pages);
       if (typeof data.serverTime === 'number' && Number.isFinite(data.serverTime) && data.serverTime > serverTime) {
         serverTime = Math.trunc(data.serverTime);
       }
@@ -174,13 +206,21 @@ export class CloudClient {
     const headers = this.authHeaders();
     delete headers.Accept;
     if (options.range) headers.Range = options.range;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    const unlinkAbort = this.linkAbort(controller);
     try {
       return await this.fetchImpl(this.url(pathname), {
         method: options.method ?? 'GET',
-        headers
+        headers,
+        signal: controller.signal
       });
     } catch {
+      if (controller.signal.aborted) throw this.abortError();
       throw new CloudClientError("Couldn't reach the cloud archive. Check your connection and try again.");
+    } finally {
+      clearTimeout(timer);
+      unlinkAbort();
     }
   }
 

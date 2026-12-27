@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { normalizeText, resolveTracks, songCountLabel } from '../../../shared/library';
+import { compareText, normalizeText, resolveTracks, songCountLabel } from '../../../shared/library';
 import { SectionHeader } from '../components/Cards';
 import { DetailActions } from '../components/DetailActions';
 import { CoverArt } from '../components/CoverArt';
@@ -17,8 +17,9 @@ import { AlbumCard } from '../components/LibraryCards';
 import { useArtistMenu } from '../components/menus';
 import { NotFound } from '../components/NotFound';
 import { TrackList } from '../components/TrackList';
+import { useActivity } from '../state/activity';
 import { useLibrary } from '../state/library';
-import { useNavigation } from '../state/navigation';
+import { useNavigation, useSearch } from '../state/navigation';
 import { usePlayer } from '../state/player';
 import { safeWebLink } from '../utils';
 
@@ -28,15 +29,16 @@ export function ArtistScreen({ artistId }: { artistId: string }) {
     albums,
     tracksById,
     enrichment,
-    enrichmentProgress,
     enrichArtist,
     isLiked,
     isTrackPlayable,
     smartDownloadTracks,
     history
   } = useLibrary();
+  const { enrichmentProgress } = useActivity();
   const { state, currentTrack, playContext, togglePlay, shufflePlay } = usePlayer();
-  const { navigate, openSearch } = useNavigation();
+  const { navigate } = useNavigation();
+  const { openSearch } = useSearch();
   const artistMenu = useArtistMenu();
   const artist = artists.find((item) => item.id === artistId);
   const profile = enrichment.artists[artistId] ?? null;
@@ -62,7 +64,7 @@ export function ArtistScreen({ artistId }: { artistId: string }) {
     return albums
       .filter((album) => ids.has(album.id))
       .slice()
-      .sort((a, b) => (b.year ?? 9999) - (a.year ?? 9999) || a.title.localeCompare(b.title));
+      .sort((a, b) => (b.year ?? 9999) - (a.year ?? 9999) || compareText(a.title, b.title));
   }, [artist, albums]);
 
   if (!artist) {

@@ -5,6 +5,7 @@ import {
   normalizeTelegramToken,
   parseTelegramBotInfo,
   parseTelegramRemoteFile,
+  normalizeTelegramProxyUrl,
   parseTelegramUpdates,
   telegramServerConfig
 } from '../shared/telegram';
@@ -49,7 +50,52 @@ function malformedTelegramError(): TelegramClientError {
 }
 
 function networkTelegramError(): TelegramClientError {
-  return new TelegramClientError('network', "Couldn't reach Telegram. Check your internet connection and try again.");
+  return new TelegramClientError(
+    'network',
+    "Couldn't reach Telegram. Check your internet connection and the Telegram proxy setting, then try again."
+  );
+}
+
+export interface TelegramProxyFetchHandle {
+  fetchImpl: typeof fetch;
+  close: () => void;
+}
+
+/**
+ * Build a fetch implementation that routes ONLY Telegram API/file requests
+ * through an HTTP(S) proxy. Undici is loaded lazily so a direct connection
+ * pays no startup cost.
+ */
+export function createTelegramProxyFetch(proxyUrl: string): TelegramProxyFetchHandle | null {
+  const normalized = normalizeTelegramProxyUrl(proxyUrl);
+  if (!normalized) return null;
+  let agent: { close?: () => Promise<void> } | null = null;
+  let undiciPromise: Promise<typeof import('undici')> | null = null;
+  const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    if (!undiciPromise) undiciPromise = import('undici');
+    const undici = await undiciPromise;
+    if (!agent) agent = new undici.ProxyAgent(normalized);
+    const requestUrl =
+      typeof input === 'string'
+        ? input
+        : input instanceof URL
+          ? input.toString()
+          : (input as Request).url;
+    const response = await undici.fetch(requestUrl, {
+      ...(init as Record<string, unknown>),
+      dispatcher: agent
+    } as never);
+    return response as unknown as Response;
+  }) as typeof fetch;
+  return {
+    fetchImpl,
+    close: () => {
+      const current = agent;
+      agent = null;
+      undiciPromise = null;
+      if (current?.close) void current.close().catch(() => undefined);
+    }
+  };
 }
 
 function cleanDescription(value: unknown): string {

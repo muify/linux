@@ -1,5 +1,6 @@
 import { countTracks, formatLongDuration, songCountLabel } from '../../../shared/library';
 import type { LibraryTab, Playlist } from '../../../shared/types';
+import { useActivity } from '../state/activity';
 import { useLibrary } from '../state/library';
 import { useNavigation } from '../state/navigation';
 import { useUI } from '../state/ui';
@@ -34,14 +35,12 @@ export function Sidebar() {
     tracksById,
     likedCount,
     stats,
-    scan,
-    isScanning,
     addFolders,
     isAddingFolder,
     coverIdsForPlaylist,
-    downloads,
     settings
   } = useLibrary();
+  const { scan, isScanning, downloads } = useActivity();
   const { openModal } = useUI();
   const { openAt: openPlaylistMenuAt, openFromButton: openPlaylistMenuFromButton } = usePlaylistMenu();
 

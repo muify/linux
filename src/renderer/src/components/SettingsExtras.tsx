@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { DownloadQuality, EqualizerPreset } from '../../../shared/types';
+import { useActivity } from '../state/activity';
 import { useLibrary } from '../state/library';
 import { useNavigation } from '../state/navigation';
 import { useToast } from '../state/toast';
@@ -147,7 +148,8 @@ export function PlaybackDownloadsSettings() {
 }
 
 export function EnrichmentPanel() {
-  const { enrichmentProgress, enrichment, enrichLibraryMissing, cancelEnrichment } = useLibrary();
+  const { enrichment, enrichLibraryMissing, cancelEnrichment } = useLibrary();
+  const { enrichmentProgress } = useActivity();
   const running = enrichmentProgress.running;
   const percent =
     enrichmentProgress.total > 0

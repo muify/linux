@@ -118,6 +118,13 @@ export function normalizeText(input: string): string {
     .trim();
 }
 
+const TEXT_COLLATOR = new Intl.Collator('en', { sensitivity: 'base' });
+
+/** Cached collator comparison; localeCompare with options is ~50x slower in hot sort paths. */
+export function compareText(a: string, b: string): number {
+  return TEXT_COLLATOR.compare(a, b);
+}
+
 function identityKey(input: string): string {
   return input.normalize('NFC').trim().toLowerCase();
 }
@@ -169,7 +176,7 @@ export function compareAlbumTrackOrder(a: Track, b: Track): number {
   const trackA = a.trackNumber ?? Number.MAX_SAFE_INTEGER;
   const trackB = b.trackNumber ?? Number.MAX_SAFE_INTEGER;
   if (trackA !== trackB) return trackA - trackB;
-  return a.title.localeCompare(b.title, 'en', { sensitivity: 'base' });
+  return compareText(a.title, b.title);
 }
 
 export function getAlbums(library: LibraryData): Album[] {
@@ -221,7 +228,7 @@ export function getAlbums(library: LibraryData): Album[] {
     rest.genre = bestGenre;
     list.push(rest);
   }
-  list.sort((a, b) => a.title.localeCompare(b.title, 'en', { sensitivity: 'base' }));
+  list.sort((a, b) => compareText(a.title, b.title));
   return list;
 }
 
@@ -264,7 +271,7 @@ export function getArtists(library: LibraryData, albums?: Album[]): Artist[] {
       const yearA = ta.year ?? Number.MAX_SAFE_INTEGER;
       const yearB = tb.year ?? Number.MAX_SAFE_INTEGER;
       if (yearA !== yearB) return yearA - yearB;
-      const albumCmp = ta.album.localeCompare(tb.album, 'en', { sensitivity: 'base' });
+      const albumCmp = compareText(ta.album, tb.album);
       if (albumCmp !== 0) return albumCmp;
       return compareAlbumTrackOrder(ta, tb);
     });
@@ -276,7 +283,7 @@ export function getArtists(library: LibraryData, albums?: Album[]): Artist[] {
     rest.coverId = orderedAlbums.find((album) => album.coverId)?.coverId ?? rest.coverId;
     list.push(rest);
   }
-  list.sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }));
+  list.sort((a, b) => compareText(a.name, b.name));
   return list;
 }
 
@@ -291,7 +298,7 @@ export function getGenres(library: LibraryData): Array<{ name: string; count: nu
     if (existing) existing.count += 1;
     else counts.set(key, { name: genre, count: 1 });
   }
-  return [...counts.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  return [...counts.values()].sort((a, b) => b.count - a.count || compareText(a.name, b.name));
 }
 
 export function coverIdsForTracks(tracks: readonly Track[], limit = 4): string[] {
@@ -306,7 +313,15 @@ export function coverIdsForTracks(tracks: readonly Track[], limit = 4): string[]
 }
 
 export function playlistCoverIds(playlist: Playlist, tracksById: TrackMap, limit = 4): string[] {
-  return coverIdsForTracks(resolveTracks(playlist.trackIds, tracksById), limit);
+  const covers: string[] = [];
+  for (const id of playlist.trackIds) {
+    const coverId = tracksById[id]?.coverId;
+    if (coverId && !covers.includes(coverId)) {
+      covers.push(coverId);
+      if (covers.length >= limit) break;
+    }
+  }
+  return covers;
 }
 
 export function playlistDurationMs(trackIds: readonly string[], tracksById: TrackMap): number {
@@ -362,18 +377,24 @@ export function getMixes(library: LibraryData, playlistsData: PlaylistsData): Mi
   if (tracks.length === 0) return [];
   const mixes: Mix[] = [];
   const genres = getGenres(library);
+  const tracksByGenre = new Map<string, Track[]>();
+  for (const track of tracks) {
+    if (!track.genre) continue;
+    const key = normalizeText(track.genre);
+    const bucket = tracksByGenre.get(key);
+    if (bucket) bucket.push(track);
+    else tracksByGenre.set(key, [track]);
+  }
   for (const genre of genres) {
     if (mixes.length >= MAX_MIXES) break;
     const genreKey = normalizeText(genre.name);
-    const genreTracks = tracks
-      .filter((track) => track.genre && normalizeText(track.genre) === genreKey)
-      .sort((a, b) => {
-        const artistCmp = a.artist.localeCompare(b.artist, 'en', { sensitivity: 'base' });
-        if (artistCmp !== 0) return artistCmp;
-        const albumCmp = a.album.localeCompare(b.album, 'en', { sensitivity: 'base' });
-        if (albumCmp !== 0) return albumCmp;
-        return compareAlbumTrackOrder(a, b);
-      });
+    const genreTracks = (tracksByGenre.get(genreKey) ?? []).slice().sort((a, b) => {
+      const artistCmp = compareText(a.artist, b.artist);
+      if (artistCmp !== 0) return artistCmp;
+      const albumCmp = compareText(a.album, b.album);
+      if (albumCmp !== 0) return albumCmp;
+      return compareAlbumTrackOrder(a, b);
+    });
     if (genreTracks.length === 0) continue;
     const id = `mix:genre:${encodeURIComponent(genreKey)}`;
     mixes.push({
@@ -402,7 +423,7 @@ export function getMixes(library: LibraryData, playlistsData: PlaylistsData): Mi
     const generatedTracks = tracks.slice().sort((a, b) => {
       const hashA = hashString(`library-mix:${a.id}`);
       const hashB = hashString(`library-mix:${b.id}`);
-      return hashA - hashB || a.id.localeCompare(b.id);
+      return hashA - hashB || compareText(a.id, b.id);
     });
     mixes.push({
       id: LIBRARY_MIX_ID,

@@ -117,6 +117,7 @@ export interface MuifyApi {
   cloudSetUseForDownloads(value: boolean): Promise<CloudStatus>;
   cloudDisconnect(): Promise<CloudStatus>;
   cloudSync(): Promise<CloudSyncResult>;
+  cloudCancelSync(): Promise<boolean>;
   cloudDownloadTrack(trackId: string): Promise<CloudDownloadResult>;
   cloudRequestTrack(trackId: string): Promise<CloudRequestResult>;
   cloudRequestAlbum(albumId: string): Promise<CloudRequestResult>;
@@ -124,6 +125,7 @@ export interface MuifyApi {
 
   telegramConnect(token: string): Promise<TelegramStatus>;
   telegramSetServerUrl(url: string): Promise<TelegramStatus>;
+  telegramSetProxyUrl(url: string): Promise<TelegramStatus>;
   telegramDisconnect(): Promise<TelegramStatus>;
   telegramSync(): Promise<TelegramSyncResult>;
 
@@ -228,6 +230,7 @@ export const IPC = {
   cloudSetUseForDownloads: 'cloud:set-use-for-downloads',
   cloudDisconnect: 'cloud:disconnect',
   cloudSync: 'cloud:sync',
+  cloudCancelSync: 'cloud:cancel-sync',
   cloudDownloadTrack: 'cloud:download-track',
   cloudRequestTrack: 'cloud:request-track',
   cloudRequestAlbum: 'cloud:request-album',
@@ -235,6 +238,7 @@ export const IPC = {
   cloudState: 'cloud:state',
   telegramConnect: 'telegram:connect',
   telegramSetServerUrl: 'telegram:set-server-url',
+  telegramSetProxyUrl: 'telegram:set-proxy-url',
   telegramDisconnect: 'telegram:disconnect',
   telegramSync: 'telegram:sync',
   telegramState: 'telegram:state',

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { albumIdFor, artistIdFor, formatDate, formatDuration } from '../../../shared/library';
 import type { Track } from '../../../shared/types';
+import { useActivity } from '../state/activity';
 import { useLibrary } from '../state/library';
 import { useNavigation } from '../state/navigation';
 import { usePlayer } from '../state/player';
@@ -46,13 +47,8 @@ export function TrackList({
   onReorder
 }: TrackListProps) {
   const { currentEntry, state, playContext, togglePlay, playTrack } = usePlayer();
-  const {
-    isTrackPlayable,
-    downloadTaskFor,
-    smartStateFor,
-    smartDownload,
-    enqueueTrackDownload
-  } = useLibrary();
+  const { isTrackPlayable, smartDownload, enqueueTrackDownload } = useLibrary();
+  const { downloadTaskFor, smartStateFor } = useActivity();
   const { navigate } = useNavigation();
   const { toast } = useToast();
   const { openTrackMenuAt, openTrackMenuFromButton } = useTrackMenu();

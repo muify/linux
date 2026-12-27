@@ -20,7 +20,9 @@ afterEach(() => {
 const TOKEN = '123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw';
 const CHAT = { id: -1001234567890, type: 'supergroup', title: 'Music Room', username: 'music_room' };
 
-function createHarness(options: { updates?: unknown[]; fileBytes?: Buffer; remoteSize?: number } = {}) {
+function createHarness(
+  options: { updates?: unknown[]; fileBytes?: Buffer; remoteSize?: number; withProxyFactory?: boolean } = {}
+) {
   const root = makeTempDir('muify-telegram-');
   temps.push(root);
   const libraryStore = new JsonStore<LibraryData>(path.join(root, 'library.json'), emptyLibrary, (raw) => sanitizeLibraryData(raw));
@@ -114,17 +116,46 @@ function createHarness(options: { updates?: unknown[]; fileBytes?: Buffer; remot
 
   const states: unknown[] = [];
   const progress: unknown[] = [];
+  const proxyCalls: string[] = [];
+  let proxyCloseCalls = 0;
   const service = new TelegramService({
     store: telegramStore,
     libraryService,
     playlistService,
     userDataDir: root,
     fetchImpl: fakeFetch,
+    createProxyFetch: options.withProxyFactory
+      ? (proxyUrl) => {
+          proxyCalls.push(proxyUrl);
+          return {
+            fetchImpl: fakeFetch,
+            close: () => {
+              proxyCloseCalls += 1;
+            }
+          };
+        }
+      : undefined,
     onState: (status) => states.push(status),
     onProgress: (value) => progress.push(value),
     now: () => 5000
   });
-  return { root, libraryStore, playlistStore, telegramStore, libraryService, playlistService, service, calls, states, progress, libraryUpdates, playlistUpdates, bytes };
+  return {
+    root,
+    libraryStore,
+    playlistStore,
+    telegramStore,
+    libraryService,
+    playlistService,
+    service,
+    calls,
+    states,
+    progress,
+    libraryUpdates,
+    playlistUpdates,
+    bytes,
+    proxyCalls,
+    getProxyCloseCalls: () => proxyCloseCalls
+  };
 }
 
 describe('TelegramService', () => {
@@ -230,5 +261,28 @@ describe('TelegramService', () => {
     await expect(h.service.setServerUrl('ftp://bad')).rejects.toThrow(/valid/i);
     const status = await h.service.setServerUrl('');
     expect(status.apiBaseUrl).toBe('');
+  });
+
+  it('stores a Telegram-only proxy and routes Telegram clients through it', async () => {
+    const h = createHarness({ withProxyFactory: true });
+    await Promise.all([h.libraryStore.load(), h.playlistStore.load(), h.telegramStore.load()]);
+    await expect(h.service.setProxyUrl('socks5://127.0.0.1:10808')).rejects.toThrow(/proxy/i);
+    const status = await h.service.setProxyUrl('http://127.0.0.1:10808/');
+    expect(status.proxyUrl).toBe('http://127.0.0.1:10808');
+    expect(h.telegramStore.get().proxyUrl).toBe('http://127.0.0.1:10808');
+    const connected = await h.service.connect(TOKEN);
+    expect(connected.proxyUrl).toBe('http://127.0.0.1:10808');
+    expect(h.proxyCalls).toEqual(['http://127.0.0.1:10808']);
+    await h.service.syncNow();
+    expect(h.proxyCalls).toHaveLength(1);
+    const disconnected = await h.service.disconnect();
+    expect(disconnected.proxyUrl).toBe('http://127.0.0.1:10808');
+    expect(disconnected.connected).toBe(false);
+    const cleared = await h.service.setProxyUrl('');
+    expect(cleared.proxyUrl).toBe('');
+    expect(h.getProxyCloseCalls()).toBe(1);
+    await h.service.connect(TOKEN);
+    expect(h.proxyCalls).toHaveLength(1);
+    h.service.dispose();
   });
 });

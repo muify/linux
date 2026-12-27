@@ -1,5 +1,6 @@
 import { coverIdForUrl, sha1Hex } from './covers';
 import { normalizeText } from './library';
+import { MAX_PLAYLIST_TRACKS } from './playlists';
 import type { CloudTrackLink, LibraryData, Playlist, PlaylistsData, Track } from './types';
 
 /** Pure merge of Muify Cloud archive manifest documents into the local library. */
@@ -502,8 +503,9 @@ export function mergeCloudArchive(
     }
   }
 
+  const playlistIds = orderedIds.slice(0, MAX_PLAYLIST_TRACKS);
   const nextLibrary: LibraryData = libraryChanged ? { ...library, tracks: nextTracks } : library;
-  const nextPlaylists = updateCloudPlaylist(playlists, orderedIds, now);
+  const nextPlaylists = updateCloudPlaylist(playlists, playlistIds, now);
   return {
     library: nextLibrary,
     playlists: nextPlaylists,
@@ -515,7 +517,7 @@ export function mergeCloudArchive(
       cloudArtists: (input.artists ?? []).length,
       cloudAlbums: (input.albums ?? []).length,
       cloudAudioAvailable,
-      playlistTracks: orderedIds.length
+      playlistTracks: playlistIds.length
     }
   };
 }

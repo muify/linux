@@ -37,14 +37,22 @@ restrictive permissions and are never sent to the renderer or logged.
   pending state, and update once provider makes audio available on next sync. Handle
   unsupported/unauthorized gracefully; never retry forever without user feedback.
 - **CLOUD-06** Sync state/errors/lastSync emitted to UI (`onCloudState`). Concurrent
-  sync/request operations serialised; stale token shows reconnect guidance.
+  sync/request operations serialised; stale token shows reconnect guidance. Manifest
+  pagination reports live per-page item counts in progress (throttled UI updates) and every
+  request has a timeout; users can stop an in-progress sync, which aborts the active request
+  and resets syncing state cleanly. The Cloud Archive playlist is capped to the playlist
+  track limit (250,000) without failing the whole sync, and the download toggle remains
+  interactive while a sync runs.
 
 ## Telegram bot inbox
 
-- **TELEGRAM-01** Configuration takes a BotFather bot token and optional self-hosted local
-  Bot API server URL; validate token/server, store in `telegram.json` 0600. Disconnect
-  stops polling and clears token. Sync runs manually and periodically (about every 5 min)
-  while connected.
+- **TELEGRAM-01** Configuration takes a BotFather bot token, optional self-hosted local
+  Bot API server URL and optional HTTP(S) proxy URL (`http://` or `https://`, e.g.
+  `http://127.0.0.1:10808`); validate each value, store in `telegram.json` 0600. The proxy is
+  scoped ONLY to Telegram Bot API checks and Telegram file downloads — all other app network
+  features connect directly. Changing the proxy while connected triggers a Telegram check
+  with the new route. Disconnect stops polling, clears the token and preserves server/proxy
+  preferences. Sync runs manually and periodically (about every 5 min) while connected.
 - **TELEGRAM-02** Poll updates via Bot API `getUpdates` (long-poll/timeout with offset
   persistence), discover joined chats, and accept audio/voice/document files that are audio
   media. Support official Bot API (`api.telegram.org`) and local Bot API server

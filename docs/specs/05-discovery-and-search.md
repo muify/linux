@@ -17,7 +17,13 @@
   categories/discover cards; clear button resets to that state.
 - **SEARCH-05** Local search MUST not wait on network. Remote queries are debounced
   (~180 ms) and cancelled/ignored when stale (out-of-order responses must not replace newer
-  results).
+  results). Local search MUST cache a pre-normalized index per library snapshot (and derive
+  albums/artists once) so keystroke queries do not re-normalize every field; with 10k tracks
+  warm queries should be single-digit milliseconds rather than hundreds. Sort ties use a
+  cached collator, and large result sets use bounded top-K selection instead of full sorts.
+  Typing must not re-render unrelated navigation/screens and may defer local result
+  computation while keeping the input responsive. Index caches MUST invalidate when library or
+  playlist snapshots change.
 - **SEARCH-06** Selecting a local album/artist/playlist navigates; selecting a track uses
   the shared activation rule (playable → play now in context, else smart download / source
   actions).

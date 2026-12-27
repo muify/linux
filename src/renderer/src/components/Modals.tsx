@@ -2,6 +2,7 @@ import { useId, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { MAX_PLAYLIST_DESCRIPTION, MAX_PLAYLIST_NAME, validatePlaylistFields } from '../../../shared/playlists';
 import {
+  compareText,
   countTracks,
   formatDuration,
   formatLongDuration,
@@ -370,7 +371,7 @@ function AddTracksModal({ playlistId, onClose }: { playlistId: string; onClose: 
   const [status, setStatus] = useState('');
 
   const sortedTracks = useMemo(
-    () => tracks.slice().sort((a, b) => a.title.localeCompare(b.title, 'en', { sensitivity: 'base' })),
+    () => tracks.slice().sort((a, b) => compareText(a.title, b.title)),
     [tracks]
   );
   const normalizedQuery = normalizeText(query);

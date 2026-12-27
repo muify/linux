@@ -12,6 +12,7 @@ import {
   StopIcon,
   TrashIcon
 } from '../components/Icons';
+import { useActivity } from '../state/activity';
 import { useLibrary } from '../state/library';
 import { useNavigation } from '../state/navigation';
 import { useToast } from '../state/toast';
@@ -36,7 +37,8 @@ function torrentPercent(task: TorrentTask): number | null {
 }
 
 export function DownloadsScreen() {
-  const { downloads, torrents, smartDownloads, settings, tracksById, isTrackPlayable } = useLibrary();
+  const { settings, tracksById, isTrackPlayable } = useLibrary();
+  const { downloads, torrents, smartDownloads } = useActivity();
   const { navigate } = useNavigation();
   const { openModal } = useUI();
   const { toast } = useToast();

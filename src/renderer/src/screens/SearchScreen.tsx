@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { albumIdFor, formatDuration, resolveTracks, songCountLabel } from '../../../shared/library';
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { albumIdFor, compareText, formatDuration, resolveTracks, songCountLabel } from '../../../shared/library';
 import { searchLibrary } from '../../../shared/search';
 import type { Album, Artist, Playlist, Track } from '../../../shared/types';
 import type { ArchiveSearchItem } from '../../../shared/archive';
@@ -27,7 +27,7 @@ import { AlbumCard, ArtistCard, CreatePlaylistCard, LikedCard, PlaylistCard } fr
 import { useAlbumMenu, useArtistMenu, usePlaylistMenu, useTrackMenu } from '../components/menus';
 import { TrackList } from '../components/TrackList';
 import { useLibrary } from '../state/library';
-import { useNavigation } from '../state/navigation';
+import { useNavigation, useSearch } from '../state/navigation';
 import { usePlayer } from '../state/player';
 import { useToast } from '../state/toast';
 import { useUI } from '../state/ui';
@@ -85,7 +85,8 @@ const EMPTY_REMOTE: RemoteState = {
 };
 
 export function SearchScreen() {
-  const { searchQuery, setSearchQuery, navigate, openSearch } = useNavigation();
+  const { navigate } = useNavigation();
+  const { searchQuery, setSearchQuery, openSearch } = useSearch();
   const {
     library,
     tracksById,
@@ -124,9 +125,10 @@ export function SearchScreen() {
   const remoteSeq = useRef(0);
 
   const query = searchQuery.trim();
+  const deferredQuery = useDeferredValue(searchQuery);
   const results = useMemo(
-    () => searchLibrary(library, playlistsData, searchQuery, { limitPerSection: 50 }),
-    [library, playlistsData, searchQuery]
+    () => searchLibrary(library, playlistsData, deferredQuery, { limitPerSection: 50, albums, artists }),
+    [library, playlistsData, deferredQuery, albums, artists]
   );
   const recent = state.recentlyPlayed[0] ?? null;
 
@@ -362,8 +364,11 @@ export function SearchScreen() {
   };
 
   const allTracksSorted = useMemo(
-    () => tracks.slice().sort((a, b) => a.title.localeCompare(b.title, 'en', { sensitivity: 'base' })),
-    [tracks]
+    () =>
+      query.length === 0 && (browse === null || browse.kind === 'all')
+        ? tracks.slice().sort((a, b) => compareText(a.title, b.title))
+        : [],
+    [tracks, query.length, browse]
   );
 
   const renderBrowse = (active: BrowseState) => {

@@ -85,10 +85,15 @@ describe('CloudClient', () => {
       return new Response(JSON.stringify({ items: [{ _id: 'ar-2', name: 'Two' }], nextCursor: null, serverTime: 556 }), { status: 200 });
     }) as typeof fetch;
     const client = new CloudClient(BASE, TOKEN, fakeFetch);
-    const page = await client.fetchManifest('artists', 123);
+    const progress: Array<[number, number]> = [];
+    const page = await client.fetchManifest('artists', 123, (fetched, pages) => progress.push([fetched, pages]));
     expect(page.items.map((item) => item._id)).toEqual(['ar-1', 'ar-2']);
     expect(page.pages).toBe(2);
     expect(page.serverTime).toBe(556);
+    expect(progress).toEqual([
+      [1, 1],
+      [2, 2]
+    ]);
     expect(urls[0]).toBe(`${BASE}/v1/archive/artists?since=123&limit=500`);
     expect(urls[1]).toContain('cursor=abc%2F123');
     expect(urls[1]).toContain('since=123');

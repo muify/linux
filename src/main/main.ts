@@ -114,6 +114,7 @@ const CHANNELS = {
   cloudSetUseForDownloads: 'cloud:set-use-for-downloads',
   cloudDisconnect: 'cloud:disconnect',
   cloudSync: 'cloud:sync',
+  cloudCancelSync: 'cloud:cancel-sync',
   cloudDownloadTrack: 'cloud:download-track',
   cloudRequestTrack: 'cloud:request-track',
   cloudRequestAlbum: 'cloud:request-album',
@@ -121,6 +122,7 @@ const CHANNELS = {
   cloudState: 'cloud:state',
   telegramConnect: 'telegram:connect',
   telegramSetServerUrl: 'telegram:set-server-url',
+  telegramSetProxyUrl: 'telegram:set-proxy-url',
   telegramDisconnect: 'telegram:disconnect',
   telegramSync: 'telegram:sync',
   telegramState: 'telegram:state',
@@ -1048,6 +1050,10 @@ function registerIpc(): void {
     return await cloudService.syncNow();
   });
 
+  ipcMain.handle(CHANNELS.cloudCancelSync, async () => {
+    return cloudService.cancelSync();
+  });
+
   ipcMain.handle(CHANNELS.cloudDownloadTrack, async (_event, rawTrackId: unknown) => {
     if (!isValidTrackId(rawTrackId)) throw new ValidationError('Invalid track id.');
     return await cloudService.downloadTrack(rawTrackId);
@@ -1090,6 +1096,17 @@ function registerIpc(): void {
       void telegramService
         .syncNow()
         .catch((error) => logError('Telegram sync after server change failed:', error instanceof Error ? error.message : error));
+    }
+    return status;
+  });
+
+  ipcMain.handle(CHANNELS.telegramSetProxyUrl, async (_event, rawUrl: unknown) => {
+    if (typeof rawUrl !== 'string' || rawUrl.length > 2048) throw new ValidationError('Enter a valid proxy URL.');
+    const status = await telegramService.setProxyUrl(rawUrl);
+    if (status.connected && !status.syncing) {
+      void telegramService
+        .syncNow()
+        .catch((error) => logError('Telegram sync after proxy change failed:', error instanceof Error ? error.message : error));
     }
     return status;
   });
@@ -1790,5 +1807,6 @@ if (!gotSingleInstanceLock) {
       }
     }
     torrentService?.dispose();
+    telegramService?.dispose();
   });
 }

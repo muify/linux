@@ -8,6 +8,7 @@ import { DownloadIcon, RefreshIcon } from '../components/Icons';
 import { NotFound } from '../components/NotFound';
 import { SectionHeader } from '../components/Cards';
 import { TrackList } from '../components/TrackList';
+import { useActivity } from '../state/activity';
 import { useLibrary } from '../state/library';
 import { useNavigation } from '../state/navigation';
 import { usePlayer } from '../state/player';
@@ -20,11 +21,11 @@ export function AlbumScreen({ albumId }: { albumId: string }) {
     albums,
     tracksById,
     enrichment,
-    enrichmentProgress,
     isTrackPlayable,
     ensureAlbumTracklist,
     smartDownloadTracks
   } = useLibrary();
+  const { enrichmentProgress } = useActivity();
   const { state, currentTrack, playContext, togglePlay, shufflePlay } = usePlayer();
   const { navigate } = useNavigation();
   const { toast } = useToast();

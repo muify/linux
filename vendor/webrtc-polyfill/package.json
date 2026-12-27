@@ -1,0 +1,15 @@
+{
+  "name": "webrtc-polyfill",
+  "version": "1.2.2",
+  "description": "WebRTC-free stub used by Muify so WebTorrent runs BitTorrent over TCP/uTP without bundling libdatachannel.",
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.js",
+      "default": "./index.js"
+    }
+  },
+  "license": "MIT"
+}

@@ -1400,3 +1400,19 @@
   font-weight: 600;
   transform: translateX(2px);
 }
+
+.screen-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 220px;
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.library-more {
+  display: flex;
+  justify-content: center;
+  padding: 18px 0 4px;
+}

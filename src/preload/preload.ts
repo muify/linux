@@ -53,6 +53,7 @@ const CHANNELS = {
   cloudSetUseForDownloads: 'cloud:set-use-for-downloads',
   cloudDisconnect: 'cloud:disconnect',
   cloudSync: 'cloud:sync',
+  cloudCancelSync: 'cloud:cancel-sync',
   cloudDownloadTrack: 'cloud:download-track',
   cloudRequestTrack: 'cloud:request-track',
   cloudRequestAlbum: 'cloud:request-album',
@@ -60,6 +61,7 @@ const CHANNELS = {
   cloudState: 'cloud:state',
   telegramConnect: 'telegram:connect',
   telegramSetServerUrl: 'telegram:set-server-url',
+  telegramSetProxyUrl: 'telegram:set-proxy-url',
   telegramDisconnect: 'telegram:disconnect',
   telegramSync: 'telegram:sync',
   telegramState: 'telegram:state',
@@ -170,6 +172,7 @@ const api: MuifyApi = {
     ipcRenderer.invoke(CHANNELS.cloudSetUseForDownloads, value),
   cloudDisconnect: (): Promise<CloudStatus> => ipcRenderer.invoke(CHANNELS.cloudDisconnect),
   cloudSync: (): Promise<CloudSyncResult> => ipcRenderer.invoke(CHANNELS.cloudSync),
+  cloudCancelSync: (): Promise<boolean> => ipcRenderer.invoke(CHANNELS.cloudCancelSync),
   cloudDownloadTrack: (trackId: string): Promise<CloudDownloadResult> =>
     ipcRenderer.invoke(CHANNELS.cloudDownloadTrack, trackId),
   cloudRequestTrack: (trackId: string): Promise<CloudRequestResult> =>
@@ -182,6 +185,8 @@ const api: MuifyApi = {
   telegramConnect: (token: string): Promise<TelegramStatus> => ipcRenderer.invoke(CHANNELS.telegramConnect, token),
   telegramSetServerUrl: (url: string): Promise<TelegramStatus> =>
     ipcRenderer.invoke(CHANNELS.telegramSetServerUrl, url),
+  telegramSetProxyUrl: (url: string): Promise<TelegramStatus> =>
+    ipcRenderer.invoke(CHANNELS.telegramSetProxyUrl, url),
   telegramDisconnect: (): Promise<TelegramStatus> => ipcRenderer.invoke(CHANNELS.telegramDisconnect),
   telegramSync: (): Promise<TelegramSyncResult> => ipcRenderer.invoke(CHANNELS.telegramSync),
 

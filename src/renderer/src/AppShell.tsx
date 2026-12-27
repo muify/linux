@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type { CSSProperties, DragEvent as ReactDragEvent } from 'react';
 import type { Route } from '../../shared/types';
 import { ContextMenu } from './components/ContextMenu';
@@ -9,19 +9,28 @@ import type { NowPlayingTab } from './components/NowPlayingPanel';
 import { PlaybackBar } from './components/PlaybackBar';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
-import { AlbumScreen } from './screens/AlbumScreen';
-import { ArchiveScreen } from './screens/ArchiveScreen';
-import { ArchiveSearchScreen } from './screens/ArchiveSearchScreen';
-import { ArtistCollectionScreen } from './screens/ArtistCollectionScreen';
-import { ArtistScreen } from './screens/ArtistScreen';
-import { DownloadsScreen } from './screens/DownloadsScreen';
 import { HomeScreen } from './screens/HomeScreen';
-import { LibraryScreen } from './screens/LibraryScreen';
-import { LikedScreen } from './screens/LikedScreen';
-import { MixScreen } from './screens/MixScreen';
-import { PlaylistScreen } from './screens/PlaylistScreen';
-import { SearchScreen } from './screens/SearchScreen';
-import { SettingsScreen } from './screens/SettingsScreen';
+
+const AlbumScreen = lazy(() => import('./screens/AlbumScreen').then((module) => ({ default: module.AlbumScreen })));
+const ArchiveScreen = lazy(() => import('./screens/ArchiveScreen').then((module) => ({ default: module.ArchiveScreen })));
+const ArchiveSearchScreen = lazy(() =>
+  import('./screens/ArchiveSearchScreen').then((module) => ({ default: module.ArchiveSearchScreen }))
+);
+const ArtistCollectionScreen = lazy(() =>
+  import('./screens/ArtistCollectionScreen').then((module) => ({ default: module.ArtistCollectionScreen }))
+);
+const ArtistScreen = lazy(() => import('./screens/ArtistScreen').then((module) => ({ default: module.ArtistScreen })));
+const DownloadsScreen = lazy(() =>
+  import('./screens/DownloadsScreen').then((module) => ({ default: module.DownloadsScreen }))
+);
+const LibraryScreen = lazy(() => import('./screens/LibraryScreen').then((module) => ({ default: module.LibraryScreen })));
+const LikedScreen = lazy(() => import('./screens/LikedScreen').then((module) => ({ default: module.LikedScreen })));
+const MixScreen = lazy(() => import('./screens/MixScreen').then((module) => ({ default: module.MixScreen })));
+const PlaylistScreen = lazy(() =>
+  import('./screens/PlaylistScreen').then((module) => ({ default: module.PlaylistScreen }))
+);
+const SearchScreen = lazy(() => import('./screens/SearchScreen').then((module) => ({ default: module.SearchScreen })));
+const SettingsScreen = lazy(() => import('./screens/SettingsScreen').then((module) => ({ default: module.SettingsScreen })));
 import { useLibrary } from './state/library';
 import { useNavigation } from './state/navigation';
 import { usePlayer } from './state/player';
@@ -223,7 +232,16 @@ export function AppShell() {
         <main className="main-panel panel" id="main-content">
           <TopBar />
           <div className="main-scroll" ref={scrollRef} id="main-scroll">
-            <ScreenRouter />
+            <Suspense
+              fallback={
+                <div className="screen-loading" role="status" aria-live="polite">
+                  <span className="spinner" aria-hidden="true" />
+                  Loading…
+                </div>
+              }
+            >
+              <ScreenRouter />
+            </Suspense>
           </div>
         </main>
         {nowOpen ? (

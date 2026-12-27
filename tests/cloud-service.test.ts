@@ -248,6 +248,42 @@ describe('CloudService', () => {
     await expect(h.cloudService.downloadTrack(localTrackId)).rejects.toThrow(/not available|no audio/i);
   });
 
+  it('stops an in-progress sync cleanly when cancelled', async () => {
+    const h = createHarness();
+    await Promise.all([h.libraryStore.load(), h.playlistStore.load(), h.cloudStore.load()]);
+    await h.cloudService.configure({ baseUrl: 'https://muify.example.test', token: TOKEN });
+    const serviceInternals = h.cloudService as unknown as { fetchImpl: typeof fetch };
+    const baseFetch = serviceInternals.fetchImpl;
+    let aborted = false;
+    serviceInternals.fetchImpl = ((url: string | URL | Request, init?: RequestInit) => {
+      if (String(url).includes('/v1/archive/tracks')) {
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener(
+            'abort',
+            () => {
+              aborted = true;
+              reject(new DOMException('Aborted', 'AbortError'));
+            },
+            { once: true }
+          );
+        });
+      }
+      return baseFetch(url, init);
+    }) as typeof fetch;
+    const sync = h.cloudService.syncNow();
+    for (let i = 0; i < 50 && h.cloudService.status().progress.phase !== 'Fetching tracks'; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expect(h.cloudService.status().syncing).toBe(true);
+    expect(h.cloudService.status().progress.phase).toBe('Fetching tracks');
+    expect(h.cloudService.cancelSync()).toBe(true);
+    await expect(sync).rejects.toThrow(/stopped/i);
+    expect(aborted).toBe(true);
+    expect(h.cloudService.status().syncing).toBe(false);
+    expect(h.cloudService.cancelSync()).toBe(false);
+    expect(h.cloudStore.get().lastError).toBe('');
+  });
+
   it('records sync failures in state without leaking the token', async () => {
     const h = createHarness();
     await Promise.all([h.libraryStore.load(), h.playlistStore.load(), h.cloudStore.load()]);

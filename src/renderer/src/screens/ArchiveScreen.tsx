@@ -3,6 +3,7 @@ import { formatBytes, formatDuration } from '../../../shared/library';
 import type { ArchiveItem, ArchiveTrack } from '../../../shared/archive';
 import { CoverArt } from '../components/CoverArt';
 import { ExternalLinkIcon, DownloadIcon, PlayIcon, AlertIcon, CheckCircleIcon, RefreshIcon, ShieldIcon } from '../components/Icons';
+import { useActivity } from '../state/activity';
 import { useLibrary } from '../state/library';
 import { useNavigation } from '../state/navigation';
 import { usePlayer } from '../state/player';
@@ -12,7 +13,8 @@ import { cleanErrorMessage, cx, safeWebLink } from '../utils';
 type RowState = 'playable' | 'downloading' | 'paused' | 'failed' | 'remote';
 
 export function ArchiveScreen({ identifier }: { identifier: string }) {
-  const { tracksById, isTrackPlayable, downloads } = useLibrary();
+  const { tracksById, isTrackPlayable } = useLibrary();
+  const { downloads } = useActivity();
   const { playContext } = usePlayer();
   const { navigate } = useNavigation();
   const { toast } = useToast();

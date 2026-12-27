@@ -9,19 +9,30 @@ interface NavigationContextValue {
   navigate: (route: Route) => void;
   goBack: () => void;
   goForward: () => void;
+  scrollToTopSignal: number;
+}
+
+interface SearchContextValue {
   searchQuery: string;
   setSearchQuery: (query: string) => void;
   /** Open the Search screen (if needed) and optionally focus the top-bar field. */
   openSearch: (options?: { focus?: boolean; query?: string }) => void;
   focusSearchSignal: number;
-  scrollToTopSignal: number;
 }
 
 const NavigationContext = createContext<NavigationContextValue | null>(null);
+const SearchContext = createContext<SearchContextValue | null>(null);
 
 export function useNavigation(): NavigationContextValue {
   const value = useContext(NavigationContext);
   if (!value) throw new Error('useNavigation must be used inside NavigationProvider');
+  return value;
+}
+
+/** Search input state is separate so typing does not re-render navigation consumers. */
+export function useSearch(): SearchContextValue {
+  const value = useContext(SearchContext);
+  if (!value) throw new Error('useSearch must be used inside NavigationProvider');
   return value;
 }
 
@@ -123,7 +134,7 @@ export function NavigationProvider({ children }: { children: ReactNode }) {
     if (title !== null) document.title = title;
   }, [route]);
 
-  const value = useMemo<NavigationContextValue>(
+  const navigationValue = useMemo<NavigationContextValue>(
     () => ({
       route,
       canGoBack: history.index > 0,
@@ -131,14 +142,19 @@ export function NavigationProvider({ children }: { children: ReactNode }) {
       navigate,
       goBack,
       goForward,
-      searchQuery,
-      setSearchQuery,
-      openSearch,
-      focusSearchSignal,
       scrollToTopSignal
     }),
-    [route, history.index, history.entries.length, navigate, goBack, goForward, searchQuery, openSearch, focusSearchSignal, scrollToTopSignal]
+    [route, history.index, history.entries.length, navigate, goBack, goForward, scrollToTopSignal]
   );
 
-  return <NavigationContext.Provider value={value}>{children}</NavigationContext.Provider>;
+  const searchValue = useMemo<SearchContextValue>(
+    () => ({ searchQuery, setSearchQuery, openSearch, focusSearchSignal }),
+    [searchQuery, openSearch, focusSearchSignal]
+  );
+
+  return (
+    <NavigationContext.Provider value={navigationValue}>
+      <SearchContext.Provider value={searchValue}>{children}</SearchContext.Provider>
+    </NavigationContext.Provider>
+  );
 }

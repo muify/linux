@@ -103,6 +103,8 @@ export interface TelegramState {
   chats: Record<string, TelegramChatState>;
   processedFiles: string[];
   apiBaseUrl: string;
+  /** Optional HTTP(S) proxy URL applied only to Telegram API/file requests. */
+  proxyUrl: string;
   pendingLargeFiles: TelegramPendingFile[];
   lastSyncAt: number | null;
   lastSummary: string;
@@ -136,7 +138,7 @@ export const TELEGRAM_MAX_PROCESSED_KEYS = 4000;
 export const TELEGRAM_MAX_PENDING_LARGE_FILES = 1000;
 export const TELEGRAM_MAX_TRACKED_CHATS = 300;
 
-export function emptyTelegramState(apiBaseUrl = ''): TelegramState {
+export function emptyTelegramState(apiBaseUrl = '', proxyUrl = ''): TelegramState {
   return {
     version: 1,
     token: '',
@@ -146,6 +148,7 @@ export function emptyTelegramState(apiBaseUrl = ''): TelegramState {
     chats: {},
     processedFiles: [],
     apiBaseUrl,
+    proxyUrl,
     pendingLargeFiles: [],
     lastSyncAt: null,
     lastSummary: '',
@@ -171,6 +174,7 @@ export interface TelegramStatus {
   botId: number;
   botUsername: string;
   apiBaseUrl: string;
+  proxyUrl: string;
   lastSyncAt: number | null;
   lastSummary: string;
   lastError: string;
@@ -215,6 +219,13 @@ export function sanitizeTelegramState(raw: unknown): TelegramState | null {
   if (typeof value.lastUpdateId !== 'number' || !Number.isFinite(value.lastUpdateId) || value.lastUpdateId < 0) return null;
   const apiBaseUrl = normalizeTelegramServerUrl(typeof value.apiBaseUrl === 'string' ? value.apiBaseUrl : '');
   if (apiBaseUrl === null) return null;
+  const proxyUrl =
+    typeof value.proxyUrl === 'string'
+      ? normalizeTelegramProxyUrl(value.proxyUrl)
+      : value.proxyUrl === undefined || value.proxyUrl === null
+        ? ''
+        : null;
+  if (proxyUrl === null) return null;
   const chats: Record<string, TelegramChatState> = {};
   if (value.chats && typeof value.chats === 'object' && !Array.isArray(value.chats)) {
     for (const [key, entry] of Object.entries(value.chats as Record<string, unknown>).slice(0, TELEGRAM_MAX_TRACKED_CHATS)) {
@@ -283,6 +294,7 @@ export function sanitizeTelegramState(raw: unknown): TelegramState | null {
     chats,
     processedFiles,
     apiBaseUrl,
+    proxyUrl,
     pendingLargeFiles,
     lastSyncAt,
     lastSummary: typeof value.lastSummary === 'string' ? value.lastSummary.slice(0, 500) : '',
@@ -334,6 +346,30 @@ export function normalizeTelegramServerUrl(raw: string): string | null {
     return path === '' ? '' : null;
   }
   return `${scheme}//${url.host}${path}`;
+}
+
+/**
+ * `''` = direct connection; null = invalid; otherwise a canonical HTTP(S) proxy URL.
+ * This proxy is intentionally separate from system/cloud/archive settings and is only
+ * used by the Telegram bot client (API calls and file downloads).
+ */
+export function normalizeTelegramProxyUrl(raw: string): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return '';
+  if (trimmed.length > 2048 || /\s/.test(trimmed)) return null;
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  const scheme = url.protocol.toLowerCase();
+  if (scheme !== 'http:' && scheme !== 'https:') return null;
+  if (!url.hostname || url.search || url.hash) return null;
+  if (url.pathname.replace(/\/+$/, '') !== '') return null;
+  const auth = url.username || url.password ? `${url.username}${url.password ? `:${url.password}` : ''}@` : '';
+  return `${scheme}//${auth}${url.host}`;
 }
 
 export interface TelegramServerConfig {

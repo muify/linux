@@ -5,7 +5,7 @@ import type { Playlist, PlaylistsData, Track } from './types';
 export const MAX_PLAYLIST_NAME = 100;
 export const MAX_PLAYLIST_DESCRIPTION = 300;
 export const MAX_PLAYLISTS = 500;
-export const MAX_PLAYLIST_TRACKS = 100000;
+export const MAX_PLAYLIST_TRACKS = 250000;
 export const MAX_PINNED_PLAYLISTS = 4;
 
 export type PlaylistSortMode = 'title' | 'artist' | 'album' | 'added' | 'duration';

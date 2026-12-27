@@ -8,7 +8,7 @@ It works fully offline; metadata enrichment, Internet Archive discovery, contain
 are optional features you configure or invoke yourself. Implementation-neutral client specs
 live in [`docs/specs/`](docs/specs/README.md).
 
-Built with Electron, React, TypeScript and Vite. Version **1.0.1**.
+Built with Electron, React, TypeScript and Vite. Version **1.0.2**.
 
 ![Muify home screen with the sample library playing](docs/screenshots/home.png)
 
@@ -90,6 +90,14 @@ Built with Electron, React, TypeScript and Vite. Version **1.0.1**.
   desktop entry all use `com.muify.linux`; icons ship from 16–512 px plus SVG, the installer
   always writes the desktop entry with a vector fallback, and startup migrates v1.0.0
   `muify.desktop` entries so GNOME can show the icon and pin Muify to the Dash.
+- **Performance** — local search uses a cached pre-normalized index with a cached collator
+  (thousands of tracks search in a few milliseconds after index warm-up), typing search no
+  longer re-renders the whole app, route screens load lazily, download/torrent/enrichment/
+  scan progress lives in an isolated activity context, large album grids paginate, and data
+  files use compact atomic JSON. The packaged runtime drops locale files other than en-US,
+  source maps, non-Linux native prebuilds, unused stream polyfill builds and the
+  libdatachannel/WebRTC native addon (WebTorrent uses TCP/uTP), and compresses releases with
+  maximum compression.
 - **Accessible** — real buttons, `aria-label`/`aria-pressed`/`aria-current` states, visible
   focus rings, semantic tables/tabs/menus, native `<dialog>` modals with focus trapping and
   Escape handling, keyboard-navigable context menus (Shift+F10 / ContextMenu key on track
@@ -100,12 +108,17 @@ Built with Electron, React, TypeScript and Vite. Version **1.0.1**.
   with cloud precedence on conflicts while keeping local-only tracks, folders and playlists.
   Cloud-linked tracks stream through the `muify://` protocol with bearer auth and Range
   support, can be downloaded locally, or requested through `POST /v1/requests`. A system
-  **Cloud Archive** playlist collects linked tracks, and syncs every 10 minutes while connected.
+  **Cloud Archive** playlist collects linked tracks (up to 250,000 entries), and syncs every
+  10 minutes while connected. Large first syncs report live per-page progress and can be
+  stopped from the Cloud archive card without blocking the download toggle.
 - **Telegram bot inbox (optional)** — Settings → Telegram connects your own @BotFather bot
   (token stored locally). The app polls the official Bot API or an optional self-hosted local
   Bot API server, tracks chats the bot joined, dedupes by `file_unique_id`, and imports posted
   audio into the library and a **Telegram Files** playlist. Files over 20 MB (cloud API) are
-  parked pending for a local Bot API server (up to 2 GB); syncs every 5 minutes.
+  parked pending for a local Bot API server (up to 2 GB); syncs every 5 minutes. An optional
+  HTTP(S) proxy URL (for example `http://127.0.0.1:10808`) can be configured for Telegram
+  only — API checks and Telegram file downloads use it while every other feature connects
+  directly.
 - **Spotify backup import** — Settings → Spotify backup import reads metadata only from
   Spotify Account Data exports (`Playlist1.json`, `YourLibrary.json`,
   `StreamingHistory_music_*.json`), Spotify Extended Streaming History exports
@@ -146,28 +159,28 @@ curl -fsSL https://raw.githubusercontent.com/muify/linux/main/install.sh | bash
 This downloads the latest GitHub Release AppImage, verifies its SHA-256 checksum, installs
 it as `~/.local/bin/muify`, and adds the Muify desktop entry (`com.muify.linux.desktop`)
 and icons under `~/.local/share`. Re-run the same command to update. It never touches your
-library (`~/.config/Muify`). Pass `MUIFY_VERSION=v1.0.1` to pin a release, or
+library (`~/.config/Muify`). Pass `MUIFY_VERSION=v1.0.2` to pin a release, or
 `MUIFY_INSTALL_DIR=~/bin` to choose another location.
 
 The desktop entry identity matches Electron's Wayland app ID and X11 `WM_CLASS`
 (`com.muify.linux`), so Ubuntu/GNOME groups the running window with the launcher icon and
-lets you pin Muify to the Dash. v1.0.1 also ships raster icons from 16 to 512 px plus a
+lets you pin Muify to the Dash. v1.0.2 also ships raster icons from 16 to 512 px plus a
 vector fallback, and upgrades/removes the legacy v1.0.0 `muify.desktop` entry. If you
-installed v1.0.0, re-run the installer (or reinstall the 1.0.1 `.deb`) and refresh the
+installed v1.0.0, re-run the installer (or reinstall the 1.0.2 `.deb`) and refresh the
 desktop database with `update-desktop-database ~/.local/share/applications` if your
 launcher still shows the old entry.
 
 ### Manual AppImage
 
 ```bash
-chmod +x muify-linux-v1.0.1.AppImage
-./muify-linux-v1.0.1.AppImage
+chmod +x muify-linux-v1.0.2.AppImage
+./muify-linux-v1.0.2.AppImage
 ```
 
 ### Debian / Ubuntu (.deb)
 
 ```bash
-sudo apt install ./muify-linux-v1.0.1.deb
+sudo apt install ./muify-linux-v1.0.2.deb
 muify
 ```
 
@@ -175,7 +188,7 @@ Release checksums are published alongside every build as `sha256sums.txt` and pe
 `.sha256` files:
 
 ```bash
-sha256sum -c muify-linux-v1.0.1.AppImage.sha256
+sha256sum -c muify-linux-v1.0.2.AppImage.sha256
 ```
 
 ### From source
@@ -220,7 +233,7 @@ Seek and volume sliders support the usual arrow, Page Up/Down, Home and End keys
 ```bash
 npm run typecheck    # tsc for renderer (src/renderer, src/shared) and main/preload
 npm run build        # tsc main/preload -> dist, Vite renderer -> dist/renderer
-npm test             # Vitest unit suite (271 tests across 37 files)
+npm test             # Vitest unit suite (277 tests across 38 files)
 npm run dist         # build + electron-builder AppImage and .deb into release/
 npm run dist:dir     # unpacked Linux build only
 ```
@@ -406,14 +419,14 @@ tests/                  Vitest unit tests
 
 ## Releasing
 
-The version lives in `package.json` (`1.0.1`). Pushing a tag `v1.0.1` runs
+The version lives in `package.json` (`1.0.2`). Pushing a tag `v1.0.2` runs
 `.github/workflows/release.yml`, which:
 
 1. verifies the tag matches `package.json`,
 2. runs `npm test`,
 3. builds main + renderer,
 4. packages the AppImage and `.deb` with electron-builder,
-5. renames them to `muify-linux-v1.0.1.AppImage` and `muify-linux-v1.0.1.deb`, writes
+5. renames them to `muify-linux-v1.0.2.AppImage` and `muify-linux-v1.0.2.deb`, writes
    `sha256sums.txt` plus per-asset `.sha256` files,
 6. creates the GitHub Release with `gh release create` and uploads the artifacts.
 

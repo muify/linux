@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { BootstrapData } from '../../shared/api';
 import { AppShell } from './AppShell';
+import { ActivityProvider } from './state/activity';
 import { LibraryProvider } from './state/library';
 import { NavigationProvider } from './state/navigation';
 import { PlayerProvider } from './state/player';
@@ -59,17 +60,19 @@ export default function App() {
 
   return (
     <ToastProvider>
-      <LibraryProvider initial={boot}>
-        <PlayerProvider initial={boot.playbackState}>
-          <UpdatesProvider initial={boot.updateState}>
-            <NavigationProvider>
-              <UIProvider>
-                <AppShell />
-              </UIProvider>
-            </NavigationProvider>
-          </UpdatesProvider>
-        </PlayerProvider>
-      </LibraryProvider>
+      <ActivityProvider initial={boot}>
+        <LibraryProvider initial={boot}>
+          <PlayerProvider initial={boot.playbackState}>
+            <UpdatesProvider initial={boot.updateState}>
+              <NavigationProvider>
+                <UIProvider>
+                  <AppShell />
+                </UIProvider>
+              </NavigationProvider>
+            </UpdatesProvider>
+          </PlayerProvider>
+        </LibraryProvider>
+      </ActivityProvider>
     </ToastProvider>
   );
 }

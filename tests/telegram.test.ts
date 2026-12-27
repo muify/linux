@@ -7,11 +7,13 @@ import {
   isAudioDocument,
   isValidTelegramToken,
   messageLinkFor,
+  normalizeTelegramProxyUrl,
   normalizeTelegramServerUrl,
   normalizeTelegramToken,
   planTelegramUpdates,
   requestOffset,
   safeTelegramFileName,
+  sanitizeTelegramState,
   telegramDedupeKey,
   telegramServerConfig
 } from '../src/shared/telegram';
@@ -44,6 +46,7 @@ function emptyState(): TelegramState {
     chats: {},
     processedFiles: [],
     apiBaseUrl: '',
+    proxyUrl: '',
     pendingLargeFiles: [],
     lastSyncAt: null,
     lastSummary: '',
@@ -61,6 +64,23 @@ describe('Telegram token and server policy', () => {
     expect(isValidTelegramToken('123:short')).toBe(false);
     expect(invalidTelegramTokenMessage('')).toMatch(/token/i);
     expect(invalidTelegramTokenMessage('123:short')).not.toContain('short');
+  });
+
+  it('normalizes Telegram-only HTTP(S) proxy URLs', () => {
+    expect(normalizeTelegramProxyUrl('')).toBe('');
+    expect(normalizeTelegramProxyUrl('   ')).toBe('');
+    expect(normalizeTelegramProxyUrl('http://127.0.0.1:10808/')).toBe('http://127.0.0.1:10808');
+    expect(normalizeTelegramProxyUrl('https://proxy.example:8443')).toBe('https://proxy.example:8443');
+    expect(normalizeTelegramProxyUrl('http://user:pass@127.0.0.1:10808')).toBe('http://user:pass@127.0.0.1:10808');
+    expect(normalizeTelegramProxyUrl('socks5://127.0.0.1:10808')).toBeNull();
+    expect(normalizeTelegramProxyUrl('http://127.0.0.1:10808/path')).toBeNull();
+    expect(normalizeTelegramProxyUrl('not a url')).toBeNull();
+    const base = emptyState();
+    expect(sanitizeTelegramState({ ...base, proxyUrl: 'http://127.0.0.1:10808/' })?.proxyUrl).toBe('http://127.0.0.1:10808');
+    const withoutProxy = { ...base } as Record<string, unknown>;
+    delete withoutProxy.proxyUrl;
+    expect(sanitizeTelegramState(withoutProxy)?.proxyUrl).toBe('');
+    expect(sanitizeTelegramState({ ...base, proxyUrl: 'ftp://bad' })).toBeNull();
   });
 
   it('normalizes Bot API server URLs like the Android client', () => {

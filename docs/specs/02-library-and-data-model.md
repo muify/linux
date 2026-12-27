@@ -140,7 +140,8 @@ Defaults include: `autoCheckUpdates=true`, `downloadQuality='high'`,
   `imports.json`, plus `covers/`, `downloads/` (audio), `updates/`.
 - **STORE-02** Every JSON write MUST be atomic: write temp file in the same directory,
   fsync/close, rename over target; set restrictive permissions (`0600` files) because tokens
-  and paths are private. Loaders MUST tolerate missing files, older/unknown fields and
+  and paths are private. Serialize compact JSON (no pretty-print whitespace) so large
+  libraries and archives stay smaller and faster to write/parse. Loaders MUST tolerate missing files, older/unknown fields and
   corrupt JSON by starting from a safe default while preserving the corrupt file for
   recovery (never crash on boot, never overwrite silently unread before user-visible warning
   where feasible).

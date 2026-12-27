@@ -262,6 +262,7 @@ describe('TorrentService', () => {
     const bytes = torrentBytes([{ path: 'song.mp3', length: 1000 }]);
     const task = await h.service.addTorrentBytes(bytes);
     await waitFor(() => h.service.getTasks().find((entry) => entry.id === task.id && entry.status === 'downloading'));
+    await h.torrentStore.flush();
     const saved = JSON.parse(fs.readFileSync(path.join(h.root, 'torrents.json'), 'utf8')) as TorrentState;
     expect(saved.tasks[0].status).toBe('downloading');
     h.service.dispose();

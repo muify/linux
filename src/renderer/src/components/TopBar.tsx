@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { useLibrary } from '../state/library';
-import { useNavigation } from '../state/navigation';
+import { useNavigation, useSearch } from '../state/navigation';
 import { cx } from '../utils';
 import { ChevronLeftIcon, ChevronRightIcon, CloseIcon, FolderPlusIcon, SearchIcon } from './Icons';
 
@@ -12,17 +12,8 @@ function isTypingTarget(target: EventTarget | null): boolean {
 }
 
 export function TopBar() {
-  const {
-    route,
-    canGoBack,
-    canGoForward,
-    goBack,
-    goForward,
-    navigate,
-    searchQuery,
-    setSearchQuery,
-    focusSearchSignal
-  } = useNavigation();
+  const { route, canGoBack, canGoForward, goBack, goForward, navigate } = useNavigation();
+  const { searchQuery, setSearchQuery, focusSearchSignal } = useSearch();
   const { addFolders, isAddingFolder, addRecentSearch } = useLibrary();
   const inputRef = useRef<HTMLInputElement>(null);
 
