@@ -539,10 +539,10 @@
 .avatar-btn {
   width: 34px;
   height: 34px;
-  border-radius: 50%;
+  border-radius: 10px;
   display: grid;
   place-items: center;
-  background: linear-gradient(145deg, #32e576 0%, #12a84b 100%);
+  background: transparent;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
   flex: none;
   transition: transform 0.15s var(--ease), box-shadow 0.15s ease;
@@ -557,8 +557,9 @@
 }
 
 .avatar-btn img {
-  width: 18px;
-  height: 18px;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
   object-fit: contain;
 }
 

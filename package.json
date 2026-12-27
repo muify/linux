@@ -46,7 +46,7 @@
     "appId": "com.muify.linux",
     "productName": "Muify",
     "executableName": "muify",
-    "copyright": "Copyright © 2026 Muify contributors",
+    "copyright": "Copyright \u00a9 2026 Muify contributors",
     "asar": true,
     "directories": {
       "output": "release",
@@ -106,7 +106,8 @@
       "artifactName": "muify-linux-${version}-${arch}.${ext}"
     },
     "appImage": {
-      "artifactName": "muify-linux-${version}-${arch}.${ext}"
+      "artifactName": "muify-linux-${version}-${arch}.${ext}",
+      "executableArgs": []
     },
     "deb": {
       "artifactName": "muify-linux-${version}-${arch}.${ext}"

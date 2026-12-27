@@ -627,7 +627,7 @@ export function SettingsScreen() {
             <h2 id="settings-updates-title">Software updates</h2>
             <p>
               Muify checks the public GitHub Releases of <span className="selectable">muify/linux</span> for new versions.
-              Updates never clear your library, playlists, settings or sync progress.
+              Updates never clear your library, playlists or settings.
             </p>
           </div>
         </header>

@@ -287,6 +287,35 @@ describe('LibraryService scanning', () => {
     await expect(service.removeFolder('')).rejects.toThrow(/Invalid folder/);
   });
 
+  it('keeps tracks when a non-root subfolder becomes unreadable during rescan', async () => {
+    if (typeof process.getuid === 'function' && process.getuid() === 0) return; // root bypasses chmod 000
+    const root = tempDir();
+    const music = path.join(root, 'music');
+    const subA = path.join(music, 'A');
+    const subB = path.join(music, 'B');
+    copyFileInto(RUN_TRACKS[0], RUN_DIR, subA);
+    copyFileInto(RUN_TRACKS[1], RUN_DIR, subB);
+    const { store, service, progress } = createService(root);
+    await store.load();
+    await service.addFolders([music]);
+    await service.requestScan();
+    expect(Object.keys(service.getLibrary().tracks)).toHaveLength(2);
+    const fileB = path.join(subB, RUN_TRACKS[1]);
+    const idB = trackIdForPath(fileB);
+    const before = service.getLibrary().tracks[idB];
+    fs.chmodSync(subB, 0o000);
+    try {
+      await service.requestScan();
+      const library = service.getLibrary();
+      expect(Object.keys(library.tracks)).toHaveLength(2);
+      expect(library.tracks[idB]).toEqual(before);
+      expect(progress[progress.length - 1].removed).toBe(0);
+      expect(progress[progress.length - 1].warnings.join(' ')).toMatch(/could not be read/i);
+    } finally {
+      fs.chmodSync(subB, 0o755);
+    }
+  });
+
   it('reloads a persisted library and preserves playlist files when scanning', async () => {
     const root = tempDir();
     const music = path.join(root, 'music');

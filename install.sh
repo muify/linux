@@ -48,9 +48,30 @@ RELEASE_JSON="$(curl -fsSL --retry 4 --retry-all-errors --retry-delay 2 --connec
   "$API_URL")" || die "Could not reach GitHub Releases at ${API_URL}."
 
 TAG="$(printf '%s\n' "$RELEASE_JSON" | grep -oE '"tag_name"[[:space:]]*:[[:space:]]*"[^"]+"' | head -1 | sed -E 's/.*"([^"]+)"$/\1/')"
-ASSET_URL="$(printf '%s\n' "$RELEASE_JSON" | grep -oE '"browser_download_url"[[:space:]]*:[[:space:]]*"[^"]+\.AppImage"' | head -1 | sed -E 's/.*"([^"]+)"$/\1/')"
 [[ -n "$TAG" ]] || die "No published release tag was found."
-[[ -n "$ASSET_URL" ]] || die "Release ${TAG} has no AppImage asset for x86_64 yet."
+
+# Only accept x86_64 AppImage assets from this repository's own release downloads.
+ASSET_LIST="$(printf '%s\n' "$RELEASE_JSON" | grep -oE '"browser_download_url"[[:space:]]*:[[:space:]]*"[^"]+"' | sed -E 's/.*"([^"]+)"$/\1/' || true)"
+ASSET_URL=""
+while IFS= read -r candidate_url; do
+  [[ -n "$candidate_url" ]] || continue
+  case "$candidate_url" in
+    "https://github.com/${REPO}/releases/download/"*) ;;
+    *) continue ;;
+  esac
+  candidate_name="${candidate_url##*/}"
+  lower_name="$(printf '%s' "$candidate_name" | tr '[:upper:]' '[:lower:]')"
+  case "$lower_name" in
+    *.appimage) ;;
+    *) continue ;;
+  esac
+  case "$lower_name" in
+    *arm*|*aarch64*|*armv7*) continue ;;
+  esac
+  ASSET_URL="$candidate_url"
+  break
+done <<< "$ASSET_LIST"
+[[ -n "$ASSET_URL" ]] || die "Release ${TAG} has no x86_64 AppImage asset yet."
 
 ASSET_NAME="$(basename "$ASSET_URL")"
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/muify-install.XXXXXX")"
@@ -61,13 +82,13 @@ curl -fL --retry 4 --retry-all-errors --retry-delay 2 --connect-timeout 15 --pro
   || die "Download failed."
 
 CHECKSUM_URL="${ASSET_URL}.sha256"
-if curl -fsSL --retry 4 --retry-all-errors --retry-delay 2 --connect-timeout 15 -o "$TMP_DIR/$ASSET_NAME.sha256" "$CHECKSUM_URL" 2>/dev/null; then
-  say "Verifying SHA-256 checksum…"
-  (cd "$TMP_DIR" && sha256sum -c "$ASSET_NAME.sha256" >/dev/null 2>&1) \
-    || die "Checksum verification failed. The download was discarded."
-else
-  say "No checksum asset published for ${TAG}; continuing."
-fi
+say "Downloading checksum…"
+curl -fsSL --retry 4 --retry-all-errors --retry-delay 2 --connect-timeout 15 -o "$TMP_DIR/$ASSET_NAME.sha256" "$CHECKSUM_URL" 2>/dev/null \
+  || die "The checksum file could not be downloaded; refusing to install an unverified update."
+say "Verifying SHA-256 checksum…"
+command -v sha256sum >/dev/null 2>&1 || die "sha256sum is required to verify the download."
+(cd "$TMP_DIR" && sha256sum -c "$ASSET_NAME.sha256" >/dev/null 2>&1) \
+  || die "Checksum verification failed. The download was discarded."
 
 mkdir -p "$BIN_DIR"
 if [[ -w "$BIN_DIR" ]]; then
@@ -82,20 +103,24 @@ if [[ "${MUIFY_NO_DESKTOP:-0}" != "1" ]]; then
   mkdir -p "$APP_DIR" "$ICON_DIR"
   ICON_URL="https://raw.githubusercontent.com/${REPO}/main/build/icons/muify-icon-512.png"
   if curl -fsSL --retry 4 --retry-all-errors --retry-delay 2 --connect-timeout 15 -o "$ICON_DIR/muify.png" "$ICON_URL" 2>/dev/null; then
+    # Quote the executable path per the Desktop Entry specification.
+    EXEC_PATH="${BIN_DIR//\\/\\\\}"
+    EXEC_PATH="${EXEC_PATH//\"/\\\"}"
+    EXEC_PATH="${EXEC_PATH//\$/\\\$}"
+    EXEC_PATH="${EXEC_PATH//\`/\\\`}"
     cat > "$APP_DIR/muify.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=Muify
 GenericName=Music Player
 Comment=Play and organize your local music library
-Exec=${BIN_DIR// /\\ }/muify %U
+Exec="$EXEC_PATH/muify"
 Icon=muify
 Terminal=false
 Categories=AudioVideo;Audio;Player;
 Keywords=music;player;audio;local;offline;playlist;library;
 StartupNotify=true
 StartupWMClass=Muify
-MimeType=audio/mpeg;audio/flac;audio/ogg;audio/opus;audio/wav;audio/x-wav;audio/mp4;x-scheme-handler/muify;
 EOF
     update-desktop-database "$APP_DIR" >/dev/null 2>&1 || true
     gtk-update-icon-cache -q -t "$DATA_HOME/icons/hicolor" >/dev/null 2>&1 || true

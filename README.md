@@ -40,7 +40,8 @@ Built with Electron, React, TypeScript and Vite. Version **1.0.0**.
   or Shift+F10) and Liked Songs.
 - **Accessible** — real buttons, `aria-label`/`aria-pressed`/`aria-current` states, visible
   focus rings, semantic tables/tabs/menus, native `<dialog>` modals with focus trapping and
-  Escape handling, keyboard-navigable context menus, and reduced-motion support.
+  Escape handling, keyboard-navigable context menus (Shift+F10 / ContextMenu key on track
+  lists and cards), and reduced-motion support.
 - **In-app updates** — public GitHub Releases of [`muify/linux`](https://github.com/muify/linux)
   with SemVer comparison, AppImage-over-deb asset selection, release notes, download
   progress, SHA-256 verification and self-replacing AppImage installs.
@@ -59,9 +60,9 @@ Built with Electron, React, TypeScript and Vite. Version **1.0.0**.
 | --- | --- |
 | ![Album detail](docs/screenshots/album.png) | ![Artist detail](docs/screenshots/artist.png) |
 
-| Settings · Software updates | Context menu |
-| --- | --- |
-| ![Settings updates](docs/screenshots/settings-updates.png) | ![Track context menu](docs/screenshots/context-menu.png) |
+| Settings · Software updates | Context menu | Add to playlist |
+| --- | --- | --- |
+| ![Settings updates](docs/screenshots/settings-updates.png) | ![Track context menu](docs/screenshots/context-menu.png) | ![Add to playlist](docs/screenshots/add-to-playlist.png) |
 
 ## Install
 
@@ -140,7 +141,7 @@ Seek and volume sliders support the usual arrow, Page Up/Down, Home and End keys
 ```bash
 npm run typecheck    # tsc for renderer (src/renderer, src/shared) and main/preload
 npm run build        # tsc main/preload -> dist, Vite renderer -> dist/renderer
-npm test             # Vitest unit suite (98 tests across 8 files)
+npm test             # Vitest unit suite (104 tests across 8 files)
 npm run dist         # build + electron-builder AppImage and .deb into release/
 npm run dist:dir     # unpacked Linux build only
 ```
@@ -186,18 +187,22 @@ manager is `src/main/updates.ts`; `src/main/main.ts` only wires dialogs, `shell`
    Settings.
 4. **Verify** — if a checksum asset is published (`<asset>.sha256`, or a `sha256sums.txt`
    fallback), download it and compare SHA-256; otherwise fall back to GitHub's `digest`
-   field. If no checksum exists the download is clearly marked as unverified. A mismatch
-   deletes the download and reports an error.
+   field. If no checksum exists the download is marked unverified and is not installable.
+   A mismatch deletes the download and reports an error.
 5. **Install**
-   - **Running as an AppImage** (`process.env.APPIMAGE` is set): copy the verified file to
-     a staging path next to the running AppImage, `fsync`, `chmod 0755`, then `rename(2)`
-     over the AppImage atomically. Muify then spawns the new AppImage detached and quits.
+   - **Running as an AppImage and the update is an AppImage** (`process.env.APPIMAGE` is set,
+     with or without an `.AppImage` suffix — the one-command installer uses
+     `~/.local/bin/muify`): copy the verified file to a random exclusivity-checked staging
+     path next to the running AppImage, `fsync`, `chmod 0755`, then `rename(2)` over the
+     AppImage atomically. Muify then spawns the new AppImage detached and quits.
    - **Otherwise** (`.deb`, or an AppImage running outside the AppImage runtime): reveal
      the downloaded file in the file manager and show the exact command, e.g.
-     `sudo apt install '/path/to/muify-linux-v1.2.0-x64.deb'`, with a Copy button.
+     `sudo apt install '/path/to/muify-linux-v1.2.0-x64.deb'`, with a Copy button. A `.deb`
+     is never written over a running AppImage.
 
-Updates only write inside `<userData>/updates` and the AppImage's own directory. They never
-touch the library, playlists, playback state, settings or covers.
+Updates only write inside `<userData>/updates` and the AppImage's own directory. Update
+checks also update the last-check timestamp in `settings.json`; library, playlists,
+playback state and covers are never touched by an update check or install.
 
 ## Privacy and security
 
@@ -250,8 +255,9 @@ touch the library, playlists, playback state, settings or covers.
   repeat, volume, mute and recently played are persisted to `state.json` (structural
   changes immediately, position throttled to ~2.5 s, flushed on pause/unload).
 - **Media protocol**: `muify://audio/<trackId>` and `muify://cover/<coverId>` are served by
-  `protocol.handle` with Range (206) support for audio seeking; no raw file paths are
-  exposed to the renderer.
+  `protocol.handle` with Range (206) support for audio seeking. Track paths are part of the
+  library data the renderer displays; media bytes and covers are read in the main process
+  and served only by validated ID through the custom protocol.
 - **Data directory** (`app.getPath('userData')`, typically `~/.config/Muify`):
   `library.json`, `playlists.json`, `settings.json`, `state.json`, `covers/`, `updates/`.
   Every write is atomic.
@@ -301,11 +307,13 @@ asset is preferred, and its `.sha256` sibling is used for verification.
 - Media key behaviour depends on the desktop environment/global shortcut availability;
   in-app `before-input-event` handling covers focused-window use when global registration
   fails.
-- Packaging was configured and attempted on this host; see the delivery notes for the
-  exact artifact status if GitHub downloads are blocked by the environment.
+- Prebuilt releases target x86_64 Linux (AppImage and `.deb`). Build from source on other
+  architectures with `npm run dist` (packaging tools download on first run).
 
 ## License
 
 [MIT](LICENSE) © Muify contributors. Demo music under `samples/` is licensed separately
 under Creative Commons Attribution 3.0 — see [`samples/ATTRIBUTION.md`](samples/ATTRIBUTION.md).
+Figtree is bundled under the SIL Open Font License 1.1 — see
+[`build/fonts/OFL.txt`](build/fonts/OFL.txt).
 Muify is an independent project and is not affiliated with any streaming service.

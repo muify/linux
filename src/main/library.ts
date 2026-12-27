@@ -178,6 +178,8 @@ interface DiscoveryResult {
   candidates: Candidate[];
   available: boolean;
   warning: string | null;
+  /** Subdirectories that could not be read; existing tracks inside them must be kept. */
+  unreadable: string[];
 }
 
 async function discoverFolder(
@@ -190,6 +192,7 @@ async function discoverFolder(
   let available = true;
   let warning: string | null = null;
   let rootReadOk = false;
+  const unreadable: string[] = [];
 
   while (stack.length > 0) {
     const { dir, depth } = stack.pop()!;
@@ -198,12 +201,20 @@ async function discoverFolder(
       entries = await fs.readdir(dir, { withFileTypes: true });
       if (dir === root) rootReadOk = true;
     } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? 'unknown error';
       if (dir === root) {
-        if (!available) return { candidates, available: false, warning };
+        if (!available) return { candidates, available: false, warning, unreadable };
         available = false;
-        const code = (error as NodeJS.ErrnoException).code ?? 'unknown error';
         warning = `“${root}” is unavailable (${code}). Its tracks were kept.`;
-        return { candidates, available: false, warning };
+        return { candidates, available: false, warning, unreadable };
+      }
+      // A vanished subfolder is a genuine removal; any other read failure (permissions,
+      // I/O) means we cannot know what is inside, so protect its existing tracks.
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+        unreadable.push(path.normalize(dir));
+        if (!warning) {
+          warning = `Some subfolders inside “${root}” could not be read (${code}). Their tracks were kept.`;
+        }
       }
       continue;
     }
@@ -227,9 +238,14 @@ async function discoverFolder(
     }
   }
   if (!rootReadOk) {
-    return { candidates: [], available: false, warning: `“${root}” could not be read. Its tracks were kept.` };
+    return {
+      candidates: [],
+      available: false,
+      warning: `“${root}” could not be read. Its tracks were kept.`,
+      unreadable: []
+    };
   }
-  return { candidates, available: true, warning: null };
+  return { candidates, available: true, warning, unreadable };
 }
 
 function chooseExternalCover(dirEntries: string[]): string | null {
@@ -534,6 +550,7 @@ export class LibraryService {
       const existingTracks = library.tracks;
       const candidatesById = new Map<string, Candidate>();
       const unavailableFolders: string[] = [];
+      const unreadablePaths: string[] = [];
       const scannedAvailablePaths = new Set<string>();
       const warnings: string[] = [];
 
@@ -549,6 +566,12 @@ export class LibraryService {
           continue;
         }
         scannedAvailablePaths.add(folder.path);
+        if (discovery.unreadable.length > 0) {
+          unreadablePaths.push(...discovery.unreadable);
+          warnings.push(
+            `${discovery.unreadable.length} subfolder${discovery.unreadable.length === 1 ? '' : 's'} inside “${folder.path}” could not be read. Existing tracks there were kept.`
+          );
+        }
         for (const candidate of discovery.candidates) {
           if (!candidatesById.has(candidate.filePath)) candidatesById.set(candidate.filePath, candidate);
         }
@@ -603,8 +626,9 @@ export class LibraryService {
       for (const [id, track] of Object.entries(existingTracks)) {
         if (newTracks[id]) continue;
         const inUnavailable = unavailableFolders.some((folder) => isPathInside(track.path, folder));
-        if (inUnavailable) {
-          // Keep metadata for tracks in an unmounted/unreadable folder.
+        const inUnreadable = unreadablePaths.some((dir) => isPathInside(track.path, dir));
+        if (inUnavailable || inUnreadable) {
+          // Keep metadata for tracks in an unmounted/unreadable folder or subfolder.
           finalTracks[id] = track;
           continue;
         }

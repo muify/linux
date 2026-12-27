@@ -18,6 +18,8 @@ afterEach(() => {
 
 const APP_NAME = 'muify-linux-v1.2.0-x86_64.AppImage';
 const DEB_NAME = 'muify-linux-v1.2.0-x86_64.deb';
+const DEB_BYTES = 'DEB-BYTES';
+const DEB_SHA_URL = `https://github.com/muify/linux/releases/download/v1.2.0/${DEB_NAME}.sha256`;
 const APP_URL = `https://github.com/muify/linux/releases/download/v1.2.0/${APP_NAME}`;
 const SHA_URL = `https://github.com/muify/linux/releases/download/v1.2.0/${APP_NAME}.sha256`;
 const DEB_URL = `https://github.com/muify/linux/releases/download/v1.2.0/${DEB_NAME}`;
@@ -60,6 +62,13 @@ function makeRelease(
   };
 }
 
+function mockResponse(url: string, body: BodyInit | null, init?: ResponseInit): Response {
+  const response = new Response(body, init);
+  // Real fetch responses carry the final URL; redirect/allowlist checks rely on it.
+  Object.defineProperty(response, 'url', { value: url });
+  return response;
+}
+
 function makeFetch(options: { release?: unknown; status?: number; checksumText?: string | null; downloadBody?: string; downloadStatus?: number } = {}) {
   const calls: Call[] = [];
   const releaseStatus = options.status ?? 200;
@@ -67,19 +76,26 @@ function makeFetch(options: { release?: unknown; status?: number; checksumText?:
     const headers = (init?.headers ?? {}) as Record<string, string>;
     calls.push({ url, headers });
     if (url === 'https://api.github.com/repos/muify/linux/releases/latest') {
-      if (releaseStatus !== 200) return new Response(JSON.stringify({ message: 'error' }), { status: releaseStatus });
-      return new Response(JSON.stringify(options.release ?? makeRelease()), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      if (releaseStatus !== 200) return mockResponse(url, JSON.stringify({ message: 'error' }), { status: releaseStatus });
+      return mockResponse(url, JSON.stringify(options.release ?? makeRelease()), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
     if (url === SHA_URL) {
       const text = options.checksumText === undefined ? SHA_TEXT : options.checksumText;
-      if (text === null) return new Response('missing', { status: 404 });
-      return new Response(text, { status: 200 });
+      if (text === null) return mockResponse(url, 'missing', { status: 404 });
+      return mockResponse(url, text, { status: 200 });
     }
     if (url === APP_URL) {
-      if (options.downloadStatus && options.downloadStatus !== 200) return new Response('nope', { status: options.downloadStatus });
-      return new Response(options.downloadBody ?? NEW_APPIMAGE, { status: 200, headers: { 'Content-Length': String((options.downloadBody ?? NEW_APPIMAGE).length) } });
+      if (options.downloadStatus && options.downloadStatus !== 200) return mockResponse(url, 'nope', { status: options.downloadStatus });
+      return mockResponse(url, options.downloadBody ?? NEW_APPIMAGE, { status: 200, headers: { 'Content-Length': String((options.downloadBody ?? NEW_APPIMAGE).length) } });
     }
-    return new Response('not found', { status: 404 });
+    if (url === DEB_URL || url === DEB_SHA_URL) {
+      if (url === DEB_SHA_URL) {
+        const text = `${sha256(DEB_BYTES)}  ${DEB_NAME}\n`;
+        return mockResponse(url, text, { status: 200 });
+      }
+      return mockResponse(url, DEB_BYTES, { status: 200, headers: { 'Content-Length': String(DEB_BYTES.length) } });
+    }
+    return mockResponse(url, 'not found', { status: 404 });
   };
   return { fetchImpl, calls };
 }
@@ -229,19 +245,15 @@ describe('UpdateManager install', () => {
     // Make the AppImage asset unavailable so the deb is chosen, and route the deb download.
     const payload = makeRelease();
     payload.assets = [
-      { name: DEB_NAME, size: 9, browser_download_url: DEB_URL, content_type: 'application/vnd.debian.binary-package' },
-      { name: `${APP_NAME}.sha256`, size: SHA_TEXT.length, browser_download_url: SHA_URL, content_type: 'text/plain' }
+      { name: DEB_NAME, size: DEB_BYTES.length, browser_download_url: DEB_URL, content_type: 'application/vnd.debian.binary-package' },
+      { name: `${DEB_NAME}.sha256`, size: 100, browser_download_url: DEB_SHA_URL, content_type: 'text/plain' }
     ];
-    const fetch = makeFetch({ release: payload });
-    const fetchImpl: FetchLike = async (url, init) => {
-      if (url === DEB_URL) return new Response('DEB-BYTES', { status: 200, headers: { 'Content-Length': '9' } });
-      return fetch.fetchImpl(url, init);
-    };
+    const { fetchImpl } = makeFetch({ release: payload });
     const manager = new UpdateManager({ userDataDir: root, currentVersion: '1.0.0', fetchImpl });
     await manager.checkLatest();
     const state = await manager.downloadLatest();
     expect(state.result?.kind).toBe('deb');
-    expect(state.download).toMatchObject({ status: 'ready', verified: false });
+    expect(state.download).toMatchObject({ status: 'ready', verified: true });
     const installed = await manager.installDownloaded();
     const target = path.join(root, 'updates', DEB_NAME);
     expect(installed.install).toMatchObject({ action: 'revealed', kind: 'deb', filePath: target });
@@ -273,6 +285,60 @@ describe('UpdateManager install', () => {
     expect(fs.readdirSync(appDir)).toEqual(['Muify.AppImage']);
     expect(fs.existsSync(path.join(userData, 'updates', APP_NAME))).toBe(true);
     expect(snapshotFiles(userData, fileNames)).toEqual(before);
+  });
+
+  it('self-updates an AppImage installed as ~/.local/bin/muify without an extension', async () => {
+    const root = tempDir();
+    const userData = path.join(root, 'userdata');
+    fs.mkdirSync(userData, { recursive: true });
+    const binDir = path.join(root, '.local', 'bin');
+    fs.mkdirSync(binDir, { recursive: true });
+    const appImagePath = path.join(binDir, 'muify');
+    fs.writeFileSync(appImagePath, 'OLD-APPIMAGE');
+    const manager = new UpdateManager({ userDataDir: userData, currentVersion: '1.0.0', appImagePath, fetchImpl: makeFetch().fetchImpl, pid: 4242 });
+    await manager.checkLatest();
+    await manager.downloadLatest();
+    const state = await manager.installDownloaded();
+    expect(state.install).toMatchObject({ action: 'replaced', kind: 'appimage', filePath: appImagePath });
+    expect(fs.readFileSync(appImagePath, 'utf8')).toBe(NEW_APPIMAGE);
+    expect(fs.readdirSync(binDir)).toEqual(['muify']);
+  });
+
+  it('never overwrites a running AppImage with a deb when only a deb asset exists', async () => {
+    const root = tempDir();
+    const userData = path.join(root, 'userdata');
+    fs.mkdirSync(userData, { recursive: true });
+    const binDir = path.join(root, '.local', 'bin');
+    fs.mkdirSync(binDir, { recursive: true });
+    const appImagePath = path.join(binDir, 'muify');
+    fs.writeFileSync(appImagePath, 'OLD-APPIMAGE');
+    const payload = makeRelease();
+    payload.assets = [
+      { name: DEB_NAME, size: DEB_BYTES.length, browser_download_url: DEB_URL, content_type: 'application/vnd.debian.binary-package' },
+      { name: `${DEB_NAME}.sha256`, size: 100, browser_download_url: DEB_SHA_URL, content_type: 'text/plain' }
+    ];
+    const manager = new UpdateManager({ userDataDir: userData, currentVersion: '1.0.0', appImagePath, fetchImpl: makeFetch({ release: payload }).fetchImpl, pid: 4242 });
+    await manager.checkLatest();
+    await manager.downloadLatest();
+    const state = await manager.installDownloaded();
+    expect(state.install).toMatchObject({ action: 'revealed', kind: 'deb' });
+    expect(fs.readFileSync(appImagePath, 'utf8')).toBe('OLD-APPIMAGE');
+  });
+
+  it('refuses to install an update that could not be checksum-verified', async () => {
+    const root = tempDir();
+    const appDir = path.join(root, 'apps');
+    fs.mkdirSync(appDir, { recursive: true });
+    const appImagePath = path.join(appDir, 'Muify.AppImage');
+    fs.writeFileSync(appImagePath, 'OLD-APPIMAGE');
+    const payload = makeRelease();
+    payload.assets = [{ ...payload.assets[0], digest: null }];
+    const manager = new UpdateManager({ userDataDir: root, currentVersion: '1.0.0', appImagePath, fetchImpl: makeFetch({ release: payload }).fetchImpl, pid: 4242 });
+    await manager.checkLatest();
+    const downloaded = await manager.downloadLatest();
+    expect(downloaded.download).toMatchObject({ status: 'ready', verified: false });
+    await expect(manager.installDownloaded()).rejects.toThrow(/could not be verified/i);
+    expect(fs.readFileSync(appImagePath, 'utf8')).toBe('OLD-APPIMAGE');
   });
 
   it('fails install cleanly when there is nothing downloaded', async () => {

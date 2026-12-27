@@ -1,5 +1,5 @@
-import { createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { createReadStream, constants as fsConstants } from 'node:fs';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import {
@@ -7,6 +7,7 @@ import {
   evaluateRelease,
   findChecksumAsset,
   installInstructions,
+  isTrustedDownloadUrl,
   parseChecksumText,
   parseDigest,
   planAppImageInstall,
@@ -65,6 +66,7 @@ export class UpdateError extends Error {
 
 const MAX_CHECKSUM_BYTES = 128 * 1024;
 const MAX_RELEASE_FILE_BYTES = 2 * 1024 * 1024;
+const MAX_UPDATE_BYTES = 512 * 1024 * 1024;
 const DOWNLOAD_TIMEOUT_MS = 30 * 60 * 1000;
 const CHECK_TIMEOUT_MS = 20 * 1000;
 
@@ -281,6 +283,22 @@ export class UpdateManager {
       this.emitState();
       return this.getUiState();
     }
+    if (asset.size > MAX_UPDATE_BYTES) {
+      this.download = {
+        status: 'error',
+        fileName: asset.name,
+        kind,
+        received: 0,
+        total: asset.size,
+        percent: 0,
+        verified: false,
+        filePath: null,
+        error: 'The update file is larger than the safety limit and was not downloaded.'
+      };
+      this.emitProgress(this.download, true);
+      this.emitState();
+      return this.getUiState();
+    }
     const partPath = `${targetPath}.part`;
     let info: DownloadInfo = {
       status: 'downloading',
@@ -314,9 +332,15 @@ export class UpdateManager {
       if (!response.ok) {
         throw new UpdateError(`The download failed (HTTP ${response.status}). Please try again.`);
       }
+      if (!isTrustedDownloadUrl(response.url)) {
+        throw new UpdateError('The update download was redirected to an untrusted host and was stopped.');
+      }
       if (!response.body) throw new UpdateError('The download response was empty.');
       const headerTotal = Number(response.headers.get('content-length') ?? '');
       const total = asset.size > 0 ? asset.size : Number.isFinite(headerTotal) && headerTotal > 0 ? headerTotal : 0;
+      if (total > MAX_UPDATE_BYTES) {
+        throw new UpdateError('The update file is larger than the safety limit and was not downloaded.');
+      }
       info = { ...info, total };
       handle = await fs.open(partPath, 'w', 0o600);
       const reader = response.body.getReader();
@@ -325,6 +349,9 @@ export class UpdateManager {
         const { done, value } = await reader.read();
         if (done) break;
         if (!value || value.byteLength === 0) continue;
+        if (received + value.byteLength > MAX_UPDATE_BYTES || (total > 0 && received + value.byteLength > total)) {
+          throw new UpdateError('The update download exceeded the expected file size and was stopped.');
+        }
         await handle.write(value);
         received += value.byteLength;
         info = { ...info, received, percent: clampPercent(received, total) };
@@ -335,6 +362,9 @@ export class UpdateManager {
       await handle.close();
       handle = null;
       if (received === 0) throw new UpdateError('The downloaded update was empty.');
+      if (total > 0 && received !== total) {
+        throw new UpdateError('The update download was incomplete. Please try again.');
+      }
       await fs.rename(partPath, targetPath);
       info = { ...info, received, percent: total > 0 ? clampPercent(received, total) : 100 };
     } catch (error) {
@@ -404,6 +434,9 @@ export class UpdateManager {
           signal: AbortSignal.timeout(CHECK_TIMEOUT_MS)
         });
         if (!response.ok) throw new UpdateError(`Checksum download failed (HTTP ${response.status}).`);
+        if (!isTrustedDownloadUrl(response.url)) {
+          throw new UpdateError('The checksum download was redirected to an untrusted host.');
+        }
         const text = await response.text();
         if (text.length > MAX_CHECKSUM_BYTES) throw new UpdateError('Checksum file was unexpectedly large.');
         expected = parseChecksumText(text, asset.name);
@@ -466,14 +499,27 @@ export class UpdateManager {
     if (!stat.isFile() || stat.size === 0) {
       throw new UpdateError('The downloaded update file is invalid. Please download it again.');
     }
+    if (!ready.verified) {
+      throw new UpdateError(
+        'This update could not be verified against a published SHA-256 checksum, so it was not installed.'
+      );
+    }
 
-    if (this.appImagePath) {
-      const plan = planAppImageInstall(this.appImagePath, this.pid);
+    if (this.appImagePath && ready.kind === 'appimage') {
+      // Random staging name + exclusive create: a shared-writable directory cannot
+      // pre-plant a symlink for us to overwrite. Never replace an AppImage with a .deb.
+      const nonce = randomBytes(8).toString('hex');
+      const plan = planAppImageInstall(this.appImagePath, this.pid, nonce);
       if (!plan) throw new UpdateError('Muify could not determine where to place the updated AppImage.');
       try {
-        await fs.copyFile(ready.filePath, plan.stagingPath);
+        await fs.rm(plan.stagingPath, { force: true });
+        await fs.copyFile(ready.filePath, plan.stagingPath, fsConstants.COPYFILE_EXCL);
+        const stagedStat = await fs.lstat(plan.stagingPath);
+        if (!stagedStat.isFile() || stagedStat.isSymbolicLink()) {
+          throw new UpdateError('The update staging file was not created safely.');
+        }
         await fs.chmod(plan.stagingPath, 0o755);
-        const staged = await fs.open(plan.stagingPath, 'r+');
+        const staged = await fs.open(plan.stagingPath, fsConstants.O_RDWR | fsConstants.O_NOFOLLOW);
         try {
           await staged.sync();
         } finally {

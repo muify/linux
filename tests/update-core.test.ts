@@ -110,6 +110,20 @@ describe('release parsing and evaluation', () => {
     expect(evaluateRelease('oops', release())).toMatchObject({ status: 'ignored', reason: 'invalid-current-version' });
   });
 
+
+  it('ignores semver prerelease tags even when GitHub prerelease flag is false', () => {
+    const beta = evaluateRelease('1.0.0', { ...release({ tag_name: 'v2.0.0-beta.1' }), prerelease: false });
+    expect(beta).toMatchObject({ status: 'ignored', reason: 'prerelease' });
+  });
+
+  it('does not select ARM assets on x64', () => {
+    const chosen = chooseReleaseAsset([
+      asset('muify-linux-v1.2.0-arm64.AppImage'),
+      asset('muify-linux-v1.2.0-x86_64.AppImage')
+    ]);
+    expect(chosen?.asset.name).toBe('muify-linux-v1.2.0-x86_64.AppImage');
+    expect(chooseReleaseAsset([asset('muify-linux-v1.2.0-arm64.AppImage')])).toBeNull();
+  });
   it('falls back to the .deb when no AppImage is attached', () => {
     const payload = release({ assets: [release().assets[0], release().assets[2]] });
     const result = evaluateRelease('1.0.0', payload);
@@ -211,7 +225,14 @@ describe('download URLs, checksums and paths', () => {
     });
     expect(planAppImageInstall('relative/Muify.AppImage', 1)).toBeNull();
     expect(planAppImageInstall('/home/me/Muify.deb', 1)).toBeNull();
+    expect(planAppImageInstall('/home/me/Muify.tar.gz', 1)).toBeNull();
     expect(planAppImageInstall('/home/me/Muify.AppImage', 0)).toBeNull();
+    // install.sh puts the AppImage at ~/.local/bin/muify (no .AppImage suffix).
+    expect(planAppImageInstall('/home/me/.local/bin/muify', 7, 'ab12cd34')).toEqual({
+      targetPath: '/home/me/.local/bin/muify',
+      stagingPath: '/home/me/.local/bin/.muify.muify-update-7-ab12cd34.part',
+      backupPath: '/home/me/.local/bin/.muify.muify-previous-7-ab12cd34'
+    });
   });
 
   it('builds clear install instructions and safe shell quoting', () => {

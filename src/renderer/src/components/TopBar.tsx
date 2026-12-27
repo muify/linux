@@ -145,7 +145,7 @@ export function TopBar() {
           aria-current={route.name === 'settings' ? 'page' : undefined}
           title="Settings and updates"
         >
-          <img src="./icons/muify-note-white-64.png" alt="" width={18} height={18} draggable={false} />
+          <img src="./icons/muify-icon-64.png" alt="" width={34} height={34} draggable={false} />
         </button>
       </div>
     </header>

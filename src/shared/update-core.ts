@@ -201,13 +201,18 @@ export function assetKindForName(name: string): UpdateAssetKind | null {
   return null;
 }
 
-/** Prefer `.AppImage`, then `.deb`. Checksum files never match. */
+function isForeignArchitectureName(name: string): boolean {
+  return /(?:^|[^a-z0-9])(arm64|aarch64|armv7|armhf|armel|arm|ppc64le|s390x|riscv64)(?=[^a-z0-9]|$)/i.test(name);
+}
+
+/** Prefer x64 `.AppImage`, then x64 `.deb`. Checksum files and foreign arches never match. */
 export function chooseReleaseAsset(
   assets: readonly ReleaseAsset[]
 ): { asset: ReleaseAsset; kind: UpdateAssetKind } | null {
-  const appImages = assets.filter((asset) => assetKindForName(asset.name) === 'appimage');
+  const compatible = assets.filter((asset) => !isForeignArchitectureName(asset.name));
+  const appImages = compatible.filter((asset) => assetKindForName(asset.name) === 'appimage');
   if (appImages.length > 0) return { asset: appImages[0], kind: 'appimage' };
-  const debs = assets.filter((asset) => assetKindForName(asset.name) === 'deb');
+  const debs = compatible.filter((asset) => assetKindForName(asset.name) === 'deb');
   if (debs.length > 0) return { asset: debs[0], kind: 'deb' };
   return null;
 }
@@ -309,6 +314,17 @@ export function evaluateRelease(currentVersion: string, raw: unknown): UpdateChe
       asset: null,
       kind: null,
       reason: 'invalid-version'
+    };
+  }
+  if (release.version.prerelease.length > 0) {
+    return {
+      status: 'ignored',
+      currentVersion,
+      latestVersion: null,
+      release,
+      asset: null,
+      kind: null,
+      reason: 'prerelease'
     };
   }
   if (compareSemver(release.version, current) <= 0) {
@@ -465,20 +481,28 @@ export interface AppImageInstallPlan {
 /**
  * Plan an atomic AppImage replacement. The staging file lives next to the
  * running AppImage so `rename(2)` is atomic on the same filesystem.
+ *
+ * The path does not need an `.AppImage` suffix: the one-command installer puts
+ * the AppImage at `~/.local/bin/muify`, and the AppImage runtime sets
+ * `APPIMAGE` to that exact path. `nonce` adds unpredictability to the staging
+ * name so a shared-writable directory cannot pre-plant a symlink.
  */
-export function planAppImageInstall(appImagePath: string, pid: number): AppImageInstallPlan | null {
+export function planAppImageInstall(appImagePath: string, pid: number, nonce = ''): AppImageInstallPlan | null {
   if (typeof appImagePath !== 'string' || !appImagePath.startsWith('/') || appImagePath.length > 4096) return null;
-  if (!/\.appimage$/i.test(appImagePath)) return null;
+  // Any extensionless executable path is allowed (install.sh uses ~/.local/bin/muify), but
+  // never treat a package archive as an AppImage.
+  if (/\.(deb|rpm|tar|tgz|zip|7z)$/i.test(appImagePath) || /\.tar\.(gz|xz|bz2|zst)$/i.test(appImagePath)) return null;
   if (!Number.isInteger(pid) || pid <= 0) return null;
   const targetPath = trimTrailingSlashes(appImagePath);
   const base = posixBasename(targetPath);
   if (base.length === 0 || base === '.' || base === '..') return null;
   const dir = posixDirname(targetPath);
   const prefix = dir === '/' ? '' : dir;
+  const safeNonce = typeof nonce === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(nonce) ? `-${nonce}` : '';
   return {
     targetPath,
-    stagingPath: `${prefix}/.${base}.muify-update-${pid}.part`,
-    backupPath: `${prefix}/.${base}.muify-previous-${pid}`
+    stagingPath: `${prefix}/.${base}.muify-update-${pid}${safeNonce}.part`,
+    backupPath: `${prefix}/.${base}.muify-previous-${pid}${safeNonce}`
   };
 }
 
