@@ -11,6 +11,8 @@ import { sanitizeLibraryData, sanitizePlaylistsForSave } from '../src/main/valid
 import { defaultHistoryState, sanitizeHistoryState, RECENTLY_DOWNLOADED_PLAYLIST_ID } from '../src/shared/history';
 import { defaultDownloadState, sanitizeDownloadState } from '../src/shared/downloads';
 import type { DownloadState, DownloadTask } from '../src/shared/downloads';
+import type { CloudService } from '../src/main/cloud-service';
+import type { CloudDownloadRequestResult } from '../src/main/cloud-client';
 import { emptyLibrary } from '../src/shared/types';
 import type { LibraryData, PlaylistsData } from '../src/shared/types';
 import type { HistoryState } from '../src/shared/history';
@@ -155,7 +157,7 @@ function fakeArchive(baseUrl: string) {
   };
 }
 
-async function createHarness(archiveBaseUrl?: string) {
+async function createHarness(archiveBaseUrl?: string, options: { cloudService?: CloudService } = {}) {
   const root = makeTempDir('muify-downloads-');
   temps.push(root);
   const libraryStore = new JsonStore<LibraryData>(path.join(root, 'library.json'), emptyLibrary, (raw) => sanitizeLibraryData(raw));
@@ -185,6 +187,7 @@ async function createHarness(archiveBaseUrl?: string) {
     playlistService,
     historyService,
     userDataDir: root,
+    cloudService: options.cloudService,
     archiveClient: archive?.client,
     validateUrl: (raw) => ({ ok: true, url: raw }),
     onState: (tasks) => updates.push(tasks),
@@ -348,6 +351,205 @@ describe('DownloadService', () => {
     expect(h.service.smartStates()[h.trackId]).toMatchObject({ phase: 'failed' });
     const updates = h.smartUpdates as Array<Record<string, { phase: string }>>;
     expect(updates.some((state) => state[h.trackId]?.phase === 'searching')).toBe(true);
+  });
+
+  it('checks the cloud archive first and queues missing tracks when cloud is enabled', async () => {
+    const server = await startServer();
+    const requestCalls: string[] = [];
+    let downloadCalls = 0;
+    const cloudService = {
+      status: () => ({ enabled: true, hasToken: true, useForDownloads: true }),
+      requestTrack: async (trackId: string): Promise<CloudDownloadRequestResult> => {
+        requestCalls.push(trackId);
+        return { requestId: 'req-1', kind: 'track', queued: 1, alreadyQueued: 0, alreadyAvailable: 0, trackIds: ['tr-cloud-1'] };
+      },
+      downloadTrack: async () => {
+        downloadCalls += 1;
+        throw new Error('download should not run');
+      },
+      syncNow: async () => {
+        throw new Error('sync should not run');
+      }
+    } as unknown as CloudService;
+    const h = await createHarness(server.baseUrl, { cloudService });
+    const result = await h.service.smartDownloadResult(h.trackId);
+    expect(result).toMatchObject({ status: 'queued' });
+    expect(result.message).toMatch(/queued in cloud archive/i);
+    expect(requestCalls).toEqual([h.trackId]);
+    expect(downloadCalls).toBe(0);
+    expect(h.archive!.searches).toBe(0);
+    expect(h.service.getTasks()).toEqual([]);
+    expect(h.service.smartStates()[h.trackId]).toMatchObject({
+      phase: 'queued',
+      message: expect.stringMatching(/queued in cloud archive/i)
+    });
+    expect(await h.service.smartDownload(h.trackId)).toBe(true);
+  });
+
+  it('downloads available cloud audio before queuing or searching other sources', async () => {
+    const server = await startServer();
+    let requestCalls = 0;
+    let downloadCalls = 0;
+    let hRef!: Awaited<ReturnType<typeof createHarness>>;
+    const cloudService = {
+      status: () => ({ enabled: true, hasToken: true, useForDownloads: true }),
+      requestTrack: async (): Promise<CloudDownloadRequestResult> => {
+        requestCalls += 1;
+        return { requestId: 'req-x', kind: 'track', queued: 0, alreadyQueued: 0, alreadyAvailable: 1, trackIds: [] };
+      },
+      downloadTrack: async (trackId: string) => {
+        downloadCalls += 1;
+        const file = path.join(hRef.root, 'cloud-audio', 'tr-cloud-1.mp3');
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, audioBytes);
+        const existing = hRef.libraryService.getLibrary().tracks[trackId];
+        const updated = {
+          ...existing,
+          path: file,
+          source: 'cloud' as const,
+          format: 'MP3',
+          size: audioBytes.length,
+          mtimeMs: 1,
+          durationMs: 5000
+        };
+        await hRef.libraryService.mutateLibrary((library) => ({
+          ...library,
+          tracks: { ...library.tracks, [trackId]: updated }
+        }));
+        return { track: updated, alreadyDownloaded: false };
+      },
+      syncNow: async () => {
+        throw new Error('sync should not run');
+      }
+    } as unknown as CloudService;
+    const h = await createHarness(server.baseUrl, { cloudService });
+    hRef = h;
+    await h.libraryService.mutateLibrary((library) => {
+      const current = library.tracks[h.trackId];
+      return {
+        ...library,
+        tracks: {
+          ...library.tracks,
+          [h.trackId]: {
+            ...current,
+            cloud: {
+              trackId: 'tr-cloud-1',
+              artistId: null,
+              albumId: null,
+              streamPath: null,
+              audioAvailable: true,
+              audioStatus: 'available',
+              provider: 'upload',
+              license: null,
+              sourceUrl: null,
+              updatedAt: 1
+            }
+          }
+        }
+      };
+    });
+    const result = await h.service.smartDownloadResult(h.trackId);
+    expect(result.status).toBe('downloaded');
+    expect(downloadCalls).toBe(1);
+    expect(requestCalls).toBe(0);
+    expect(h.archive!.searches).toBe(0);
+    expect(h.service.getTasks().find((task) => task.trackId === h.trackId)).toMatchObject({
+      status: 'completed',
+      sourceLabel: 'Cloud archive'
+    });
+    expect(h.historyService.status().downloadedTrackIds).toContain(h.trackId);
+    expect(h.service.smartStates()[h.trackId]).toBeUndefined();
+  });
+
+  it('reports not found in cloud archive instead of a generic failure when the provider does not queue it', async () => {
+    const server = await startServer();
+    let requestCalls = 0;
+    const cloudService = {
+      status: () => ({ enabled: true, hasToken: true, useForDownloads: true }),
+      requestTrack: async (): Promise<CloudDownloadRequestResult> => {
+        requestCalls += 1;
+        return { requestId: 'req-0', kind: 'track', queued: 0, alreadyQueued: 0, alreadyAvailable: 0, trackIds: [] };
+      },
+      downloadTrack: async () => {
+        throw new Error('download should not run');
+      },
+      syncNow: async () => {
+        throw new Error('sync should not run');
+      }
+    } as unknown as CloudService;
+    const h = await createHarness(server.baseUrl, { cloudService });
+    const result = await h.service.smartDownloadResult(h.trackId);
+    expect(result.status).toBe('failed');
+    expect(result.message).toMatch(/not found in cloud archive/i);
+    expect(h.service.smartStates()[h.trackId]).toMatchObject({
+      phase: 'failed',
+      message: expect.stringMatching(/not found in cloud archive/i)
+    });
+    expect(requestCalls).toBe(1);
+    expect(h.archive!.searches).toBe(0);
+  });
+
+  it('reports cloud archive request errors clearly and clears queued states once audio arrives', async () => {
+    let queuedMode = true;
+    let requestCalls = 0;
+    const cloudService = {
+      status: () => ({ enabled: true, hasToken: true, useForDownloads: true }),
+      requestTrack: async (): Promise<CloudDownloadRequestResult> => {
+        requestCalls += 1;
+        if (queuedMode) {
+          return { requestId: 'req-1', kind: 'track', queued: 0, alreadyQueued: 1, alreadyAvailable: 0, trackIds: [] };
+        }
+        throw new Error('The cloud archive could not find that item or API endpoint.');
+      },
+      downloadTrack: async () => {
+        throw new Error('download should not run');
+      },
+      syncNow: async () => {
+        throw new Error('sync should not run');
+      }
+    } as unknown as CloudService;
+    const h = await createHarness(undefined, { cloudService });
+    await h.service.smartDownloadResult(h.trackId);
+    expect(h.service.smartStates()[h.trackId]).toMatchObject({ phase: 'queued' });
+    const updatedLibrary = await h.libraryService.mutateLibrary((library) => {
+      const current = library.tracks[h.trackId];
+      return {
+        ...library,
+        tracks: {
+          ...library.tracks,
+          [h.trackId]: {
+            ...current,
+            cloud: {
+              trackId: 'tr-new',
+              artistId: null,
+              albumId: null,
+              streamPath: null,
+              audioAvailable: true,
+              audioStatus: 'available',
+              provider: 'upload',
+              license: null,
+              sourceUrl: null,
+              updatedAt: 2
+            }
+          }
+        }
+      };
+    });
+    h.service.reconcileWithLibrary(updatedLibrary);
+    expect(h.service.smartStates()[h.trackId]).toBeUndefined();
+
+    queuedMode = false;
+    await h.libraryService.mutateLibrary((library) => ({
+      ...library,
+      tracks: {
+        ...library.tracks,
+        [h.trackId]: { ...library.tracks[h.trackId], cloud: undefined }
+      }
+    }));
+    const result = await h.service.smartDownloadResult(h.trackId);
+    expect(result.status).toBe('failed');
+    expect(result.message).toMatch(/not found in cloud archive/i);
+    expect(requestCalls).toBe(2);
   });
 
   it('returns legal source matches with match details for the source finder', async () => {

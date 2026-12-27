@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { DownloadQuality, EqualizerPreset } from '../../../shared/types';
 import { useActivity } from '../state/activity';
 import { useLibrary } from '../state/library';
@@ -31,18 +31,6 @@ const QUALITY_OPTIONS: Array<{ value: DownloadQuality; label: string }> = [
 
 export function PlaybackDownloadsSettings() {
   const { settings, updateSettings } = useLibrary();
-  const [crossfade, setCrossfade] = useState(String(settings.crossfadeSeconds));
-
-  useEffect(() => {
-    setCrossfade(String(settings.crossfadeSeconds));
-  }, [settings.crossfadeSeconds]);
-
-  const commitCrossfade = () => {
-    const raw = Number(crossfade);
-    const seconds = Number.isFinite(raw) ? Math.max(0, Math.min(12, Math.round(raw))) : 0;
-    setCrossfade(String(seconds));
-    if (seconds !== settings.crossfadeSeconds) void updateSettings({ crossfadeSeconds: seconds });
-  };
 
   return (
     <section className="settings-card" id="settings-downloads" aria-labelledby="settings-downloads-title">
@@ -53,34 +41,21 @@ export function PlaybackDownloadsSettings() {
         <div>
           <h2 id="settings-downloads-title">Playback &amp; downloads</h2>
           <p>
-            Tune transitions, loudness and source quality. Gapless playback is always on when crossfade is 0; crossfade overlaps
-            the end of one song with the start of the next.
+            Tune loudness and source quality. Gapless playback is always on, matching the Android player.
           </p>
         </div>
       </header>
       <div className="settings-card__body">
-        <label className="switch-row">
+        <div className="switch-row">
           <span className="switch-row__text">
-            <strong>Crossfade</strong>
-            <span>0 seconds means seamless gapless playback with no overlap. 1–12 seconds fades between tracks from the queue.</span>
+            <strong>Gapless playback</strong>
+            <span>
+              Always on — sample-continuous transitions trim edge silence and pre-schedule the next track with no pause or
+              fade between songs.
+            </span>
           </span>
-          <span className="crossfade-control">
-            <input
-              className="range-input"
-              type="range"
-              min={0}
-              max={12}
-              step={1}
-              value={Number(crossfade) || 0}
-              onChange={(event) => setCrossfade(event.target.value)}
-              onPointerUp={commitCrossfade}
-              onKeyUp={commitCrossfade}
-              onBlur={commitCrossfade}
-              aria-label="Crossfade seconds"
-            />
-            <span className="crossfade-control__value">{Number(crossfade) === 0 ? 'Off (gapless)' : `${crossfade}s`}</span>
-          </span>
-        </label>
+          <span className="settings-summary">Always on</span>
+        </div>
 
         <label className="switch-row">
           <span className="switch-row__text">

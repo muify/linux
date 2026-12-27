@@ -159,7 +159,7 @@ export function CloudArchiveCard() {
                 : 'Not connected'
             }
           />
-          {connected ? <span className="settings-summary">{cloud.useForDownloads ? 'Cloud audio downloads on' : 'Streaming mode'}</span> : null}
+          {connected ? <span className="settings-summary">{cloud.useForDownloads ? 'Cloud-first downloads on' : 'Streaming mode'}</span> : null}
         </div>
 
         <form className="source-form" onSubmit={(event) => void handleSubmit(event)} noValidate>
@@ -246,8 +246,9 @@ export function CloudArchiveCard() {
           <span className="switch-row__text">
             <strong>Use cloud for missing downloads</strong>
             <span>
-              When on, Muify downloads available cloud audio for tracks that don’t have a local file yet (up to 25 files per
-              sync). You can also download individual cloud tracks from a track’s menu.
+              When on, Download and Download missing check your cloud archive first: available audio downloads immediately,
+              and missing tracks are queued on the archive with their status shown inline. Nothing is mirrored in the
+              background.
             </span>
           </span>
           <input

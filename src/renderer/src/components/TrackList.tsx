@@ -287,15 +287,9 @@ export function TrackList({
                     {status ? (
                       <span className={cx('track-row__status', `track-row__status--${status.kind}`)} title={status.label}>
                         {status.kind === 'failed' ? <AlertIcon size={12} /> : status.kind === 'remote' ? <DownloadIcon size={12} /> : null}
-                        {status.kind === 'remote'
-                          ? 'Not downloaded'
-                          : status.kind === 'queued'
-                            ? 'Finding source…'
-                            : status.kind === 'paused'
-                              ? 'Paused'
-                              : status.kind === 'failed'
-                                ? 'Failed'
-                                : status.label}
+                        <span className="track-row__status-text">
+                          {status.kind === 'remote' ? 'Not downloaded' : status.label}
+                        </span>
                       </span>
                     ) : null}
                   </div>

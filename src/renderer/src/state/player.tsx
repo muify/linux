@@ -1,11 +1,13 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { computeNext, computePrevious, snapshotOf, upcomingEntries } from '../../../shared/queue';
-import type { EqualizerPreset, PersistedPlaybackState, QueueEntry, Track } from '../../../shared/types';
+import type { PersistedPlaybackState, QueueEntry, Track } from '../../../shared/types';
 import { useLibrary } from './library';
 import { useToast } from './toast';
 import { createInitialPlayerState, reducePlayer } from './player-logic';
 import type { PlayerAction, PlayerState, RecentInput } from './player-logic';
+import { SeamlessAudioEngine } from './seamless-engine';
+import type { SeamlessEngineCallbacks } from './seamless-engine';
 
 export interface PlayContextOptions {
   startIndex?: number;
@@ -55,55 +57,6 @@ export function usePlayer(): PlayerContextValue {
 
 const PERSIST_POSITION_INTERVAL_MS = 2500;
 const PERSIST_DEBOUNCE_MS = 150;
-const CROSSFADE_FADE_MS = 30;
-
-interface Deck {
-  el: HTMLAudioElement;
-  source: MediaElementAudioSourceNode | null;
-  gain: GainNode | null;
-  chainNodes: AudioNode[];
-  loadedUid: string | null;
-  loadedTrackId: string | null;
-  /** 0..1 gain multiplier used for gapless/crossfade transitions. */
-  fade: number;
-}
-
-const EQ_PRESETS: Record<EqualizerPreset, Array<{ type: BiquadFilterType; frequency: number; gain: number; q?: number }>> = {
-  flat: [],
-  bass: [
-    { type: 'lowshelf', frequency: 110, gain: 6 },
-    { type: 'peaking', frequency: 250, gain: 2, q: 0.9 }
-  ],
-  rock: [
-    { type: 'lowshelf', frequency: 120, gain: 3 },
-    { type: 'peaking', frequency: 1200, gain: -1.5, q: 1 },
-    { type: 'highshelf', frequency: 3800, gain: 4 }
-  ],
-  pop: [
-    { type: 'lowshelf', frequency: 120, gain: 2 },
-    { type: 'peaking', frequency: 1000, gain: 3, q: 1 },
-    { type: 'highshelf', frequency: 5000, gain: 3 }
-  ],
-  vocal: [
-    { type: 'lowshelf', frequency: 120, gain: -2 },
-    { type: 'peaking', frequency: 1800, gain: 4, q: 1 },
-    { type: 'highshelf', frequency: 4500, gain: 2 }
-  ],
-  electronic: [
-    { type: 'lowshelf', frequency: 90, gain: 5 },
-    { type: 'peaking', frequency: 900, gain: -2, q: 1 },
-    { type: 'highshelf', frequency: 6000, gain: 4 }
-  ]
-};
-
-function clampSpeed(value: number): number {
-  if (!Number.isFinite(value)) return 1;
-  return Math.max(0.5, Math.min(2, value));
-}
-
-function audioSrcFor(trackId: string): string {
-  return `muify://audio/${encodeURIComponent(trackId)}`;
-}
 
 export function PlayerProvider({ initial, children }: { initial: PersistedPlaybackState | null; children: ReactNode }) {
   const { tracksById, settings, cloud } = useLibrary();
@@ -128,35 +81,37 @@ export function PlayerProvider({ initial, children }: { initial: PersistedPlayba
   const currentUid = currentEntry?.uid ?? null;
   const currentTrackId = currentTrack?.id ?? null;
 
-  const decksRef = useRef<{ a: Deck; b: Deck } | null>(null);
-  const activeDeckRef = useRef<'a' | 'b'>('a');
-  const audioCtxRef = useRef<AudioContext | null>(null);
-  const graphFailedRef = useRef(false);
-  const crossfadeRef = useRef<{ timer: number; from: Deck } | null>(null);
-  const pendingSeekRef = useRef<{ uid: string; positionMs: number } | null>(null);
-  const initialRestoreRef = useRef<{ uid: string; positionMs: number } | null>(null);
-  const initialRestoreInitRef = useRef(false);
-  if (!initialRestoreInitRef.current) {
-    initialRestoreInitRef.current = true;
-    const entry = state.queue[state.currentIndex];
-    if (entry && state.positionMs > 0) {
-      initialRestoreRef.current = { uid: entry.uid, positionMs: state.positionMs };
+  const engineRef = useRef<SeamlessAudioEngine | null>(null);
+  const engineCallbacksRef = useRef<SeamlessEngineCallbacks>({
+    onPosition: () => undefined,
+    onDuration: () => undefined,
+    onStarted: () => undefined,
+    onBoundary: () => undefined,
+    onEnded: () => undefined,
+    onPlaybackError: () => undefined
+  });
+  const getEngine = useCallback((): SeamlessAudioEngine => {
+    if (!engineRef.current) {
+      engineRef.current = new SeamlessAudioEngine({
+        onPosition: (positionMs, durationMs) => engineCallbacksRef.current.onPosition(positionMs, durationMs),
+        onDuration: (durationMs) => engineCallbacksRef.current.onDuration(durationMs),
+        onStarted: (entry) => engineCallbacksRef.current.onStarted(entry),
+        onBoundary: (from, to) => engineCallbacksRef.current.onBoundary(from, to),
+        onEnded: () => engineCallbacksRef.current.onEnded(),
+        onPlaybackError: (entry, track, message) => engineCallbacksRef.current.onPlaybackError(entry, track, message)
+      });
     }
-  }
+    return engineRef.current;
+  }, []);
+
   const failStreakRef = useRef(0);
   const recordedUidRef = useRef<string | null>(null);
   const mediaPositionTickRef = useRef(0);
+  const [engineRevision, setEngineRevision] = useState(0);
 
   const [sleepTimer, setSleepTimerState] = useState<{ endsAt: number | null; atTrackEnd: boolean } | null>(null);
   const sleepTimerRef = useRef(sleepTimer);
   sleepTimerRef.current = sleepTimer;
-
-  const activeDeck = useCallback((): Deck | null => {
-    const decks = decksRef.current;
-    return decks ? decks[activeDeckRef.current] : null;
-  }, []);
-
-  const standbyName = useCallback((): 'a' | 'b' => (activeDeckRef.current === 'a' ? 'b' : 'a'), []);
 
   const isPlayableNow = useCallback((track: Track | undefined): boolean => {
     if (!track) return false;
@@ -164,112 +119,6 @@ export function PlayerProvider({ initial, children }: { initial: PersistedPlayba
     const c = cloudRef.current;
     return Boolean(track.cloud?.audioAvailable && c.enabled && c.hasToken);
   }, []);
-
-  const applyVolumes = useCallback(() => {
-    const decks = decksRef.current;
-    if (!decks) return;
-    const s = stateRef.current;
-    const ctx = audioCtxRef.current;
-    for (const deck of [decks.a, decks.b]) {
-      const audible = Math.max(0, Math.min(1, (s.muted ? 0 : s.volume) * deck.fade));
-      if (ctx && deck.gain) {
-        deck.gain.gain.value = audible;
-        deck.el.volume = 1;
-        deck.el.muted = false;
-      } else {
-        deck.el.volume = audible;
-        deck.el.muted = false;
-      }
-    }
-  }, []);
-
-  const rebuildDeckChain = useCallback((deck: Deck, ctx: AudioContext) => {
-    if (!deck.source || !deck.gain) return;
-    try {
-      deck.source.disconnect();
-    } catch {
-      // ignore
-    }
-    for (const node of deck.chainNodes) {
-      try {
-        node.disconnect();
-      } catch {
-        // ignore
-      }
-    }
-    try {
-      deck.gain.disconnect();
-    } catch {
-      // ignore
-    }
-    deck.chainNodes = [];
-    const s = settingsRef.current;
-    let node: AudioNode = deck.source;
-    for (const band of EQ_PRESETS[s.equalizerPreset] ?? []) {
-      if (!band.gain) continue;
-      const filter = ctx.createBiquadFilter();
-      filter.type = band.type;
-      filter.frequency.value = band.frequency;
-      filter.gain.value = band.gain;
-      if (band.q !== undefined) filter.Q.value = band.q;
-      node.connect(filter);
-      node = filter;
-      deck.chainNodes.push(filter);
-    }
-    if (s.normalizeVolume) {
-      const compressor = ctx.createDynamicsCompressor();
-      compressor.threshold.value = -18;
-      compressor.knee.value = 12;
-      compressor.ratio.value = 4;
-      compressor.attack.value = 0.01;
-      compressor.release.value = 0.25;
-      node.connect(compressor);
-      node = compressor;
-      deck.chainNodes.push(compressor);
-    }
-    node.connect(deck.gain);
-    deck.gain.connect(ctx.destination);
-  }, []);
-
-  const ensureAudioGraph = useCallback((): AudioContext | null => {
-    if (graphFailedRef.current) return null;
-    if (audioCtxRef.current) return audioCtxRef.current;
-    const decks = decksRef.current;
-    if (!decks) return null;
-    try {
-      const AudioCtor =
-        window.AudioContext ??
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtor) throw new Error('AudioContext unavailable');
-      const ctx = new AudioCtor();
-      for (const deck of [decks.a, decks.b]) {
-        deck.source = ctx.createMediaElementSource(deck.el);
-        deck.gain = ctx.createGain();
-        deck.gain.gain.value = 0;
-        rebuildDeckChain(deck, ctx);
-      }
-      audioCtxRef.current = ctx;
-      applyVolumes();
-      return ctx;
-    } catch {
-      graphFailedRef.current = true;
-      audioCtxRef.current = null;
-      return null;
-    }
-  }, [applyVolumes, rebuildDeckChain]);
-
-  const resumeAudioContext = useCallback(() => {
-    const ctx = audioCtxRef.current;
-    if (ctx && ctx.state === 'suspended') {
-      void ctx.resume().catch(() => undefined);
-    }
-  }, []);
-
-  const reportPlaybackBlocked = useCallback(() => {
-    const message = 'Playback was blocked by the system. Press play to try again.';
-    dispatch({ type: 'ERROR', message });
-    toast(message, 'error');
-  }, [toast]);
 
   const updateMediaPosition = useCallback((positionMs: number, durationMs: number) => {
     const ms = navigator.mediaSession;
@@ -280,7 +129,7 @@ export function PlayerProvider({ initial, children }: { initial: PersistedPlayba
       const statePosition = Math.max(0, Math.min(stateDuration, positionMs / 1000));
       ms.setPositionState({
         duration: stateDuration,
-        playbackRate: clampSpeed(settingsRef.current.playbackSpeed),
+        playbackRate: Math.max(0.5, Math.min(2, settingsRef.current.playbackSpeed || 1)),
         position: statePosition
       });
     } catch {
@@ -288,486 +137,140 @@ export function PlayerProvider({ initial, children }: { initial: PersistedPlayba
     }
   }, []);
 
-  const safePlay = useCallback(
-    (deck: Deck) => {
-      const ctx = ensureAudioGraph();
-      resumeAudioContext();
-      deck.el.playbackRate = clampSpeed(settingsRef.current.playbackSpeed);
-      deck.el.preservesPitch = true;
-      applyVolumes();
-      let promise: Promise<void> | undefined;
-      try {
-        promise = deck.el.play();
-      } catch (error) {
-        if ((error as { name?: string } | null)?.name === 'NotAllowedError') reportPlaybackBlocked();
-        return;
+  engineCallbacksRef.current = {
+    onPosition: (positionMs, durationMs) => {
+      dispatch({ type: 'SET_POSITION', positionMs });
+      if (mediaPositionTickRef.current !== positionMs) {
+        mediaPositionTickRef.current = positionMs;
+        updateMediaPosition(positionMs, durationMs);
       }
-      if (promise && typeof promise.catch === 'function') {
-        void promise.catch((error: unknown) => {
-          const name = (error as { name?: string } | null)?.name;
-          if (name === 'AbortError') return;
-          if (name === 'NotAllowedError') reportPlaybackBlocked();
-          // Decode/network failures surface through the audio element's `error` event.
-        });
-      }
-      if (ctx && ctx.state === 'suspended') resumeAudioContext();
     },
-    [applyVolumes, ensureAudioGraph, reportPlaybackBlocked, resumeAudioContext]
-  );
-
-  const prepareStandbyRef = useRef<() => void>(() => undefined);
-  const maybeStartCrossfadeRef = useRef<(deck: Deck) => void>(() => undefined);
-  const handleEndedRef = useRef<(deck: Deck) => void>(() => undefined);
-
-  // Create the two audio decks and wire their media events once.
-  useEffect(() => {
-    const makeDeck = (): Deck => {
-      const el = new Audio();
-      el.preload = 'auto';
-      el.setAttribute('aria-hidden', 'true');
-      el.dataset.muifyAudio = 'true';
-      el.style.display = 'none';
-      el.volume = Math.max(0, Math.min(1, stateRef.current.volume));
-      el.muted = stateRef.current.muted;
-      el.preservesPitch = true;
-      el.playbackRate = clampSpeed(settingsRef.current.playbackSpeed);
-      document.body.appendChild(el);
-      return {
-        el,
-        source: null,
-        gain: null,
-        chainNodes: [],
-        loadedUid: null,
-        loadedTrackId: null,
-        fade: 0
-      };
-    };
-    const decks = { a: makeDeck(), b: makeDeck() };
-    decksRef.current = decks;
-    activeDeckRef.current = 'a';
-    decks.a.fade = 1;
-    decks.b.fade = 0;
-    applyVolumes();
-
-    const listeners: Array<() => void> = [];
-    const bind = (name: 'a' | 'b', deck: Deck) => {
-      const isActive = () => decksRef.current?.[activeDeckRef.current] === deck;
-      const onLoadedMetadata = () => {
-        if (!isActive()) return;
-        if (Number.isFinite(deck.el.duration) && deck.el.duration > 0) {
-          dispatch({ type: 'SET_DURATION', durationMs: Math.round(deck.el.duration * 1000) });
-        }
-        const pending = pendingSeekRef.current;
-        if (pending && pending.uid === deck.loadedUid) {
-          pendingSeekRef.current = null;
-          if (pending.positionMs > 0) {
-            const durationMs =
-              Number.isFinite(deck.el.duration) && deck.el.duration > 0 ? deck.el.duration * 1000 : pending.positionMs;
-            const targetMs = Math.max(0, Math.min(pending.positionMs, Math.max(0, durationMs - 250)));
-            try {
-              deck.el.currentTime = targetMs / 1000;
-            } catch {
-              // ignore: seeking will simply start from the beginning
-            }
-            dispatch({ type: 'SET_POSITION', positionMs: Math.round(targetMs) });
-          }
-        }
-      };
-      const onTimeUpdate = () => {
-        if (!isActive()) return;
-        if (deck.el.seeking) return;
-        const positionMs = Math.round(deck.el.currentTime * 1000);
-        dispatch({ type: 'SET_POSITION', positionMs });
-        if (mediaPositionTickRef.current !== positionMs) {
-          mediaPositionTickRef.current = positionMs;
-          const durationMs =
-            Number.isFinite(deck.el.duration) && deck.el.duration > 0
-              ? Math.round(deck.el.duration * 1000)
-              : stateRef.current.durationMs;
-          updateMediaPosition(positionMs, durationMs);
-        }
-        prepareStandbyRef.current();
-        maybeStartCrossfadeRef.current(deck);
-      };
-      const onDurationChange = () => {
-        if (!isActive()) return;
-        if (Number.isFinite(deck.el.duration) && deck.el.duration > 0) {
-          dispatch({ type: 'SET_DURATION', durationMs: Math.round(deck.el.duration * 1000) });
-        }
-      };
-      const onPlaying = () => {
-        if (!isActive()) return;
-        failStreakRef.current = 0;
-        if (stateRef.current.error) dispatch({ type: 'CLEAR_ERROR' });
-      };
-      const onEnded = () => {
-        if (!isActive()) return;
-        if (sleepTimerRef.current?.atTrackEnd) {
-          setSleepTimerState(null);
-          sleepTimerRef.current = null;
-          dispatch({ type: 'SET_PLAYING', playing: false });
-          dispatch({ type: 'SET_POSITION', positionMs: stateRef.current.durationMs });
-          toast('Sleep timer ended — playback paused.', 'info');
-          return;
-        }
-        handleEndedRef.current(deck);
-      };
-      const onError = () => {
-        if (!isActive()) return;
-        const s = stateRef.current;
-        const entry = s.queue[s.currentIndex];
-        if (!entry) return;
-        const track = tracksRef.current[entry.trackId];
-        if (!track) return;
-        if (deck.el.getAttribute('src') !== audioSrcFor(entry.trackId)) return;
-        const streak = failStreakRef.current + 1;
-        failStreakRef.current = streak;
-        const code = deck.el.error?.code;
-        const noLocalAudio = !track.path;
-        const detail = noLocalAudio
-          ? track.cloud
-            ? 'This track has no audio in the cloud archive yet. Request it from the cloud archive or attach a file.'
-            : 'This song is metadata-only right now. Add audio from a file, the cloud archive, or Telegram.'
-          : code === 4
-            ? 'The file may be missing or in a format this system can’t play.'
-            : code === 3
-              ? 'The file may be damaged or use an unsupported codec.'
-              : 'The file may have moved or become unavailable.';
-        const message = `Couldn’t play “${track.title}”. ${detail}`;
-        const nextIndex = computeNext(snapshotOf(s), { automatic: true });
-        const canSkip =
-          s.isPlaying && nextIndex !== null && nextIndex !== s.currentIndex && streak < s.queue.length;
-        if (canSkip && nextIndex !== null) {
-          toast(`Skipped “${track.title}” — ${detail.charAt(0).toLowerCase()}${detail.slice(1)}`, 'error');
-          dispatch({ type: 'JUMP', index: nextIndex, play: true });
-        } else {
-          dispatch({ type: 'ERROR', message });
-          toast(message, 'error');
-        }
-      };
-
-      deck.el.addEventListener('loadedmetadata', onLoadedMetadata);
-      deck.el.addEventListener('timeupdate', onTimeUpdate);
-      deck.el.addEventListener('durationchange', onDurationChange);
-      deck.el.addEventListener('playing', onPlaying);
-      deck.el.addEventListener('ended', onEnded);
-      deck.el.addEventListener('error', onError);
-      listeners.push(() => {
-        deck.el.removeEventListener('loadedmetadata', onLoadedMetadata);
-        deck.el.removeEventListener('timeupdate', onTimeUpdate);
-        deck.el.removeEventListener('durationchange', onDurationChange);
-        deck.el.removeEventListener('playing', onPlaying);
-        deck.el.removeEventListener('ended', onEnded);
-        deck.el.removeEventListener('error', onError);
-      });
-      void name;
-    };
-    bind('a', decks.a);
-    bind('b', decks.b);
-
-    return () => {
-      if (crossfadeRef.current) {
-        window.clearInterval(crossfadeRef.current.timer);
-        crossfadeRef.current = null;
-      }
-      for (const remove of listeners) remove();
-      for (const deck of [decks.a, decks.b]) {
-        deck.el.pause();
-        deck.el.removeAttribute('src');
-        try {
-          deck.el.load();
-        } catch {
-          // ignore
-        }
-        deck.el.remove();
-      }
-      decksRef.current = null;
-      const ctx = audioCtxRef.current;
-      audioCtxRef.current = null;
-      if (ctx) void ctx.close().catch(() => undefined);
-    };
-  }, [applyVolumes, safePlay, toast, updateMediaPosition]);
-
-  const cancelCrossfade = useCallback(() => {
-    const activeFade = crossfadeRef.current;
-    if (!activeFade) return;
-    window.clearInterval(activeFade.timer);
-    crossfadeRef.current = null;
-    activeFade.from.el.pause();
-    activeFade.from.fade = 0;
-    activeFade.from.loadedUid = null;
-    activeFade.from.loadedTrackId = null;
-    try {
-      activeFade.from.el.currentTime = 0;
-    } catch {
-      // ignore
-    }
-  }, []);
-
-  const prepareStandby = useCallback(() => {
-    const decks = decksRef.current;
-    if (!decks || crossfadeRef.current) return;
-    const s = stateRef.current;
-    const standby = decks[standbyName()];
-    const nextIndex = computeNext(snapshotOf(s), { automatic: true });
-    if (nextIndex === null || nextIndex === s.currentIndex) return;
-    const entry = s.queue[nextIndex];
-    const track = entry ? tracksRef.current[entry.trackId] : undefined;
-    if (!entry || !track || !isPlayableNow(track)) return;
-    if (standby.loadedUid === entry.uid && standby.loadedTrackId === entry.trackId && standby.el.getAttribute('src')) return;
-    standby.el.pause();
-    standby.fade = 0;
-    standby.loadedUid = entry.uid;
-    standby.loadedTrackId = entry.trackId;
-    standby.el.src = audioSrcFor(entry.trackId);
-    standby.el.playbackRate = clampSpeed(settingsRef.current.playbackSpeed);
-    standby.el.preservesPitch = true;
-    ensureAudioGraph();
-    try {
-      standby.el.load();
-    } catch {
-      // ignore
-    }
-    applyVolumes();
-  }, [applyVolumes, ensureAudioGraph, isPlayableNow, standbyName]);
-
-  const startCrossfade = useCallback(
-    (fromDeck: Deck, toDeck: Deck, nextIndex: number, durationMs: number) => {
-      const s = stateRef.current;
-      const entry = s.queue[nextIndex];
-      if (!entry || crossfadeRef.current) return;
-      const toName: 'a' | 'b' = decksRef.current?.a === toDeck ? 'a' : 'b';
-      fromDeck.fade = 1;
-      toDeck.fade = 0;
-      activeDeckRef.current = toName;
+    onDuration: (durationMs) => {
+      dispatch({ type: 'SET_DURATION', durationMs });
+    },
+    onStarted: () => {
       failStreakRef.current = 0;
-      safePlay(toDeck);
-      if (Number.isFinite(toDeck.el.duration) && toDeck.el.duration > 0) {
-        dispatch({ type: 'SET_DURATION', durationMs: Math.round(toDeck.el.duration * 1000) });
-      }
-      const startedAt = Date.now();
-      const timer = window.setInterval(() => {
-        const ratio = Math.min(1, (Date.now() - startedAt) / Math.max(1, durationMs));
-        fromDeck.fade = Math.max(0, 1 - ratio);
-        toDeck.fade = ratio;
-        applyVolumes();
-        if (ratio >= 1) {
-          window.clearInterval(timer);
-          crossfadeRef.current = null;
-          fromDeck.el.pause();
-          fromDeck.fade = 0;
-          fromDeck.loadedUid = null;
-          fromDeck.loadedTrackId = null;
-          try {
-            fromDeck.el.currentTime = 0;
-          } catch {
-            // ignore
-          }
-          applyVolumes();
-          prepareStandbyRef.current();
-        }
-      }, CROSSFADE_FADE_MS);
-      crossfadeRef.current = { timer, from: fromDeck };
-      dispatch({ type: 'JUMP', index: nextIndex, play: true });
+      if (stateRef.current.error) dispatch({ type: 'CLEAR_ERROR' });
     },
-    [applyVolumes, safePlay]
-  );
-
-  const maybeStartCrossfade = useCallback(
-    (deck: Deck) => {
-      if (crossfadeRef.current) return;
+    onBoundary: (_from, to) => {
       const s = stateRef.current;
-      const crossfadeSeconds = Math.max(0, Math.min(12, settingsRef.current.crossfadeSeconds || 0));
-      if (crossfadeSeconds <= 0) return;
-      const durationSec = Number.isFinite(deck.el.duration) && deck.el.duration > 0 ? deck.el.duration : s.durationMs / 1000;
-      if (durationSec <= 0) return;
-      const remainingMs = (durationSec - deck.el.currentTime) * 1000;
-      if (remainingMs <= 0 || remainingMs > crossfadeSeconds * 1000) return;
-      const nextIndex = computeNext(snapshotOf(s), { automatic: true });
-      if (nextIndex === null || nextIndex === s.currentIndex) return;
-      const nextEntry = s.queue[nextIndex];
-      if (!nextEntry) return;
-      const decks = decksRef.current;
-      if (!decks) return;
-      const standby = decks[standbyName()];
-      if (
-        standby.loadedUid === nextEntry.uid &&
-        standby.loadedTrackId === nextEntry.trackId &&
-        standby.el.readyState >= 1
-      ) {
-        startCrossfade(deck, standby, nextIndex, crossfadeSeconds * 1000);
-      } else {
-        prepareStandbyRef.current();
-      }
+      const index = s.queue.findIndex((entry) => entry.uid === to.uid);
+      if (index < 0) return;
+      failStreakRef.current = 0;
+      dispatch({ type: 'JUMP', index, play: true });
+      const engine = getEngine();
+      const virtual = { ...s, currentIndex: index } as PlayerState;
+      const nextIndex = computeNext(snapshotOf(virtual), { automatic: true });
+      const nextEntry = nextIndex !== null ? s.queue[nextIndex] ?? null : null;
+      const nextTrack = nextEntry ? tracksRef.current[nextEntry.trackId] : undefined;
+      if (nextEntry && nextTrack && isPlayableNow(nextTrack)) engine.setNext(nextEntry, nextTrack);
+      else engine.setNext(null);
     },
-    [standbyName, startCrossfade]
-  );
-
-  const handleEnded = useCallback(
-    (deck: Deck) => {
+    onEnded: () => {
       const s = stateRef.current;
-      const nextIndex = computeNext(snapshotOf(s), { automatic: true });
-      if (nextIndex === null) {
-        dispatch({ type: 'ENDED' });
+      if (sleepTimerRef.current?.atTrackEnd) {
+        setSleepTimerState(null);
+        sleepTimerRef.current = null;
+        dispatch({ type: 'SET_PLAYING', playing: false });
+        dispatch({ type: 'SET_POSITION', positionMs: s.durationMs });
+        toast('Sleep timer ended — playback paused.', 'info');
         return;
       }
-      if (nextIndex === s.currentIndex) {
-        try {
-          deck.el.currentTime = 0;
-        } catch {
-          // ignore
-        }
-        dispatch({ type: 'SET_POSITION', positionMs: 0 });
-        safePlay(deck);
-        return;
-      }
-      const decks = decksRef.current;
-      if (!decks) return;
-      const otherName = deck === decks.a ? 'b' : 'a';
-      const standby = decks[otherName];
-      const nextEntry = s.queue[nextIndex];
-      if (
-        nextEntry &&
-        standby.loadedUid === nextEntry.uid &&
-        standby.loadedTrackId === nextEntry.trackId &&
-        standby.el.getAttribute('src')
-      ) {
-        deck.fade = 0;
-        deck.el.pause();
-        deck.loadedUid = null;
-        deck.loadedTrackId = null;
-        try {
-          deck.el.currentTime = 0;
-        } catch {
-          // ignore
-        }
-        standby.fade = 1;
-        activeDeckRef.current = otherName;
-        failStreakRef.current = 0;
-        applyVolumes();
-        safePlay(standby);
+      const nextIndex = computeNext(snapshotOf(s), { automatic: true });
+      if (nextIndex !== null && s.queue[nextIndex]) {
         dispatch({ type: 'JUMP', index: nextIndex, play: true });
-        return;
+        setEngineRevision((value) => value + 1);
+      } else {
+        dispatch({ type: 'ENDED' });
       }
-      failStreakRef.current = 0;
-      dispatch({ type: 'JUMP', index: nextIndex, play: true });
     },
-    [applyVolumes, safePlay]
-  );
-
-  prepareStandbyRef.current = prepareStandby;
-  maybeStartCrossfadeRef.current = maybeStartCrossfade;
-  handleEndedRef.current = handleEnded;
-
-  // Load a new source whenever the current queue entry changes.
-  useEffect(() => {
-    const decks = decksRef.current;
-    if (!decks) return;
-    const active = decks[activeDeckRef.current];
-    const standby = decks[standbyName()];
-    if (!currentUid || !currentTrackId) {
-      cancelCrossfade();
-      active.loadedUid = null;
-      active.loadedTrackId = null;
-      pendingSeekRef.current = null;
-      active.el.pause();
-      if (active.el.getAttribute('src')) {
-        active.el.removeAttribute('src');
-        try {
-          active.el.load();
-        } catch {
-          // ignore
-        }
+    onPlaybackError: (_entry, track, message) => {
+      const s = stateRef.current;
+      const streak = failStreakRef.current + 1;
+      failStreakRef.current = streak;
+      const nextIndex = computeNext(snapshotOf(s), { automatic: true });
+      const canSkip =
+        s.isPlaying && nextIndex !== null && nextIndex !== s.currentIndex && streak < s.queue.length;
+      if (canSkip && nextIndex !== null) {
+        const detail = message.replace(/^Couldn’t play “[^”]*”\.\s*/, '');
+        toast(`Skipped “${track.title}” — ${detail.charAt(0).toLowerCase()}${detail.slice(1)}`, 'error');
+        dispatch({ type: 'JUMP', index: nextIndex, play: true });
+      } else {
+        dispatch({ type: 'ERROR', message });
+        toast(message, 'error');
       }
-      active.fade = 1;
-      standby.fade = 0;
-      applyVolumes();
+    }
+  };
+
+  // Create the audio engine once and push initial persisted settings into it.
+  useEffect(() => {
+    const engine = getEngine();
+    engine.setVolume(stateRef.current.volume, stateRef.current.muted);
+    engine.setAudioChain(settingsRef.current.equalizerPreset, settingsRef.current.normalizeVolume);
+    engine.setPlaybackRate(settingsRef.current.playbackSpeed);
+    return () => {
+      engine.dispose();
+      engineRef.current = null;
+    };
+  }, [getEngine]);
+
+  // Synchronise the audio engine with queue/playback state and keep the next track preloaded.
+  useEffect(() => {
+    const engine = getEngine();
+    const s = stateRef.current;
+    const entry = s.queue[s.currentIndex] ?? null;
+    const track = entry ? tracksRef.current[entry.trackId] : undefined;
+    if (!entry || !track) {
+      engine.stop();
       return;
     }
-    if (active.loadedUid === currentUid && active.loadedTrackId === currentTrackId) {
-      active.el.playbackRate = clampSpeed(settingsRef.current.playbackSpeed);
-      if (!crossfadeRef.current) {
-        active.fade = 1;
-        applyVolumes();
-      }
-      prepareStandby();
-      return;
-    }
-    cancelCrossfade();
-    active.el.pause();
-    standby.fade = 0;
-    standby.el.pause();
-    active.fade = 1;
-    active.loadedUid = currentUid;
-    active.loadedTrackId = currentTrackId;
-    active.el.src = audioSrcFor(currentTrackId);
-    active.el.playbackRate = clampSpeed(settingsRef.current.playbackSpeed);
-    active.el.preservesPitch = true;
-    ensureAudioGraph();
-    const restore = initialRestoreRef.current;
-    if (restore && restore.uid === currentUid) {
-      pendingSeekRef.current = { uid: currentUid, positionMs: restore.positionMs };
-      initialRestoreRef.current = null;
+    const active = engine.activeUid === entry.uid;
+    if (s.isPlaying) {
+      if (active) engine.resume();
+      else engine.start(entry, track, s.positionMs);
+    } else if (active) {
+      engine.pause();
     } else {
-      pendingSeekRef.current = null;
+      engine.stop();
     }
-    applyVolumes();
-    try {
-      active.el.load();
-    } catch {
-      // ignore
-    }
-    if (stateRef.current.isPlaying) safePlay(active);
-    prepareStandby();
-  }, [applyVolumes, cancelCrossfade, currentTrackId, currentUid, ensureAudioGraph, prepareStandby, safePlay, standbyName]);
-
-  // Apply play/pause intent.
-  useEffect(() => {
-    const deck = activeDeck();
-    if (!deck) return;
-    if (!currentUid) return;
-    if (state.isPlaying) {
-      safePlay(deck);
+    if (s.isPlaying || active) {
+      const nextIndex = computeNext(snapshotOf(s), { automatic: true });
+      const nextEntry = nextIndex !== null ? s.queue[nextIndex] ?? null : null;
+      const nextTrack = nextEntry ? tracksRef.current[nextEntry.trackId] : undefined;
+      if (nextEntry && nextTrack && isPlayableNow(nextTrack)) engine.setNext(nextEntry, nextTrack);
+      else engine.setNext(null);
     } else {
-      if (crossfadeRef.current) {
-        window.clearInterval(crossfadeRef.current.timer);
-        const fading = crossfadeRef.current.from;
-        crossfadeRef.current = null;
-        fading.el.pause();
-        fading.fade = 0;
-        fading.loadedUid = null;
-        fading.loadedTrackId = null;
-        applyVolumes();
-      }
-      deck.el.pause();
+      engine.setNext(null);
     }
-  }, [state.isPlaying, currentUid, activeDeck, safePlay, applyVolumes]);
-
-  // Keep deck gains/volume in sync.
-  useEffect(() => {
-    applyVolumes();
-  }, [state.volume, state.muted, applyVolumes]);
-
-  // Apply playback speed and EQ/normalisation changes live.
-  useEffect(() => {
-    const decks = decksRef.current;
-    if (!decks) return;
-    const speed = clampSpeed(settings.playbackSpeed);
-    for (const deck of [decks.a, decks.b]) {
-      deck.el.playbackRate = speed;
-      deck.el.preservesPitch = true;
-    }
-    updateMediaPosition(stateRef.current.positionMs, stateRef.current.durationMs);
-  }, [settings.playbackSpeed, updateMediaPosition]);
+  }, [
+    state.queue,
+    state.currentIndex,
+    state.repeat,
+    state.shuffle,
+    state.isPlaying,
+    engineRevision,
+    tracksById,
+    cloud.enabled,
+    cloud.hasToken,
+    getEngine,
+    isPlayableNow
+  ]);
 
   useEffect(() => {
-    const ctx = audioCtxRef.current;
-    const decks = decksRef.current;
-    if (!ctx || !decks) return;
-    rebuildDeckChain(decks.a, ctx);
-    rebuildDeckChain(decks.b, ctx);
-    applyVolumes();
-  }, [settings.equalizerPreset, settings.normalizeVolume, rebuildDeckChain, applyVolumes]);
+    getEngine().setVolume(state.volume, state.muted);
+  }, [state.volume, state.muted, getEngine]);
+
+  useEffect(() => {
+    getEngine().setAudioChain(settings.equalizerPreset, settings.normalizeVolume);
+  }, [settings.equalizerPreset, settings.normalizeVolume, getEngine]);
+
+  useEffect(() => {
+    getEngine().setPlaybackRate(settings.playbackSpeed);
+  }, [settings.playbackSpeed, getEngine]);
+
+  useEffect(() => {
+    getEngine().setStopAtTrackEnd(Boolean(sleepTimer?.atTrackEnd));
+  }, [sleepTimer?.atTrackEnd, getEngine]);
 
   // Remove queue entries whose tracks vanished after a library rescan.
   useEffect(() => {
@@ -836,49 +339,32 @@ export function PlayerProvider({ initial, children }: { initial: PersistedPlayba
 
   const restartCurrent = useCallback(() => {
     const s = stateRef.current;
-    const deck = activeDeck();
     const entry = s.queue[s.currentIndex];
-    if (!entry || !deck) return;
-    if (deck.loadedUid === entry.uid) {
-      if (deck.el.readyState >= 1) {
-        try {
-          deck.el.currentTime = 0;
-        } catch {
-          // ignore
-        }
-      } else {
-        pendingSeekRef.current = { uid: entry.uid, positionMs: 0 };
-      }
-      if (s.isPlaying) safePlay(deck);
+    if (!entry) return;
+    const engine = getEngine();
+    if (s.isPlaying) {
+      engine.seek(0);
+    } else if (engine.activeUid === entry.uid) {
+      engine.stop();
     }
     dispatch({ type: 'SET_POSITION', positionMs: 0 });
     updateMediaPosition(0, s.durationMs);
-  }, [activeDeck, safePlay, updateMediaPosition]);
+  }, [getEngine, updateMediaPosition]);
 
   const togglePlay = useCallback(() => {
     const s = stateRef.current;
     const entry = s.queue[s.currentIndex];
     if (!entry) return;
-    const deck = activeDeck();
     if (!s.isPlaying) {
       failStreakRef.current = 0;
-      if (deck) {
-        const duration = deck.el.duration;
-        const atEnd = deck.el.ended || (Number.isFinite(duration) && duration > 0 && deck.el.currentTime >= duration - 0.15);
-        if (atEnd) {
-          try {
-            deck.el.currentTime = 0;
-          } catch {
-            // ignore
-          }
-          dispatch({ type: 'SET_POSITION', positionMs: 0 });
-        }
+      if (s.durationMs > 0 && s.positionMs >= s.durationMs - 500) {
+        dispatch({ type: 'SET_POSITION', positionMs: 0 });
       }
       dispatch({ type: 'SET_PLAYING', playing: true });
     } else {
       dispatch({ type: 'SET_PLAYING', playing: false });
     }
-  }, [activeDeck]);
+  }, []);
 
   const play = useCallback(() => {
     if (!stateRef.current.isPlaying) togglePlay();
@@ -920,27 +406,19 @@ export function PlayerProvider({ initial, children }: { initial: PersistedPlayba
   const seek = useCallback(
     (positionMs: number) => {
       const s = stateRef.current;
-      const deck = activeDeck();
       const entry = s.queue[s.currentIndex];
-      if (!entry || !deck) return;
+      if (!entry) return;
       const max = s.durationMs > 0 ? s.durationMs : Math.max(0, positionMs);
       const target = Math.max(0, Math.min(max, Math.round(positionMs)));
-      if (deck.loadedUid === entry.uid) {
-        if (deck.el.readyState >= 1 && Number.isFinite(deck.el.duration) && deck.el.duration > 0) {
-          const maxSeconds = Math.max(0, deck.el.duration - 0.05);
-          try {
-            deck.el.currentTime = Math.max(0, Math.min(maxSeconds, target / 1000));
-          } catch {
-            pendingSeekRef.current = { uid: entry.uid, positionMs: target };
-          }
-        } else {
-          pendingSeekRef.current = { uid: entry.uid, positionMs: target };
-        }
+      const engine = getEngine();
+      if (engine.activeUid === entry.uid) {
+        if (s.isPlaying) engine.seek(target);
+        else engine.stop();
       }
       dispatch({ type: 'SET_POSITION', positionMs: target });
       updateMediaPosition(target, s.durationMs);
     },
-    [activeDeck, updateMediaPosition]
+    [getEngine, updateMediaPosition]
   );
 
   const seekBy = useCallback(
@@ -1044,15 +522,10 @@ export function PlayerProvider({ initial, children }: { initial: PersistedPlayba
     }
     try {
       if (typeof MediaMetadata !== 'undefined') {
-        const artwork: MediaImage[] = [];
-        if (currentTrack.coverId) {
-          artwork.push({ src: `muify://cover/${encodeURIComponent(currentTrack.coverId)}` });
-        }
         ms.metadata = new MediaMetadata({
           title: currentTrack.title,
           artist: currentTrack.artist,
-          album: currentTrack.album,
-          artwork
+          album: currentTrack.album
         });
       }
       ms.playbackState = state.isPlaying ? 'playing' : 'paused';
@@ -1072,6 +545,36 @@ export function PlayerProvider({ initial, children }: { initial: PersistedPlayba
       // mediaSession is best-effort and differs across Chromium builds.
     }
   }, [currentTrack, state.isPlaying, play, pause, next, prev, seek, updateMediaPosition]);
+
+  // Keep the OS media-session artwork as a fetchable blob URL (mediaSession rejects muify://).
+  useEffect(() => {
+    const ms = navigator.mediaSession;
+    if (!ms || !currentTrack?.coverId || typeof MediaMetadata === 'undefined') return;
+    let cancelled = false;
+    let objectUrl: string | null = null;
+    const track = currentTrack;
+    const coverId = track.coverId;
+    if (!coverId) return;
+    void fetch(`muify://cover/${encodeURIComponent(coverId)}`)
+      .then((response) => (response.ok ? response.blob() : null))
+      .then((blob) => {
+        if (cancelled || !blob) return;
+        objectUrl = URL.createObjectURL(blob);
+        if (navigator.mediaSession.metadata) {
+          navigator.mediaSession.metadata = new MediaMetadata({
+            title: track.title,
+            artist: track.artist,
+            album: track.album,
+            artwork: [{ src: objectUrl }]
+          });
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [currentTrack]);
 
   // -------------------------------------------------------------------------
   // Timers, persistence and media keys

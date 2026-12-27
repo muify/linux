@@ -3,7 +3,7 @@
  * the renderer and the unit tests. Keep this file free of Node or DOM APIs.
  */
 
-export const APP_VERSION = '1.0.3';
+export const APP_VERSION = '1.0.4';
 export const GITHUB_OWNER = 'muify';
 export const GITHUB_REPO = 'linux';
 export const GITHUB_RELEASES_API = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest`;
@@ -118,7 +118,6 @@ export interface Settings {
   includeRestrictedLicenses: boolean;
   autoEnrichOnImport: boolean;
   torrentsEnabled: boolean;
-  crossfadeSeconds: number;
   normalizeVolume: boolean;
   equalizerPreset: EqualizerPreset;
   playbackSpeed: number;
@@ -236,7 +235,6 @@ export const DEFAULT_SETTINGS: Settings = {
   includeRestrictedLicenses: false,
   autoEnrichOnImport: true,
   torrentsEnabled: false,
-  crossfadeSeconds: 0,
   normalizeVolume: false,
   equalizerPreset: 'flat',
   playbackSpeed: 1,

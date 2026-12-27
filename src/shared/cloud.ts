@@ -6,8 +6,6 @@ import type { Track } from './types';
 
 export type { CloudStats };
 
-export const DEFAULT_CLOUD_BASE_URL = 'https://muify.45-135-242-168.nip.io';
-
 export interface CloudState {
   version: 1;
   enabled: boolean;
@@ -79,9 +77,9 @@ export function defaultCloudState(): CloudState {
   return {
     version: 1,
     enabled: false,
-    baseUrl: DEFAULT_CLOUD_BASE_URL,
+    baseUrl: '',
     token: '',
-    useForDownloads: false,
+    useForDownloads: true,
     includeUnavailableTracks: false,
     lastSyncAt: null,
     lastSummary: '',
@@ -127,8 +125,8 @@ export function sanitizeCloudState(raw: unknown): CloudState | null {
   const value = raw as Record<string, unknown>;
   if (value.version !== 1) return null;
   if (typeof value.enabled !== 'boolean' || typeof value.useForDownloads !== 'boolean') return null;
-  const baseUrl = normalizeCloudBaseUrl(value.baseUrl);
-  if (!baseUrl) return null;
+  const baseUrl = value.baseUrl === '' ? '' : normalizeCloudBaseUrl(value.baseUrl);
+  if (baseUrl === null) return null;
   const token = typeof value.token === 'string' ? value.token : '';
   if (token.length > 0 && cleanCloudToken(token) === null) return null;
   const lastSyncAt =

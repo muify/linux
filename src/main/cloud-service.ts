@@ -36,7 +36,6 @@ export interface CloudServiceDeps {
   onState?: (status: CloudStatus) => void;
   onProgress?: (progress: CloudSyncProgress) => void;
   now?: () => number;
-  autoDownloadLimit?: number;
 }
 
 export interface CloudConfigureInput {
@@ -50,7 +49,6 @@ export interface CloudDownloadResult {
   alreadyDownloaded: boolean;
 }
 
-const AUTO_DOWNLOAD_DEFAULT = 25;
 const SYNC_OVERLAP_MS = 60_000;
 const MAX_DOWNLOAD_BYTES = 1024 * 1024 * 1024;
 
@@ -109,14 +107,12 @@ export class CloudService {
   private syncController: AbortController | null = null;
   private progress: CloudSyncProgress = idleCloudProgress();
   private now: () => number;
-  private autoDownloadLimit: number;
   private fetchImpl: typeof fetch;
   private readonly audioDir: string;
   private linkedCountCache: { library: unknown; count: number } | null = null;
 
   constructor(private readonly deps: CloudServiceDeps) {
     this.now = deps.now ?? (() => Date.now());
-    this.autoDownloadLimit = deps.autoDownloadLimit ?? AUTO_DOWNLOAD_DEFAULT;
     this.fetchImpl = deps.fetchImpl ?? fetch;
     this.audioDir = path.join(deps.userDataDir, 'cloud-audio');
   }
@@ -365,34 +361,19 @@ export class CloudService {
       });
 
       const serverTime = Math.max(artists.serverTime, albums.serverTime, tracks.serverTime);
-      let downloaded = 0;
-      let failed = 0;
-      let downloadError = '';
-      if (current.useForDownloads) {
-        this.setProgress({
-          ...this.progress,
-          phase: 'Downloading audio',
-          message: 'Downloading available cloud audio…'
-        });
-        const outcome = await this.downloadPendingCloudAudio(this.autoDownloadLimit, current);
-        downloaded = outcome.downloaded;
-        failed = outcome.failed;
-        downloadError = outcome.lastError;
-      }
-
-      const summaryText = summarizeSync(mergeSummary, downloaded);
+      const summaryText = summarizeSync(mergeSummary, 0);
       const latest = this.getState();
       await this.deps.store.save({
         ...latest,
         stats,
         lastSyncAt: serverTime > 0 ? serverTime : this.now(),
         lastSummary: summaryText,
-        lastError: downloadError
+        lastError: ''
       });
       return {
         summary: summaryText,
-        downloaded,
-        failed,
+        downloaded: 0,
+        failed: 0,
         stats,
         tracksAdded: mergeSummary.tracksAdded,
         tracksUpdated: mergeSummary.tracksUpdated,
@@ -411,49 +392,6 @@ export class CloudService {
       this.deps.onProgress?.(this.progress);
       this.emitState();
     }
-  }
-
-  private async downloadPendingCloudAudio(
-    limit: number,
-    state: CloudState
-  ): Promise<{ downloaded: number; failed: number; lastError: string }> {
-    const candidates = Object.values(this.deps.libraryService.getLibrary().tracks)
-      .filter((track) => Boolean(track.cloud?.audioAvailable) && !track.path)
-      .slice(0, Math.max(0, limit));
-    const downloads: Array<{ track: Track; destination: string; analyzed: Track }> = [];
-    let failed = 0;
-    let lastError = '';
-    for (const track of candidates) {
-      try {
-        const prepared = await this.downloadCloudAudioFile(track, state);
-        downloads.push({ track, ...prepared });
-        this.setProgress({
-          ...this.progress,
-          phase: 'Downloading audio',
-          message: `Downloading cloud audio… ${downloads.length} of ${candidates.length}`,
-          downloaded: downloads.length
-        });
-      } catch (error) {
-        failed += 1;
-        if (!lastError) lastError = error instanceof Error ? error.message : 'Cloud audio download failed.';
-      }
-    }
-    if (downloads.length === 0) return { downloaded: 0, failed, lastError };
-    const now = this.now();
-    let applied = 0;
-    await this.deps.libraryService.mutateLibrary((library) => {
-      let changed = false;
-      const tracks = { ...library.tracks };
-      for (const item of downloads) {
-        const existing = tracks[item.track.id];
-        if (!existing) continue;
-        tracks[item.track.id] = this.mergeDownloadedTrack(existing, item.destination, item.analyzed, now);
-        changed = true;
-        applied += 1;
-      }
-      return changed ? { ...library, tracks } : library;
-    });
-    return { downloaded: applied, failed, lastError };
   }
 
   async openCloudAudio(

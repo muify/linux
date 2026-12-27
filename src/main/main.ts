@@ -70,6 +70,9 @@ import {
 
 // Ensure the development app uses the same profile folder as the packaged app.
 app.setName('Muify');
+// The music UI is lightweight; software compositing avoids the Wayland/Vulkan
+// initialization path and roughly halves idle renderer/GPU memory on Linux.
+app.disableHardwareAcceleration();
 // Keep the Wayland app_id / X11 WM_CLASS aligned with the installed .desktop file
 // so GNOME can associate windows with the launcher icon and pin it to the dash.
 app.setDesktopName('com.muify.linux.desktop');
@@ -291,6 +294,23 @@ function notFound(): Response {
   return new Response('Not found', { status: 404, headers: { 'Content-Type': 'text/plain' } });
 }
 
+const MEDIA_CORS_HEADERS: ReadonlyArray<[string, string]> = [
+  ['Access-Control-Allow-Origin', '*'],
+  ['Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS'],
+  ['Access-Control-Allow-Headers', 'Range'],
+  ['Access-Control-Expose-Headers', 'Content-Range, Content-Length, Accept-Ranges, Content-Type']
+];
+
+function mediaCorsHeaders(base: HeadersInit = {}): Headers {
+  const headers = new Headers(base);
+  for (const [name, value] of MEDIA_CORS_HEADERS) headers.set(name, value);
+  return headers;
+}
+
+function mediaPreflight(): Response {
+  return new Response(null, { status: 204, headers: mediaCorsHeaders() });
+}
+
 /**
  * Serve a single local file with HTTP Range support (needed for reliable audio
  * seeking). Only files already validated by the caller are ever served.
@@ -304,7 +324,7 @@ async function serveFile(request: Request, filePath: string, contentType: string
   }
   if (!stat.isFile()) return notFound();
   const size = stat.size;
-  const headers = new Headers({
+  const headers = mediaCorsHeaders({
     'Content-Type': contentType,
     'Accept-Ranges': 'bytes',
     'Cache-Control': cacheable ? 'private, max-age=31536000, immutable' : 'no-store'
@@ -319,7 +339,7 @@ async function serveFile(request: Request, filePath: string, contentType: string
       if (match[1] === '') {
         const suffix = Number(match[2]);
         if (!Number.isFinite(suffix) || suffix <= 0) {
-          return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${size}` } });
+          return new Response(null, { status: 416, headers: mediaCorsHeaders({ 'Content-Range': `bytes */${size}` }) });
         }
         start = Math.max(0, size - suffix);
         end = size - 1;
@@ -328,7 +348,7 @@ async function serveFile(request: Request, filePath: string, contentType: string
         start = Number(match[1]);
         end = match[2] === '' ? size - 1 : Math.min(size - 1, Number(match[2]));
         if (!Number.isFinite(start) || !Number.isFinite(end) || start >= size || start > end) {
-          return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${size}` } });
+          return new Response(null, { status: 416, headers: mediaCorsHeaders({ 'Content-Range': `bytes */${size}` }) });
         }
         status = 206;
       }
@@ -432,7 +452,7 @@ async function proxyCloudAudio(request: Request, track: Track): Promise<Response
     const upstream = await cloudService.openCloudAudio(track, { method, range });
     if (!upstream) return notFound();
     if (upstream.status !== 200 && upstream.status !== 206) return notFound();
-    const headers = new Headers();
+    const headers = mediaCorsHeaders();
     for (const name of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'last-modified', 'etag']) {
       const value = upstream.headers.get(name);
       if (value) headers.set(name, value);
@@ -451,6 +471,7 @@ async function proxyCloudAudio(request: Request, track: Track): Promise<Response
 
 async function handleMuifyProtocol(request: Request): Promise<Response> {
   try {
+    if (request.method === 'OPTIONS') return mediaPreflight();
     const url = new URL(request.url);
     const rawId = url.pathname.replace(/^\/+/, '');
     let id: string;
@@ -1067,21 +1088,39 @@ function registerIpc(): void {
 
   ipcMain.handle(CHANNELS.cloudRequestTrack, async (_event, rawTrackId: unknown) => {
     if (!isValidTrackId(rawTrackId)) throw new ValidationError('Invalid track id.');
-    return await cloudService.requestTrack(rawTrackId);
+    const result = await cloudService.requestTrack(rawTrackId);
+    if (result.queued > 0 || result.alreadyQueued > 0) {
+      downloadService?.markCloudQueued(
+        rawTrackId,
+        result.alreadyQueued > 0 ? 'Already queued in Cloud archive' : 'Queued in Cloud archive'
+      );
+    } else if (result.alreadyAvailable > 0) {
+      downloadService?.markCloudQueued(rawTrackId, 'Available in Cloud archive — syncing');
+      void cloudService.syncNow().catch((error) => logError('cloud sync after request failed:', error));
+    }
+    return result;
   });
 
   ipcMain.handle(CHANNELS.cloudRequestAlbum, async (_event, rawAlbumId: unknown) => {
     if (typeof rawAlbumId !== 'string' || rawAlbumId.length === 0 || rawAlbumId.length > 1024) {
       throw new ValidationError('Invalid album id.');
     }
-    return await cloudService.requestAlbum(rawAlbumId);
+    const result = await cloudService.requestAlbum(rawAlbumId);
+    if (result.queued > 0 || result.alreadyQueued > 0) {
+      downloadService?.markCloudQueuedForProviderTracks(result.trackIds ?? []);
+    }
+    return result;
   });
 
   ipcMain.handle(CHANNELS.cloudRequestArtist, async (_event, rawArtistId: unknown) => {
     if (typeof rawArtistId !== 'string' || rawArtistId.length === 0 || rawArtistId.length > 1024) {
       throw new ValidationError('Invalid artist id.');
     }
-    return await cloudService.requestArtist(rawArtistId);
+    const result = await cloudService.requestArtist(rawArtistId);
+    if (result.queued > 0 || result.alreadyQueued > 0) {
+      downloadService?.markCloudQueuedForProviderTracks(result.trackIds ?? []);
+    }
+    return result;
   });
 
   ipcMain.handle(CHANNELS.telegramConnect, async (_event, rawToken: unknown) => {
@@ -1243,7 +1282,7 @@ function registerIpc(): void {
 
   ipcMain.handle(CHANNELS.smartDownload, async (_event, rawTrackId: unknown) => {
     if (!isValidTrackId(rawTrackId)) throw new ValidationError('Invalid track id.');
-    return await downloadService.smartDownload(rawTrackId);
+    return await downloadService.smartDownloadResult(rawTrackId);
   });
 
   ipcMain.handle(CHANNELS.smartDownloadTracks, async (_event, rawIds: unknown, rawLimit: unknown) => {
@@ -1643,6 +1682,7 @@ async function initServices(): Promise<void> {
   libraryService = new LibraryService(libraryStore, coversDir, {
     onProgress: (progress: ScanProgress) => sendToRenderer(CHANNELS.scanProgress, progress),
     onLibraryUpdated: (library: LibraryData) => {
+      if (downloadService) downloadService.reconcileWithLibrary(library);
       sendToRenderer(CHANNELS.libraryUpdated, library);
       scheduleHistorySync();
     }

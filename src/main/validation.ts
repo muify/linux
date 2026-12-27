@@ -360,10 +360,6 @@ export function sanitizeSettingsForLoad(raw: unknown): Settings | null {
   const preset = EQUALIZER_PRESETS.includes(raw.equalizerPreset as EqualizerPreset)
     ? (raw.equalizerPreset as EqualizerPreset)
     : defaults.equalizerPreset;
-  const crossfade =
-    typeof raw.crossfadeSeconds === 'number' && Number.isFinite(raw.crossfadeSeconds)
-      ? Math.max(0, Math.min(12, raw.crossfadeSeconds))
-      : defaults.crossfadeSeconds;
   const speed =
     typeof raw.playbackSpeed === 'number' && Number.isFinite(raw.playbackSpeed)
       ? Math.max(0.5, Math.min(2, raw.playbackSpeed))
@@ -377,7 +373,6 @@ export function sanitizeSettingsForLoad(raw: unknown): Settings | null {
       typeof raw.includeRestrictedLicenses === 'boolean' ? raw.includeRestrictedLicenses : defaults.includeRestrictedLicenses,
     autoEnrichOnImport: typeof raw.autoEnrichOnImport === 'boolean' ? raw.autoEnrichOnImport : defaults.autoEnrichOnImport,
     torrentsEnabled: typeof raw.torrentsEnabled === 'boolean' ? raw.torrentsEnabled : defaults.torrentsEnabled,
-    crossfadeSeconds: crossfade,
     normalizeVolume: typeof raw.normalizeVolume === 'boolean' ? raw.normalizeVolume : defaults.normalizeVolume,
     equalizerPreset: preset,
     playbackSpeed: speed,
@@ -411,18 +406,6 @@ export function sanitizeSettingsPatch(raw: unknown): SettingsPatch {
     if (raw[key] === undefined) continue;
     if (typeof raw[key] !== 'boolean') throw new ValidationError(`${key} must be a boolean.`);
     patch[key] = raw[key] as boolean;
-    count += 1;
-  }
-  if (raw.crossfadeSeconds !== undefined) {
-    if (
-      typeof raw.crossfadeSeconds !== 'number' ||
-      !Number.isFinite(raw.crossfadeSeconds) ||
-      raw.crossfadeSeconds < 0 ||
-      raw.crossfadeSeconds > 12
-    ) {
-      throw new ValidationError('crossfadeSeconds must be between 0 and 12.');
-    }
-    patch.crossfadeSeconds = raw.crossfadeSeconds;
     count += 1;
   }
   if (raw.playbackSpeed !== undefined) {

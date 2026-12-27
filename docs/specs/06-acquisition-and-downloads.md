@@ -66,13 +66,19 @@ search.
 ## Smart download (legacy "download missing play" flow)
 
 - **DL-20** When user activates an unplayable/metadata-only track/album/playlist row,
-  smart download resolves in parallel where safe, then tries candidates sequentially until
-  one succeeds:
-  1. known direct `downloadUrl` with acceptable license (SRC-05),
-  2. cloud linked audio if provider download allowed/connected,
+  smart download checks sources in order until one succeeds or queues:
+  1. when the cloud archive is connected and `useForDownloads` is on (default): if the
+     track has archive audio available, download it from the cloud immediately; otherwise
+     queue it through cloud `POST /v1/requests` and show **Queued in Cloud archive**;
+     if the archive cannot queue/find it, show **Not found in Cloud archive** (or the
+     exact provider error) instead of a generic failure — do not silently fall through to
+     unrelated sources,
+  2. when cloud is not used: known direct `downloadUrl` with acceptable license (SRC-05),
   3. Internet Archive exact-ish licensed match,
   4. licensed source finder matches,
   5. torrent search **only if `torrentsEnabled`**.
+  Cloud sync itself never mirrors archive audio in the background; archive downloads are
+  user-driven/on-demand only.
 - **DL-21** Match target carries title, artist, album, duration, ISRC/MBID/album track
   number. Candidate matching normalizes text (lowercase, strip punctuation/feat./remaster),
   scores title/artist/album/duration similarity, rejects junk/wrong media, and yields a
@@ -80,7 +86,10 @@ search.
   sufficiently strong matches; otherwise return "no exact licensed source" and list manual
   options.
 - **DL-22** Smart state per track is persisted in memory/UI: idle, searching, downloading
-  (progress), completed, failed (reason), needsManual (candidates). Emits `onSmartDownloadsState`.
+  (progress), queued (cloud archive queue with message), completed, failed (reason; shown
+  inline in the track row, e.g. "Not found in Cloud archive"), needsManual (candidates).
+  Emits `onSmartDownloadsState`; queued/failed cloud states clear when the library receives
+  playable audio for that track.
 - **DL-23** Batch smart download (`smartDownloadTracks`, e.g. album/playlist download
   missing, max 25 per invocation or bounded) processes requests with bounded concurrency,
   prioritises order, and reports aggregate via task list + toasts; already playable tracks
@@ -100,10 +109,11 @@ search.
   requirement applies.
 - **DL-32** Playlist **Download missing** queues up to max 25 missing tracks per action
   (repeatable), preserving playlist order; shows summary and updates rows.
-- **DL-33** Cloud archive track download requires configured cloud provider with download
-  permission; stores source attribution/licence; local copy makes track playable offline
-  and updates playlists. Cloud album/artist request actions use provider `/v1/requests`
-  (see module 07).
+- **DL-33** Cloud archive track download is on demand (never bulk-mirrored during sync):
+  requires configured cloud provider with cloud-first downloads enabled; stores source
+  attribution/licence; local copy makes track playable offline and updates playlists.
+  Missing tracks queue through provider `/v1/requests`; album/artist request actions also
+  use `/v1/requests` and show provider track counts/status (see module 07).
 
 ## Internet Archive downloads
 

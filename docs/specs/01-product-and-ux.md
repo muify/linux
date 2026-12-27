@@ -213,8 +213,9 @@ Sections MUST be reachable directly by route:
 - **SET-UI-01 Library:** folders (add/remove/rescan), file verification, folder watching,
   auto-enrich toggle, enrich missing + progress, storage summary.
 - **SET-UI-02 Downloads:** download quality, Wi-Fi-only (mobile), concurrent limit/summary,
-  queue controls, storage, crossfade seconds (0 = gapless), normalize volume, equalizer
-  preset, playback speed default, include restricted licences.
+  queue controls, storage, normalize volume, equalizer preset, playback speed default,
+  include restricted licences; gapless playback is shown as informational (always on, no
+  crossfade control).
 - **SET-UI-03 Music sources:** Cloud archive card, Telegram card, Internet Archive
   permissive search toggle/licenses, Torrents opt-in + safety text, Direct URL, Spotify
   backup import, local folders, provider registry/credits.

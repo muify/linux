@@ -561,11 +561,16 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
   const smartDownload = useCallback(
     async (trackId: string): Promise<boolean> => {
       try {
-        const ok = await window.muify.smartDownload(trackId);
-        if (!ok) {
-          toast('No exact licensed source was found. Open the track menu to choose a source or attach a file.', 'info');
+        const result = await window.muify.smartDownload(trackId);
+        if (result.status === 'queued') {
+          toast(result.message, 'success');
+          return true;
         }
-        return ok;
+        if (result.status === 'failed') {
+          toast(result.message, result.message.includes('Cloud archive') ? 'error' : 'info');
+          return false;
+        }
+        return true;
       } catch (error) {
         toast(cleanErrorMessage(error, 'That track could not be downloaded.'), 'error');
         return false;
@@ -732,8 +737,8 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
         const result = await window.muify.cloudRequestTrack(trackId);
         toast(
           result.queued > 0 || result.alreadyQueued > 0
-            ? 'Cloud download requested. Muify will pick it up on the next sync.'
-            : 'That track is already available in the cloud archive.',
+            ? 'Queued in Cloud archive. Muify will download it when the archive has the audio.'
+            : 'That track is already available in the cloud archive. Syncing it now.',
           'success'
         );
         return true;

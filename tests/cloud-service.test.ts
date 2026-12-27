@@ -72,7 +72,7 @@ function manifestJson(kind: 'artists' | 'albums' | 'tracks', serverTime = 900000
   return { items: extraTrack ? [first, second] : [first], nextCursor: null, serverTime };
 }
 
-function createHarness(options: { audioAvailable?: boolean; extraTrack?: boolean; autoDownloadLimit?: number } = {}) {
+function createHarness(options: { audioAvailable?: boolean; extraTrack?: boolean } = {}) {
   const root = makeTempDir('muify-cloud-');
   temps.push(root);
   const libraryStore = new JsonStore<LibraryData>(path.join(root, 'library.json'), emptyLibrary, (raw) => sanitizeLibraryData(raw));
@@ -129,8 +129,7 @@ function createHarness(options: { audioAvailable?: boolean; extraTrack?: boolean
     fetchImpl: fakeFetch,
     onState: (status) => states.push(status),
     onProgress: (value) => progress.push(value),
-    now: () => 10000000,
-    autoDownloadLimit: options.autoDownloadLimit ?? 1
+    now: () => 10000000
   });
   return { root, libraryStore, playlistStore, cloudStore, libraryService, playlistService, cloudService, calls, states, progress, libraryUpdates, playlistUpdates, audioBytes };
 }
@@ -140,6 +139,7 @@ describe('CloudService', () => {
     const h = createHarness();
     await Promise.all([h.libraryStore.load(), h.playlistStore.load(), h.cloudStore.load()]);
     await expect(h.cloudService.configure({ baseUrl: 'https://muify.example.test', token: '' })).rejects.toThrow(/token/i);
+    await expect(h.cloudService.configure({ baseUrl: '', token: TOKEN })).rejects.toThrow(/valid/i);
     await expect(h.cloudService.configure({ baseUrl: 'ftp://bad', token: TOKEN })).rejects.toThrow(/valid/i);
     const status = await h.cloudService.configure({ baseUrl: 'https://muify.example.test/', token: TOKEN });
     expect(status).toMatchObject({ enabled: true, hasToken: true, baseUrl: 'https://muify.example.test', syncing: false });
@@ -199,38 +199,22 @@ describe('CloudService', () => {
     expect(await h.cloudService.openCloudAudio(track)).toBeNull();
   });
 
-  it('auto-downloads available cloud audio when the setting is enabled', async () => {
+  it('keeps archive audio on demand instead of mirroring tracks in the background', async () => {
     const h = createHarness();
     await Promise.all([h.libraryStore.load(), h.playlistStore.load(), h.cloudStore.load()]);
     await h.cloudService.configure({ baseUrl: 'https://muify.example.test', token: TOKEN, useForDownloads: true });
     const result = await h.cloudService.syncNow();
+    expect(result.downloaded).toBe(0);
     const localTrackId = cloudTrackLocalId(TRACK_ID);
     const track = h.libraryService.getLibrary().tracks[localTrackId];
-    expect(track.path).toContain(path.join('cloud-audio'));
-    expect(fs.existsSync(track.path)).toBe(true);
-    expect(track).toMatchObject({ source: 'cloud', durationMs: expect.any(Number) });
-    expect(track.cloud?.trackId).toBe(TRACK_ID);
-    expect(track.durationMs).toBeGreaterThan(1000);
-    expect(result.downloaded).toBe(1);
-    expect(result.summary).toMatch(/downloaded 1 cloud audio/i);
-  });
+    expect(track.path).toBe('');
+    expect(fs.existsSync(path.join(h.root, 'cloud-audio'))).toBe(false);
 
-  it('batches automatic cloud downloads into one library update', async () => {
-    const h = createHarness({ extraTrack: true, autoDownloadLimit: 2 });
-    await Promise.all([h.libraryStore.load(), h.playlistStore.load(), h.cloudStore.load()]);
-    await h.cloudService.configure({ baseUrl: 'https://muify.example.test', token: TOKEN, useForDownloads: true });
-    const result = await h.cloudService.syncNow();
-    expect(result.downloaded).toBe(2);
-    expect(h.libraryUpdates).toHaveLength(2);
-    const first = h.libraryService.getLibrary().tracks[cloudTrackLocalId(TRACK_ID)];
-    const second = h.libraryService.getLibrary().tracks[cloudTrackLocalId(SECOND_TRACK_ID)];
-    expect(first.path).toContain('cloud-audio');
-    expect(second.path).toContain('cloud-audio');
-    expect(fs.existsSync(first.path)).toBe(true);
-    expect(fs.existsSync(second.path)).toBe(true);
-    expect(
-      h.progress.some((entry) => typeof entry === 'object' && entry !== null && (entry as { downloaded?: number }).downloaded === 2)
-    ).toBe(true);
+    const onDemand = await h.cloudService.downloadTrack(localTrackId);
+    expect(onDemand.alreadyDownloaded).toBe(false);
+    expect(onDemand.track.path).toContain(path.join('cloud-audio'));
+    expect(fs.existsSync(onDemand.track.path)).toBe(true);
+    expect(h.libraryService.getLibrary().tracks[localTrackId].path).toBe(onDemand.track.path);
   });
 
   it('skips unavailable cloud metadata by default and only merges it when explicitly enabled', async () => {

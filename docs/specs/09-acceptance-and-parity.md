@@ -31,8 +31,9 @@ must meet the same behavioural contract once exposed.
 - [ ] Missing/metadata-only tracks are never sent to audio; cloud streams with Range and
       auth; local protocol supports Range/206 seeking.
 - [ ] Playback error shows message and auto-skips; stops after repeated failures.
-- [ ] Gapless by default: consecutive playable tracks transition with no audible gap/cut.
-- [ ] Crossfade setting 1–12s overlaps adjacent tracks; 0 = gapless; seek/skip/stop work.
+- [ ] Gapless always on (no crossfade/fade): PCM normalized to 48 kHz stereo, edge
+      silence trimmed per Android rules, next source scheduled sample-accurately; works
+      for medleys, seek/skip/pause/repeat-one, and cloud streams with audible output.
 - [ ] Speed (0.5–2×), normalize volume, equalizer presets, sleep timer.
 - [ ] Hardware media keys + OS media session metadata/actions; stop clears state.
 - [ ] Playing a track records recent play once (not on resumes/seeks).
@@ -98,14 +99,14 @@ Status legend: **Done** implemented and covered by tests (UI noted where verifie
 **Partial** backend/API present but UI or sub-behaviour incomplete; **Planned** specified
 for future work. Keep this table updated as clients evolve.
 
-| Capability | Android baseline | Linux desktop (v1.0.1) |
+| Capability | Android baseline | Linux desktop (v1.0.4) |
 | --- | --- | --- |
 | Local library scan/metadata/covers | Done | Done (existing + tests) |
 | Folder watching / verify files | Phone folders + sync | Partial: watch/poll + verify backend; folder sync UX simplified |
 | Playlists/Liked/pin/sort/reorder | Done | UI/persistence updated; pin/sort helpers tested |
 | History, recent plays, recent searches, system playlists | Done | Backend + tests done; UI wiring this release |
 | Playback queue/persist/repeat/shuffle/seek | Done | Existing; media session/recording enhanced this release |
-| Gapless + crossfade | Android playback | This release (dual-deck engine + settings) |
+| Gapless (no crossfade) | Android seamless PCM pipeline | Android-matched Web Audio scheduling + edge-silence trimmer |
 | Speed / normalize / equalizer / sleep timer | Android player | This release (UI + Web Audio chain where supported) |
 | Lyrics (embedded + LRCLIB synced) | Done | Service + parser tested; UI overlay this release |
 | Metadata enrichment / complete album tracklist | Done | Service/client/merge tested; Album/Artist UI this release |
@@ -115,7 +116,7 @@ for future work. Keep this table updated as clients evolve.
 | Downloads queue (pause/resume/retry/batch) + screen | Done | Service tested; Downloads screen this release |
 | Smart licensed source finder & download | Done | Services tested; UI actions this release |
 | Torrents opt-in search/add/engine | Done | Search/engine/service tested; sheets + opt-in UI this release |
-| Cloud archive sync/merge/stream/download/request | Implemented in app | Done (prior work; backend + Settings card + playlist) |
+| Cloud archive sync/merge/stream/download/request | Implemented in app | On-demand cloud-first download/queue with inline queued/not-found states; no background mirroring |
 | Telegram bot inbox + local Bot API pending | Implemented in app | Done (prior work; backend + Settings card + playlist) |
 | Spotify Account Data + Extended History imports | Backup import | Done (prior work; verified with real zips) |
 | Direct URL import with rights attestation | Android | Backend done; modal this release |

@@ -35,6 +35,11 @@ export interface SmartDownloadState {
   progress: number | null;
 }
 
+export interface SmartDownloadResult {
+  status: 'downloaded' | 'queued' | 'failed';
+  message: string;
+}
+
 const STATUSES: readonly DownloadStatus[] = ['queued', 'downloading', 'paused', 'completed', 'failed', 'cancelled'];
 const TRACK_ID_RE = /^t_[a-f0-9]{16}$/;
 

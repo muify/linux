@@ -7,7 +7,8 @@ restrictive permissions and are never sent to the renderer or logged.
 ## Cloud archive (Muify Cloud Provider)
 
 - **CLOUD-01** Configuration requires provider base URL (HTTPS; local dev HTTP allowed only
-  for loopback as configured) and API token. Validate URL/token, store token securely
+  for loopback as configured) and API token; no server URL is hardcoded or prefilled — a
+  fresh install starts with an empty server URL field. Validate URL/token, store token securely
   (`cloud.json`, mode 0600), expose only connection status/masked info to UI. Disconnect
   clears token and stops sync/timers. Optional `useForDownloads`.
 - **CLOUD-02** Protocol:
@@ -32,6 +33,8 @@ restrictive permissions and are never sent to the renderer or logged.
     is turned off; local tracks, downloaded files, imports and available cloud links are
     preserved. The opt-in setting requires a full manifest resync (cursor reset) and warns
     about the size cost;
+  - sync never bulk-downloads available archive audio; local files are created only by
+    explicit per-track downloads from the cloud archive or smart download;
   - preserve original `addedAt` and user playlist references; removal from provider does
     not delete local-only tracks or downloaded files (mark link unavailable), document
     tombstone behavior; writes atomic and manifest cursors persisted per entity type.
@@ -41,17 +44,21 @@ restrictive permissions and are never sent to the renderer or logged.
   cloud, attribution/licence) and attaches to existing track.
 - **CLOUD-05** Request actions: request track (metadata-only or existing), request album
   (all tracks), request artist (albums/tracks) call `/v1/requests`, show result status and
-  pending state, and update once provider makes audio available on next sync. Handle
-  unsupported/unauthorized gracefully; never retry forever without user feedback.
+  pending state ("Queued in Cloud archive"/"Already queued"), and update once provider
+  makes audio available on next sync (queued row state clears when the library sees
+  playable audio). With cloud-first downloads, Download/Download missing uses this path
+  automatically before other sources; an unqueueable/missing track shows a clear
+  "Not found in Cloud archive" or provider error. Handle unsupported/unauthorized
+  gracefully; never retry forever without user feedback.
 - **CLOUD-06** Sync state/errors/lastSync emitted to UI (`onCloudState`). Concurrent
   sync/request operations serialised; stale token shows reconnect guidance. Manifest
   pagination reports live per-page item counts in progress (throttled UI updates) and every
   request has a timeout; users can stop an in-progress sync, which aborts the active request
   and resets syncing state cleanly. The Cloud Archive playlist is capped to the playlist
   track limit (250,000) without failing the whole sync, and the download toggle remains
-  interactive while a sync runs. Automatic cloud audio downloads report progress and apply
-  their track path updates in one batched library mutation instead of rewriting/broadcasting
-  the full library per file.
+  interactive while a sync runs. Sync never bulk-downloads archive audio or emits library
+  updates per file; manual/on-demand downloads attach one track at a time and reconcile
+  queued smart states when audio becomes playable.
 
 ## Telegram bot inbox
 

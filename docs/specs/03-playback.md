@@ -44,35 +44,48 @@
 - **PLAY-10** Queue size limit accommodates very large libraries (at least 100,000
   entries) with bounded render cost in UI.
 
-## Gapless playback and crossfade
+## Gapless playback (always on, Android-matched)
 
-- **PLAY-11** Gapless playback MUST be the default: preload/buffer the next queue entry
-  before the current track ends and start it at the exact end of the current track without
-  user-perceptible silence or a cut. Works for consecutive local files and streamed tracks
-  (buffer enough when network allows); if the next track is unplayable, skip resolution
-  errors gracefully.
-- **PLAY-12** When `crossfadeSeconds > 0` (recommended range 0–12 s), overlap the end of the
-  current track with the start of the next over that duration using gain curves
-  ([equal-power](https://en.wikipedia.org/wiki/Equal-power_panning) recommended). 0 means
-  pure gapless with no overlap. Do not crossfade across manual seek/stop, repeat-one
-  restart, or when next track is unavailable; handle pause/resume consistently.
-- **PLAY-13** Crossfade/gapless MUST NOT break seeking, accurate position display, queue
-  skip, or track-end history recording. Current time resets to 0 for the newly active track.
-- **PLAY-14** A single audio engine abstraction should own current/next deck, volume,
-  equalizer/normalization chain, speed and output; UI binds to it, not raw elements.
+- **PLAY-11** Gapless playback is always on for every queue and is not a user setting.
+  There is no crossfade, fade-in/out or overlap option. Consecutive playable tracks MUST
+  transition sample-continuously so medleys have no pause, fade or millisecond cut.
+- **PLAY-12** Normalise every track into one continuous PCM pipeline before playback:
+  48 kHz, stereo. Fold mono to both channels and fold 3–16 channel layouts down to stereo
+  with the Android matrix (front L/R at 1.0, center and surrounds at −3 dB 0.70710677, LFE
+  at 0.5, extra channels split 0.5/0.5), clamping to full scale. Source decoder gapless
+  metadata (LAME/Xing/Opus) trims encoder delay/padding first.
+- **PLAY-13** Trim only edge near-silence at each track boundary (threshold −45 dBFS /
+  184 in signed 16-bit): remove leading near-silence completely with **no** pre-roll
+  (0 ms); shorten trailing near-silence only when the run is at least 120 ms, keeping a
+  35 ms tail; preserve every internal silence unchanged. All-silent streams report no
+  playable frames.
+- **PLAY-14** Schedule consecutive tracks on one shared output timeline with identical
+  output format: decode/preload the next queue entry ahead of time and start its audio
+  source at the exact context time the current source ends, with no pause/prepare/flush
+  or gain fade between items. The next item stays pre-scheduled until its boundary; seek,
+  queue edits, pause/resume and speed changes cancel and reschedule without breaking
+  position/state. Repeat-one and repeat-all transitions are equally seamless. If the next
+  entry is unplayable, report the error and skip it with a bounded loop guard.
+- **PLAY-15** Gapless scheduling MUST NOT break seeking, accurate position display, queue
+  skip/previous, sleep-timer end-of-track pause, or track-end history recording. Position
+  resets for the newly active track at the boundary. One audio-engine abstraction owns
+  current/next sources, shared volume/equalizer/normalisation chain, speed and output;
+  the UI binds to it, not raw media elements. Media protocol responses used by Web Audio
+  MUST include CORS headers so decoded playback is never silenced as cross-origin tainted.
 
 ## Sound controls
 
-- **PLAY-15** Playback speed 0.5×–2× (step 0.05 or presets) persisted as default preference
-  and adjustable in Now Playing; pitch preservation enabled where API supports it.
-- **PLAY-16** Normalize volume (loudness/ReplayGain-style leveling or compressor fallback)
+- **PLAY-16** Playback speed 0.5×–2× (step 0.05 or presets) persisted as default preference
+  and adjustable in Now Playing; preserve pitch where the platform's audio API supports
+  time-stretching (otherwise document that pitch follows speed).
+- **PLAY-17** Normalize volume (loudness/ReplayGain-style leveling or compressor fallback)
   toggle applies consistently to all tracks and persists.
-- **PLAY-17** Equalizer presets: `flat`, `bass`, `rock`, `pop`, `vocal`, `electronic`;
+- **PLAY-18** Equalizer presets: `flat`, `bass`, `rock`, `pop`, `vocal`, `electronic`;
   applied via Web Audio Biquad filters on supported platforms, with bypass fallback when
   unavailable. Preset persists in settings.
-- **PLAY-18** Sleep timer (15/30/45/60 min or end-of-track) pauses playback when expired and
+- **PLAY-19** Sleep timer (15/30/45/60 min or end-of-track) pauses playback when expired and
   is cancellable; not persisted across restart unless explicitly stated.
-- **PLAY-19** Output device selection: desktop shows current/system default output info;
+- **PLAY-20** Output device selection: desktop shows current/system default output info;
   browser/Electron uses system default unless platform API supports sink selection. Never
   claim device switching that is not implemented.
 
@@ -94,18 +107,18 @@
 
 ## Media keys, OS integration and metadata
 
-- **PLAY-20** Play/pause, next, previous and stop MUST work from hardware media keys and
+- **PLAY-21** Play/pause, next, previous and stop MUST work from hardware media keys and
   system media controls. Register global shortcuts where platform permits and add a
   focused-window key fallback (e.g. Electron `before-input-event`) so keys work even when
   registration is denied; skip standard inputs/text fields.
-- **PLAY-21** Publish now-playing metadata to the OS media session/MPRIS/Now Playing:
+- **PLAY-22** Publish now-playing metadata to the OS media session/MPRIS/Now Playing:
   title, artist, album, artwork, duration, playback state, position; handle play, pause,
   next, previous, seek, stop actions from OS controls. Clear metadata on stop/close.
-- **PLAY-22** Update OS taskbar/dock badge/progress only where supported and tied to the
+- **PLAY-23** Update OS taskbar/dock badge/progress only where supported and tied to the
   installed desktop identity (see platform spec).
-- **PLAY-23** Handle audio output interruption/focus loss gracefully on mobile; resume
+- **PLAY-24** Handle audio output interruption/focus loss gracefully on mobile; resume
   per platform policy.
-- **PLAY-24** Media keys/actions MUST not fire while a modal text field/dialog owns the
+- **PLAY-25** Media keys/actions MUST not fire while a modal text field/dialog owns the
   key where it would conflict with text editing.
 
 ## Player UI state contract

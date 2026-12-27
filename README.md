@@ -8,7 +8,7 @@ It works fully offline; metadata enrichment, Internet Archive discovery, contain
 are optional features you configure or invoke yourself. Implementation-neutral client specs
 live in [`docs/specs/`](docs/specs/README.md).
 
-Built with Electron, React, TypeScript and Vite. Version **1.0.3**.
+Built with Electron, React, TypeScript and Vite. Version **1.0.4**.
 
 ![Muify home screen with the sample library playing](docs/screenshots/home.png)
 
@@ -27,9 +27,13 @@ Built with Electron, React, TypeScript and Vite. Version **1.0.3**.
   Artist detail + artist Liked/Downloaded collections, Internet Archive search and release
   screens, Downloads, Liked Songs, generated mixes and Settings (Music sources, Playback &
   downloads, Music library, Software updates, About).
-- **Playback** — dual-deck HTML5 Audio in the renderer served through the `muify://`
-  protocol with HTTP Range support for reliable seeking. Seamless gapless playback by
-  default, optional crossfade (1–12 s), playback speed (0.5–2×), equalizer presets,
+- **Playback** — Android-matched sample-continuous gapless engine (always on, not a
+  setting): tracks are decoded to PCM, folded to 48 kHz stereo with the Android downmix
+  matrices, edge-only near-silence is trimmed (no leading pre-roll, 35 ms tail, internal
+  pauses untouched) and consecutive tracks are scheduled on one shared Web Audio timeline
+  so the next source starts at the exact end of the previous one with no pause, fade or
+  crossfade. Audio is served through the `muify://` protocol with HTTP Range support and
+  CORS headers for Web Audio. Includes playback speed (0.5–2×), equalizer presets,
   optional volume normalisation, sleep timer (including end-of-track), play/pause,
   next/previous, seek, shuffle, repeat off/all/one, volume/mute, play next, add to queue,
   queue reorder/remove, Liked Songs, Space to toggle playback, hardware media keys
@@ -94,7 +98,10 @@ Built with Electron, React, TypeScript and Vite. Version **1.0.3**.
   (thousands of tracks search in a few milliseconds after index warm-up), typing search no
   longer re-renders the whole app, route screens load lazily, download/torrent/enrichment/
   scan progress lives in an isolated activity context, large album grids paginate, and data
-  files use compact atomic JSON. The packaged runtime drops locale files other than en-US,
+  files use compact atomic JSON. Cloud sync no longer mirrors archive audio in the
+  background, cloud downloads are on-demand only, and hardware acceleration is disabled
+  (software compositing) which roughly halves idle Electron memory and avoids the
+  Wayland/Vulkan startup path. The packaged runtime drops locale files other than en-US,
   source maps, non-Linux native prebuilds, unused stream polyfill builds and the
   libdatachannel/WebRTC native addon (WebTorrent uses TCP/uTP), and compresses releases with
   maximum compression.
@@ -103,7 +110,8 @@ Built with Electron, React, TypeScript and Vite. Version **1.0.3**.
   Escape handling, keyboard-navigable context menus (Shift+F10 / ContextMenu key on track
   lists and cards), and reduced-motion support.
 - **Cloud archive (optional)** — Settings → Cloud archive connects to a Muify Cloud Provider
-  with a server URL and API token (stored only in the local data folder, never shown again).
+  with a server URL (blank by default, no hardcoded address) and API token (stored only in
+  the local data folder, never shown again).
   Sync merges the archive manifests (`/v1/archive/{artists,albums,tracks}`) into the library
   with cloud precedence on conflicts while keeping local-only tracks, folders and playlists.
   Cloud-linked tracks stream through the `muify://` protocol with bearer auth and Range
@@ -112,9 +120,13 @@ Built with Electron, React, TypeScript and Vite. Version **1.0.3**.
   10 minutes while connected. By default sync links only archive tracks that actually have
   audio, keeping the library fast; an explicit **Include unavailable archive tracks** switch
   opts into the full metadata-only catalogue. Existing unavailable placeholders are pruned
-  during startup, manifest paging discards unavailable track records early, and automatic
-  cloud audio downloads are applied in a single batched library update. Large first syncs
-  report live per-page progress and can be stopped from the Cloud archive card without
+  during startup, and manifest paging discards unavailable track records early. Cloud sync
+  never mirrors archive audio in the background. With **Use cloud for missing downloads**
+  enabled (default), Download and Download missing check the cloud archive first: available
+  audio downloads immediately, missing tracks are queued through `POST /v1/requests` and show
+  **Queued in Cloud archive** inline, and a track the archive cannot queue shows **Not found
+  in Cloud archive** (or the exact provider error) instead of a generic failure. Large first
+  syncs report live per-page progress and can be stopped from the Cloud archive card without
   blocking the download toggle.
 - **Telegram bot inbox (optional)** — Settings → Telegram connects your own @BotFather bot
   (token stored locally). The app polls the official Bot API or an optional self-hosted local
@@ -164,28 +176,28 @@ curl -fsSL https://raw.githubusercontent.com/muify/linux/main/install.sh | bash
 This downloads the latest GitHub Release AppImage, verifies its SHA-256 checksum, installs
 it as `~/.local/bin/muify`, and adds the Muify desktop entry (`com.muify.linux.desktop`)
 and icons under `~/.local/share`. Re-run the same command to update. It never touches your
-library (`~/.config/Muify`). Pass `MUIFY_VERSION=v1.0.3` to pin a release, or
+library (`~/.config/Muify`). Pass `MUIFY_VERSION=v1.0.4` to pin a release, or
 `MUIFY_INSTALL_DIR=~/bin` to choose another location.
 
 The desktop entry identity matches Electron's Wayland app ID and X11 `WM_CLASS`
 (`com.muify.linux`), so Ubuntu/GNOME groups the running window with the launcher icon and
 lets you pin Muify to the Dash. Release builds ship raster icons from 16 to 512 px plus a
 vector fallback, and upgrades/removes the legacy v1.0.0 `muify.desktop` entry. If you
-installed v1.0.0, re-run the installer (or reinstall the 1.0.3 `.deb`) and refresh the
+installed v1.0.0, re-run the installer (or reinstall the 1.0.4 `.deb`) and refresh the
 desktop database with `update-desktop-database ~/.local/share/applications` if your
 launcher still shows the old entry.
 
 ### Manual AppImage
 
 ```bash
-chmod +x muify-linux-v1.0.3.AppImage
-./muify-linux-v1.0.3.AppImage
+chmod +x muify-linux-v1.0.4.AppImage
+./muify-linux-v1.0.4.AppImage
 ```
 
 ### Debian / Ubuntu (.deb)
 
 ```bash
-sudo apt install ./muify-linux-v1.0.3.deb
+sudo apt install ./muify-linux-v1.0.4.deb
 muify
 ```
 
@@ -193,7 +205,7 @@ Release checksums are published alongside every build as `sha256sums.txt` and pe
 `.sha256` files:
 
 ```bash
-sha256sum -c muify-linux-v1.0.3.AppImage.sha256
+sha256sum -c muify-linux-v1.0.4.AppImage.sha256
 ```
 
 ### From source
@@ -238,7 +250,7 @@ Seek and volume sliders support the usual arrow, Page Up/Down, Home and End keys
 ```bash
 npm run typecheck    # tsc for renderer (src/renderer, src/shared) and main/preload
 npm run build        # tsc main/preload -> dist, Vite renderer -> dist/renderer
-npm test             # Vitest unit suite (283 tests across 38 files)
+npm test             # Vitest unit suite (297 tests across 39 files)
 npm run dist         # build + electron-builder AppImage and .deb into release/
 npm run dist:dir     # unpacked Linux build only
 ```
@@ -249,6 +261,8 @@ npm run dist:dir     # unpacked Linux build only
   play-next, add-to-queue, remove/reorder/clear upcoming, pruning missing tracks.
 - `tests/search.test.ts` — multi-token, accent-insensitive search and ranking across songs,
   albums, artists, playlists and genres, top-result selection.
+- `tests/seamless-audio.test.ts` — Android-matched 48 kHz stereo downmix matrices and
+  edge-silence trimmer (no leading pre-roll, 35 ms tail, internal pauses preserved).
 - `tests/playlists.test.ts`, `tests/playlist-organization.test.ts` — playlist validation,
   create/edit/delete, add/remove/reorder tracks, Liked Songs toggles, pin limits/ordering
   and playlist sort modes.
@@ -274,8 +288,8 @@ npm run dist:dir     # unpacked Linux build only
   rescans, unavailable folders, folder removal and external folder art.
 - `tests/cloud-client.test.ts`, `tests/cloud-service.test.ts`, `tests/cloud-merge.test.ts`,
   `tests/covers.test.ts` — cloud API client pagination/auth/errors and unavailable-item
-  filtering, sync/merge/playlist/placeholder-pruning behavior, batched cloud audio
-  downloads/requests, state sanitizing and remote cover ids.
+  filtering, sync/merge/playlist/placeholder-pruning behavior, on-demand cloud downloads,
+  cloud-first queue/not-found statuses, state sanitizing and remote cover ids.
 - `tests/telegram.test.ts`, `tests/telegram-client.test.ts`, `tests/telegram-service.test.ts` —
   token/server policy, update parsing/planning, Bot API errors, file downloads and limits,
   Telegram Files imports and pending-large retries.
@@ -379,7 +393,7 @@ playback state and covers are never touched by an update check or install.
 │                Artist collection, Archive search/release, Downloads, Settings │
 │ shared/        types, queue, search, playlists, library, history, enrichment, │
 │                downloads, torrent, archive, catalog, lyrics, cloud, telegram, │
-│                smart-match, covers, update-core                               │
+│                smart-match, covers, seamless-audio, update-core              │
 └───────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -387,21 +401,24 @@ playback state and covers are never touched by an update check or install.
   enrichment/merge, download/torrent/archive/catalog/lyrics parsing, matching, validation
   and update logic with no DOM or Node APIs, so the same code powers UI and tests and serves
   as the portable contract documented in [`docs/specs/`](docs/specs/README.md).
-- **Playback**: `src/renderer/src/state/player.tsx` owns two hidden `HTMLAudioElement`
-  decks routed through a Web Audio chain (volume, crossfade gain, equalizer presets,
-  optional compressor normalisation). The standby deck preloads the next queue entry for
-  gapless transitions and optional crossfades; playback rate and media-session metadata/
-  actions are applied centrally. Queue entries carry stable `uid`s so duplicates are allowed.
-  Shuffle keeps the current track first and randomizes what's next; repeat supports
-  off/all/one; failures are reported via toast + player banner and skipped up to the queue
-  length so a broken folder cannot loop forever. Queue, current entry, position, shuffle,
-  repeat, volume, mute and recently played persist to `state.json` (structural changes
+- **Playback**: `src/renderer/src/state/player.tsx` owns the queue/UI state while
+  `seamless-engine.ts` runs the Android-matched gapless pipeline: each track is fetched and
+  decoded to PCM, folded to 48 kHz stereo, edge-silence trimmed, and its `AudioBufferSourceNode`
+  is scheduled on one shared AudioContext bus through the volume/EQ/optional-normalisation
+  chain. The next track is decoded and pre-scheduled at the previous source's exact end time
+  so medleys are sample-continuous with no fades or crossfade option; pause suspends the
+  AudioContext, seek and queue changes reschedule cleanly, and repeat one/all remain seamless.
+  Queue entries carry stable `uid`s so duplicates are allowed. Shuffle keeps the current track
+  first and randomizes what's next; failures are reported via toast + player banner and skipped
+  up to the queue length so a broken folder cannot loop forever. Queue, current entry, position,
+  shuffle, repeat, volume, mute and recently played persist to `state.json` (structural changes
   immediately, position throttled to ~2.5 s, flushed on pause/unload).
 - **Media protocol**: `muify://audio/<trackId>` and `muify://cover/<coverId>` are served by
-  `protocol.handle` with Range (206) support for audio seeking, cloud bearer streaming and
-  lazy HTTPS remote-cover fetching/caching. Track paths are part of the library data the
-  renderer displays; media bytes and covers are read in the main process and served only by
-  validated ID through the custom protocol.
+  `protocol.handle` with Range (206) support for audio seeking, CORS headers so Web Audio can
+  decode/play without tainting, cloud bearer streaming and lazy HTTPS remote-cover
+  fetching/caching. Track paths are part of the library data the renderer displays; media
+  bytes and covers are read in the main process and served only by validated ID through the
+  custom protocol.
 - **Data directory** (`app.getPath('userData')`, typically `~/.config/Muify`):
   `library.json`, `playlists.json`, `settings.json`, `state.json`, `history.json`,
   `enrichment.json`, `downloads.json`, `torrents.json`, `cloud.json`, `telegram.json`,
@@ -425,14 +442,14 @@ tests/                  Vitest unit tests
 
 ## Releasing
 
-The version lives in `package.json` (`1.0.3`). Pushing a tag `v1.0.3` runs
+The version lives in `package.json` (`1.0.4`). Pushing a tag `v1.0.4` runs
 `.github/workflows/release.yml`, which:
 
 1. verifies the tag matches `package.json`,
 2. runs `npm test`,
 3. builds main + renderer,
 4. packages the AppImage and `.deb` with electron-builder,
-5. renames them to `muify-linux-v1.0.3.AppImage` and `muify-linux-v1.0.3.deb`, writes
+5. renames them to `muify-linux-v1.0.4.AppImage` and `muify-linux-v1.0.4.deb`, writes
    `sha256sums.txt` plus per-asset `.sha256` files,
 6. creates the GitHub Release with `gh release create` and uploads the artifacts.
 
@@ -448,7 +465,9 @@ asset is preferred, and its `.sha256` sibling is used for verification.
   catalogue and can add tens of thousands of non-playable rows; leave it off unless you need
   that metadata and accept slower startup on very large archives.
 - Volume normalisation uses a gentle Web Audio compressor rather than EBU R128 loudness
-  scanning; equalizer/crossfade processing needs Web Audio support (Chromium provides it).
+  scanning; equalizer processing needs Web Audio support (Chromium provides it).
+- Playback speed uses the Web Audio buffer playback rate, so pitch follows speed (gapless
+  medley scheduling prioritises sample continuity at normal speed).
 - Audio-output selection uses the system default device; the output popover explains how to
   switch devices in system settings.
 - Complete album tracklists, artist profiles, remote search and LRCLIB lyrics need network

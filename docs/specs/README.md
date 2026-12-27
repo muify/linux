@@ -43,7 +43,7 @@ is the feature-parity baseline.
 | --- | --- | --- |
 | Product, screens, navigation and UX | [01-product-and-ux.md](01-product-and-ux.md) | Core |
 | Library, playlists, history and storage model | [02-library-and-data-model.md](02-library-and-data-model.md) | Core |
-| Playback, queue, gapless/crossfade, lyrics, media keys | [03-playback.md](03-playback.md) | Core |
+| Playback, queue, gapless (no crossfade), lyrics, media keys | [03-playback.md](03-playback.md) | Core |
 | Metadata enrichment, complete albums and artist profiles | [04-metadata-and-enrichment.md](04-metadata-and-enrichment.md) | Optional online |
 | Search and discovery | [05-discovery-and-search.md](05-discovery-and-search.md) | Core local; optional remote |
 | Sources, downloads, Internet Archive, torrents | [06-acquisition-and-downloads.md](06-acquisition-and-downloads.md) | Optional |

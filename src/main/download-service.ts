@@ -8,7 +8,14 @@ import {
   sanitizeDownloadState,
   sourceLabelFor
 } from '../shared/downloads';
-import type { DownloadState, DownloadStatus, DownloadTask, SmartDownloadState, StorageSummary } from '../shared/downloads';
+import type {
+  DownloadState,
+  DownloadStatus,
+  DownloadTask,
+  SmartDownloadResult,
+  SmartDownloadState,
+  StorageSummary
+} from '../shared/downloads';
 import type { ArchiveItem, ArchiveSearchItem, ArchiveTrack } from '../shared/archive';
 import { matchTrackCandidate } from '../shared/smart-match';
 import type { LegalSourceMatch, MatchCandidate, MatchTarget } from '../shared/smart-match';
@@ -55,13 +62,7 @@ interface HttpCandidate {
   match?: LegalSourceMatch;
 }
 
-interface CloudCandidate {
-  kind: 'cloud';
-  score: number;
-  sourceLabel: string;
-}
-
-type SmartCandidate = HttpCandidate | CloudCandidate;
+type SmartCandidate = HttpCandidate;
 
 const MAX_DOWNLOAD_BYTES = 4 * 1024 * 1024 * 1024;
 const MAX_PARTIAL_CACHE = 500;
@@ -748,13 +749,6 @@ export class DownloadService {
         });
       }
     }
-    const cloud = this.deps.cloudService;
-    if (cloud) {
-      const state = cloud.status();
-      if (state.enabled && state.hasToken && track.cloud?.audioAvailable) {
-        candidates.push({ kind: 'cloud', sourceLabel: 'Cloud archive', score: 1650 });
-      }
-    }
     if (this.deps.archiveClient) {
       try {
         const matches = await this.findLegalSources(track.id);
@@ -777,7 +771,7 @@ export class DownloadService {
     return candidates
       .sort((a, b) => b.score - a.score)
       .filter((candidate) => {
-        const key = candidate.kind === 'http' ? candidate.url : 'cloud';
+        const key = candidate.url;
         if (seen.has(key)) return false;
         seen.add(key);
         return true;
@@ -806,13 +800,133 @@ export class DownloadService {
     });
   }
 
-  async smartDownload(trackId: string): Promise<boolean> {
+  private async runCloudDownload(track: Track, cloud: CloudService): Promise<SmartDownloadResult> {
+    this.setSmart(track.id, {
+      trackId: track.id,
+      phase: 'downloading',
+      message: 'Downloading from Cloud archive…',
+      sourceLabel: 'Cloud archive',
+      progress: null
+    });
+    try {
+      const result = await cloud.downloadTrack(track.id);
+      const stat = await fs.stat(result.track.path);
+      const now = this.now();
+      const completedTask: DownloadTask = {
+        id: track.id,
+        trackId: track.id,
+        title: track.title,
+        artist: track.artist,
+        album: track.album,
+        sourceLabel: 'Cloud archive',
+        url: `cloud:${track.cloud?.trackId ?? track.id}`,
+        status: 'completed',
+        bytesDownloaded: stat.size,
+        totalBytes: stat.size,
+        error: null,
+        createdAt: now,
+        updatedAt: now,
+        startedAt: now,
+        finishedAt: now,
+        filePath: result.track.path
+      };
+      this.replaceTask(completedTask);
+      await this.persistAndEmit();
+      try {
+        await this.deps.historyService?.recordDownload(track.id);
+      } catch {
+        // ignore history failures
+      }
+      this.deps.onDownloaded?.(track.id);
+      this.setSmart(track.id, null);
+      return { status: 'downloaded', message: 'Cloud audio saved to this computer.' };
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : 'Cloud download failed.';
+      const message = `Cloud archive download failed: ${reason}`;
+      this.setSmart(track.id, {
+        trackId: track.id,
+        phase: 'failed',
+        message,
+        sourceLabel: 'Cloud archive',
+        progress: null
+      });
+      return { status: 'failed', message };
+    }
+  }
+
+  private async queueCloudTrack(track: Track, cloud: CloudService): Promise<SmartDownloadResult> {
+    this.setSmart(track.id, {
+      trackId: track.id,
+      phase: 'queued',
+      message: 'Checking Cloud archive…',
+      sourceLabel: 'Cloud archive',
+      progress: null
+    });
+    let result;
+    try {
+      result = await cloud.requestTrack(track.id);
+    } catch (error) {
+      const raw = error instanceof Error ? error.message.trim() : 'Cloud archive request failed.';
+      const lower = raw.toLowerCase();
+      const notFound =
+        lower.includes('not found') || lower.includes('could not find') || lower.includes('no such') || /\b404\b/.test(lower);
+      const message = notFound
+        ? raw
+          ? `Not found in Cloud archive. ${raw}`
+          : 'Not found in Cloud archive.'
+        : `Could not queue in Cloud archive: ${raw || 'request failed.'}`;
+      this.setSmart(track.id, {
+        trackId: track.id,
+        phase: 'failed',
+        message,
+        sourceLabel: 'Cloud archive',
+        progress: null
+      });
+      return { status: 'failed', message };
+    }
+    if (result.queued > 0 || result.alreadyQueued > 0) {
+      const message = result.alreadyQueued > 0 ? 'Already queued in Cloud archive' : 'Queued in Cloud archive';
+      this.setSmart(track.id, {
+        trackId: track.id,
+        phase: 'queued',
+        message,
+        sourceLabel: 'Cloud archive',
+        progress: null
+      });
+      return { status: 'queued', message: `${message}. Muify will download it when the archive has the audio.` };
+    }
+    if (result.alreadyAvailable > 0) {
+      const message = 'Available in Cloud archive — syncing';
+      this.setSmart(track.id, {
+        trackId: track.id,
+        phase: 'queued',
+        message,
+        sourceLabel: 'Cloud archive',
+        progress: null
+      });
+      void cloud.syncNow().catch(() => undefined);
+      return { status: 'queued', message: 'Track is available in Cloud archive. Syncing it into your library now.' };
+    }
+    const message = 'Not found in Cloud archive';
+    this.setSmart(track.id, {
+      trackId: track.id,
+      phase: 'failed',
+      message,
+      sourceLabel: 'Cloud archive',
+      progress: null
+    });
+    return { status: 'failed', message };
+  }
+
+  async smartDownloadResult(trackId: string): Promise<SmartDownloadResult> {
     const track = this.deps.libraryService.getLibrary().tracks[trackId];
-    if (!track) return false;
+    if (!track) return { status: 'failed', message: 'That track is no longer in your library.' };
     if (track.path) {
       try {
         const stat = await fs.stat(track.path);
-        if (stat.isFile() && stat.size > 0) return true;
+        if (stat.isFile() && stat.size > 0) {
+          return { status: 'downloaded', message: 'That track is already saved on this computer.' };
+        }
       } catch {
         // treat missing file as not downloaded
       }
@@ -824,58 +938,17 @@ export class DownloadService {
       sourceLabel: '',
       progress: null
     });
+
+    const cloud = this.deps.cloudService;
+    const cloudState = cloud?.status();
+    if (cloud && cloudState?.enabled && cloudState.hasToken && cloudState.useForDownloads) {
+      if (track.cloud?.audioAvailable) return this.runCloudDownload(track, cloud);
+      return this.queueCloudTrack(track, cloud);
+    }
+
     const candidates = await this.resolveSmartCandidates(track);
     let lastError = '';
     for (const candidate of candidates) {
-      if (candidate.kind === 'cloud') {
-        const cloud = this.deps.cloudService;
-        if (!cloud) continue;
-        this.setSmart(trackId, {
-          trackId,
-          phase: 'downloading',
-          message: `Downloading from ${candidate.sourceLabel}…`,
-          sourceLabel: candidate.sourceLabel,
-          progress: null
-        });
-        try {
-          const result = await cloud.downloadTrack(trackId);
-          const stat = await fs.stat(result.track.path);
-          const now = this.now();
-          const completedTask: DownloadTask = {
-            id: trackId,
-            trackId,
-            title: track.title,
-            artist: track.artist,
-            album: track.album,
-            sourceLabel: candidate.sourceLabel,
-            url: `cloud:${track.cloud?.trackId ?? trackId}`,
-            status: 'completed',
-            bytesDownloaded: stat.size,
-            totalBytes: stat.size,
-            error: null,
-            createdAt: now,
-            updatedAt: now,
-            startedAt: now,
-            finishedAt: now,
-            filePath: result.track.path
-          };
-          this.replaceTask(completedTask);
-          await this.persistAndEmit();
-          try {
-            await this.deps.historyService?.recordDownload(trackId);
-          } catch {
-            // ignore history failures
-          }
-          this.deps.onDownloaded?.(trackId);
-          this.setSmart(trackId, null);
-          return true;
-        } catch (error) {
-          lastError = error instanceof Error ? error.message : 'Cloud download failed.';
-          this.clearLegalCache(trackId);
-          continue;
-        }
-      }
-
       if (candidate.match) {
         await this.applyArchivePinning(trackId, candidate.match).catch(() => undefined);
       }
@@ -897,27 +970,86 @@ export class DownloadService {
       const outcome = await outcomePromise;
       if (outcome === 'completed') {
         this.setSmart(trackId, null);
-        return true;
+        return { status: 'downloaded', message: 'Download complete.' };
       }
       const failedTask = this.findTask(trackId);
       if (failedTask?.error) lastError = failedTask.error;
       this.clearLegalCache(trackId);
     }
+    const message = lastError
+      ? `No legal source matched: ${lastError}`
+      : 'No exact licensed source was found. Open the track menu to choose a source or attach a file.';
     this.setSmart(trackId, {
       trackId,
       phase: 'failed',
-      message: lastError ? `No legal source matched: ${lastError}` : 'No legal source was found for this track.',
+      message,
       sourceLabel: '',
       progress: null
     });
-    return false;
+    return { status: 'failed', message };
+  }
+
+  async smartDownload(trackId: string): Promise<boolean> {
+    const result = await this.smartDownloadResult(trackId);
+    return result.status !== 'failed';
   }
 
   async smartDownloadTracks(trackIds: string[], limit = 25): Promise<void> {
     const ids = trackIds.slice(0, Math.max(0, limit));
     for (const trackId of ids) {
-      await this.smartDownload(trackId);
+      await this.smartDownloadResult(trackId);
     }
+  }
+
+  /** Mark a track as queued in the cloud archive so its row can show the pending state. */
+  markCloudQueued(trackId: string, message = 'Queued in Cloud archive'): void {
+    const track = this.deps.libraryService.getLibrary().tracks[trackId];
+    if (!track || track.path) return;
+    this.setSmart(trackId, {
+      trackId,
+      phase: 'queued',
+      message,
+      sourceLabel: 'Cloud archive',
+      progress: null
+    });
+  }
+
+  markCloudQueuedForProviderTracks(providerTrackIds: readonly string[], message = 'Queued in Cloud archive'): void {
+    const wanted = new Set(providerTrackIds);
+    if (wanted.size === 0) return;
+    let changed = false;
+    for (const track of Object.values(this.deps.libraryService.getLibrary().tracks)) {
+      const providerId = track.cloud?.trackId;
+      if (!providerId || !wanted.has(providerId) || track.path) continue;
+      this.smartStatesMap[track.id] = {
+        trackId: track.id,
+        phase: 'queued',
+        message,
+        sourceLabel: 'Cloud archive',
+        progress: null
+      };
+      changed = true;
+    }
+    if (changed) this.emitSmart();
+  }
+
+  /** Clear pending/failed cloud states once the library has playable audio for a track. */
+  reconcileWithLibrary(library: LibraryData): void {
+    let changed = false;
+    for (const [trackId, state] of Object.entries(this.smartStatesMap)) {
+      const track = library.tracks[trackId];
+      if (!track) {
+        delete this.smartStatesMap[trackId];
+        changed = true;
+        continue;
+      }
+      const playable = Boolean(track.path || track.cloud?.audioAvailable);
+      if (playable && (state.phase === 'queued' || state.phase === 'failed')) {
+        delete this.smartStatesMap[trackId];
+        changed = true;
+      }
+    }
+    if (changed) this.emitSmart();
   }
 
   async materializeArchiveTrack(track: ArchiveTrack, item: Pick<ArchiveItem, 'title' | 'creator' | 'year' | 'coverUrl'>): Promise<Track> {

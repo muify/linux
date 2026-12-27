@@ -118,12 +118,20 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  max-width: 260px;
   padding: 1px 6px;
   border-radius: 999px;
   font-size: 10.5px;
   font-weight: 600;
   color: var(--text-2);
   background: rgba(255, 255, 255, 0.06);
+  white-space: nowrap;
+}
+
+.track-row__status-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -1290,26 +1298,6 @@
   font-size: 12.5px;
   color: var(--text-2);
   line-height: 1.5;
-}
-
-.crossfade-control {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex: none;
-}
-
-.crossfade-control__value {
-  min-width: 92px;
-  text-align: right;
-  font-size: 12px;
-  color: var(--text-2);
-  font-variant-numeric: tabular-nums;
-}
-
-.range-input {
-  width: 150px;
-  accent-color: var(--green);
 }
 
 .settings-select-grid {

@@ -43,9 +43,9 @@ describe('cloud state helpers', () => {
     expect(initial).toMatchObject({
       enabled: false,
       token: '',
-      useForDownloads: false,
+      useForDownloads: true,
       includeUnavailableTracks: false,
-      baseUrl: 'https://muify.45-135-242-168.nip.io'
+      baseUrl: ''
     });
     const state = {
       ...initial,
@@ -59,6 +59,7 @@ describe('cloud state helpers', () => {
       stats: statsJson()
     };
     expect(sanitizeCloudState(state)).toEqual(state);
+    expect(sanitizeCloudState({ ...state, baseUrl: 'https://Cloud.Example.test/' })).toMatchObject({ baseUrl: 'https://cloud.example.test' });
     const legacy = { ...state } as Record<string, unknown>;
     delete legacy.includeUnavailableTracks;
     expect(sanitizeCloudState(legacy)).toMatchObject({ includeUnavailableTracks: false });

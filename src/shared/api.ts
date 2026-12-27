@@ -14,7 +14,7 @@ import type { TelegramStatus, TelegramSyncResult } from './telegram';
 import type { ImportResult, ImportStatus } from './spotify-import';
 import type { HistoryState } from './history';
 import type { AlbumProfile, ArtistProfile, AlbumTracklistResult, EnrichmentProgress, EnrichmentState, EnrichmentSummary } from './enrichment';
-import type { DownloadTask, SmartDownloadState, StorageSummary } from './downloads';
+import type { DownloadTask, SmartDownloadResult, SmartDownloadState, StorageSummary } from './downloads';
 import type { TorrentPreview, TorrentSearchResult, TorrentTask } from './torrent';
 import type { ArchiveItem, ArchiveSearchItem, ArchiveTrack } from './archive';
 import type { CatalogAlbum, CatalogArtist, CatalogSearchResult, CatalogTrackHit, LyricsResult } from './catalog';
@@ -85,7 +85,6 @@ export interface SettingsPatch {
   includeRestrictedLicenses?: boolean;
   autoEnrichOnImport?: boolean;
   torrentsEnabled?: boolean;
-  crossfadeSeconds?: number;
   normalizeVolume?: boolean;
   equalizerPreset?: EqualizerPreset;
   playbackSpeed?: number;
@@ -139,7 +138,7 @@ export interface MuifyApi {
   clearRecentSearches(): Promise<HistoryState>;
 
   downloadDirectUrl(input: DirectUrlInput): Promise<{ trackId: string; task: DownloadTask }>;
-  smartDownload(trackId: string): Promise<boolean>;
+  smartDownload(trackId: string): Promise<SmartDownloadResult>;
   smartDownloadTracks(trackIds: string[], limit?: number): Promise<void>;
   findLegalSources(trackId: string): Promise<LegalSourceMatch[]>;
   downloadArchiveMatch(trackId: string, match: LegalSourceMatch): Promise<DownloadTask>;

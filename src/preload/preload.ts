@@ -16,7 +16,7 @@ import type { TelegramStatus, TelegramSyncResult } from '../shared/telegram';
 import type { ImportResult, ImportStatus } from '../shared/spotify-import';
 import type { HistoryState } from '../shared/history';
 import type { AlbumTracklistResult, ArtistProfile, EnrichmentProgress, EnrichmentState, EnrichmentSummary } from '../shared/enrichment';
-import type { DownloadTask, SmartDownloadState, StorageSummary } from '../shared/downloads';
+import type { DownloadTask, SmartDownloadResult, SmartDownloadState, StorageSummary } from '../shared/downloads';
 import type { TorrentSearchResult, TorrentTask } from '../shared/torrent';
 import type { ArchiveItem, ArchiveSearchItem } from '../shared/archive';
 import type { CatalogAlbum, CatalogArtist, CatalogSearchResult, CatalogTrackHit, LyricsResult } from '../shared/catalog';
@@ -204,7 +204,8 @@ const api: MuifyApi = {
   clearRecentSearches: (): Promise<HistoryState> => ipcRenderer.invoke(CHANNELS.clearRecentSearches),
 
   downloadDirectUrl: (input: DirectUrlInput) => ipcRenderer.invoke(CHANNELS.downloadDirectUrl, input),
-  smartDownload: (trackId: string): Promise<boolean> => ipcRenderer.invoke(CHANNELS.smartDownload, trackId),
+  smartDownload: (trackId: string): Promise<SmartDownloadResult> =>
+    ipcRenderer.invoke(CHANNELS.smartDownload, trackId),
   smartDownloadTracks: (trackIds: string[], limit?: number): Promise<void> =>
     ipcRenderer.invoke(CHANNELS.smartDownloadTracks, trackIds, limit),
   findLegalSources: (trackId: string): Promise<LegalSourceMatch[]> =>

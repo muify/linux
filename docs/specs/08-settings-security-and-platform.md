@@ -15,8 +15,11 @@
 | `includeRestrictedLicenses` | `false` | Allow archive/source items without confirmed permissive CC/PD licence; UI warning |
 | `autoEnrichOnImport` | `true` | Auto-enrich up to 25 newly imported/downloaded tracks |
 | `torrentsEnabled` | `false` | Explicit opt-in; all torrent operations blocked until true |
-| `crossfadeSeconds` | `0` | 0 = gapless; 1–12 s overlap crossfade (validate bounds) |
 | `normalizeVolume` | `false` | Loudness normalisation on audio chain |
+
+Gapless playback is always on with no stored toggle or crossfade setting (shown
+informationally in Settings); legacy `crossfadeSeconds` fields are dropped on load.
+
 | `equalizerPreset` | `'flat'` | `flat\|bass\|rock\|pop\|vocal\|electronic` |
 | `playbackSpeed` | `1` | 0.5–2.0× playback rate default |
 | `autoWatchFolders` | `true` | Inotify/poll rescan for library folders |
@@ -122,3 +125,7 @@
   layers with mocked fetch/clock. Run typecheck, tests and production build before release.
 - **PERF-03** No release build with `--no-sandbox`; CI verifies tag == package.json version
   before packaging, checksums published for every artifact.
+- **PERF-04** Desktop clients avoid background cloud-audio mirroring (downloads are
+  user-driven/on-demand), keep startup lightweight (metadata pruning before bootstrap, lazy
+  covers/screens), and the Linux Electron build uses software compositing to roughly halve
+  idle memory and avoid the Wayland/Vulkan initialization path.

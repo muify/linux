@@ -128,8 +128,9 @@ lastDownloadedAt: Record<string, number>, recentSearches: string[] }`.
 See [08-settings-security-and-platform.md](08-settings-security-and-platform.md#settings).
 Defaults include: `autoCheckUpdates=true`, `downloadQuality='high'`,
 `includeRestrictedLicenses=false`, `autoEnrichOnImport=true`, `torrentsEnabled=false`,
-`crossfadeSeconds=0`, `normalizeVolume=false`, `equalizerPreset='flat'`,
-`playbackSpeed=1`, `autoWatchFolders=true`.
+`normalizeVolume=false`, `equalizerPreset='flat'`, `playbackSpeed=1`,
+`autoWatchFolders=true`. Gapless playback is always on and has no setting; legacy
+`crossfadeSeconds` values in old files are ignored on load.
 
 ## Persistence and files
 
