@@ -41,7 +41,7 @@ else
 fi
 
 say "Looking up Muify for Linux (${VERSION})…"
-RELEASE_JSON="$(curl -fsSL --retry 3 --connect-timeout 15 \
+RELEASE_JSON="$(curl -fsSL --retry 4 --retry-all-errors --retry-delay 2 --connect-timeout 15 \
   -H "Accept: application/vnd.github+json" \
   -H "X-GitHub-Api-Version: 2022-11-28" \
   -H "User-Agent: muify-install-script" \
@@ -57,11 +57,11 @@ TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/muify-install.XXXXXX")"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
 say "Downloading ${ASSET_NAME} (${TAG})…"
-curl -fL --retry 3 --connect-timeout 15 --progress-bar -o "$TMP_DIR/$ASSET_NAME" "$ASSET_URL" \
+curl -fL --retry 4 --retry-all-errors --retry-delay 2 --connect-timeout 15 --progress-bar -o "$TMP_DIR/$ASSET_NAME" "$ASSET_URL" \
   || die "Download failed."
 
 CHECKSUM_URL="${ASSET_URL}.sha256"
-if curl -fsSL --retry 2 --connect-timeout 15 -o "$TMP_DIR/$ASSET_NAME.sha256" "$CHECKSUM_URL" 2>/dev/null; then
+if curl -fsSL --retry 4 --retry-all-errors --retry-delay 2 --connect-timeout 15 -o "$TMP_DIR/$ASSET_NAME.sha256" "$CHECKSUM_URL" 2>/dev/null; then
   say "Verifying SHA-256 checksum…"
   (cd "$TMP_DIR" && sha256sum -c "$ASSET_NAME.sha256" >/dev/null 2>&1) \
     || die "Checksum verification failed. The download was discarded."
@@ -81,7 +81,7 @@ say "Installed ${TAG} to ${BIN_DIR}/muify"
 if [[ "${MUIFY_NO_DESKTOP:-0}" != "1" ]]; then
   mkdir -p "$APP_DIR" "$ICON_DIR"
   ICON_URL="https://raw.githubusercontent.com/${REPO}/main/build/icons/muify-icon-512.png"
-  if curl -fsSL --retry 2 --connect-timeout 15 -o "$ICON_DIR/muify.png" "$ICON_URL" 2>/dev/null; then
+  if curl -fsSL --retry 4 --retry-all-errors --retry-delay 2 --connect-timeout 15 -o "$ICON_DIR/muify.png" "$ICON_URL" 2>/dev/null; then
     cat > "$APP_DIR/muify.desktop" <<EOF
 [Desktop Entry]
 Type=Application
