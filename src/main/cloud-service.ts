@@ -10,8 +10,8 @@ import {
   normalizeCloudBaseUrl
 } from '../shared/cloud';
 import type { CloudState, CloudStatus, CloudSyncProgress, CloudSyncResult } from '../shared/cloud';
-import { mergeCloudArchive } from '../shared/cloud-merge';
-import type { CloudStats } from '../shared/cloud-merge';
+import { cloudDocAudioAvailable, mergeCloudArchive } from '../shared/cloud-merge';
+import type { CloudStats, CloudTrackDoc } from '../shared/cloud-merge';
 import { getAlbums, getArtists } from '../shared/library';
 import type { PlaylistsData, Track } from '../shared/types';
 import type { JsonStore } from './store';
@@ -81,13 +81,24 @@ function extensionForContentType(contentType: string | null): string {
 }
 
 function summarizeSync(
-  summary: { tracksAdded: number; tracksUpdated: number; cloudArtists: number; cloudAlbums: number },
+  summary: {
+    tracksAdded: number;
+    tracksUpdated: number;
+    tracksRemoved?: number;
+    cloudArtists: number;
+    cloudAlbums: number;
+  },
   downloaded: number
 ): string {
-  const base =
-    summary.tracksAdded === 0 && summary.tracksUpdated === 0
-      ? 'Cloud archive is up to date.'
-      : `Cloud archive merged: +${summary.tracksAdded} tracks, ${summary.tracksUpdated} updated, ${summary.cloudArtists} artists, ${summary.cloudAlbums} albums`;
+  const parts: string[] = [];
+  if (summary.tracksAdded > 0 || summary.tracksUpdated > 0) {
+    parts.push(
+      `+${summary.tracksAdded} tracks, ${summary.tracksUpdated} updated, ${summary.cloudArtists} artists, ${summary.cloudAlbums} albums`
+    );
+  }
+  const removed = summary.tracksRemoved ?? 0;
+  if (removed > 0) parts.push(`removed ${removed} unavailable cloud ${removed === 1 ? 'track' : 'tracks'}`);
+  const base = parts.length > 0 ? `Cloud archive merged: ${parts.join(' · ')}` : 'Cloud archive is up to date.';
   if (downloaded <= 0) return base;
   const suffix = `downloaded ${downloaded} cloud audio ${downloaded === 1 ? 'file' : 'files'}`;
   return `${base} · ${suffix}`;
@@ -190,6 +201,57 @@ export class CloudService {
     return this.status();
   }
 
+  async setIncludeUnavailableTracks(value: boolean): Promise<CloudStatus> {
+    if (typeof value !== 'boolean') throw new CloudServiceError('Invalid setting value.');
+    if (this.syncing) throw new CloudServiceError('Stop the current sync before changing this setting.');
+    const current = this.getState();
+    if (current.includeUnavailableTracks === value) return this.status();
+    await this.deps.store.save({
+      ...current,
+      includeUnavailableTracks: value,
+      // Enabling needs a full manifest so older unavailable archive tracks are seen.
+      lastSyncAt: value ? null : current.lastSyncAt
+    });
+    if (!value) await this.pruneUnavailableTracks();
+    this.emitState();
+    return this.status();
+  }
+
+  /** Remove metadata-only cloud placeholders that have no archive audio. */
+  async pruneUnavailableTracks(): Promise<{ removed: number }> {
+    if (this.getState().includeUnavailableTracks) return { removed: 0 };
+    const now = this.now();
+    const playlistsBefore = this.deps.playlistService.get();
+    let removed = 0;
+    let mergedPlaylists: PlaylistsData | null = null;
+    await this.deps.libraryService.mutateLibrary((library) => {
+      const merged = mergeCloudArchive(library, playlistsBefore, {
+        artists: [],
+        albums: [],
+        tracks: [],
+        now,
+        includeUnavailableTracks: false
+      });
+      removed = merged.summary.tracksRemoved;
+      mergedPlaylists = merged.playlists;
+      return merged.library;
+    });
+    if (removed > 0 && mergedPlaylists) {
+      const snapshot = mergedPlaylists;
+      await this.deps.playlistService.mutate((playlists) => {
+        if (playlists === playlistsBefore) return snapshot;
+        return mergeCloudArchive(this.deps.libraryService.getLibrary(), playlists, {
+          artists: [],
+          albums: [],
+          tracks: [],
+          now,
+          includeUnavailableTracks: false
+        }).playlists;
+      });
+    }
+    return { removed };
+  }
+
   async disconnect(): Promise<CloudStatus> {
     const current = this.getState();
     await this.deps.store.save({
@@ -253,12 +315,17 @@ export class CloudService {
         });
       });
       this.setProgress({ ...this.progress, phase: 'Fetching tracks', message: 'Fetching archive tracks…', albumsFetched: albums.items.length });
-      const tracks = await client.fetchManifest('tracks', since, (fetched) => {
-        reportPage({
-          message: `Fetching archive tracks… ${fetched.toLocaleString()}${stats.tracks.total > 0 ? ` of ${stats.tracks.total.toLocaleString()}` : ''}`,
-          tracksFetched: fetched
-        });
-      });
+      const tracks = await client.fetchManifest<CloudTrackDoc>(
+        'tracks',
+        since,
+        (fetched) => {
+          reportPage({
+            message: `Fetching archive tracks… ${fetched.toLocaleString()}${stats.tracks.total > 0 ? ` of ${stats.tracks.total.toLocaleString()}` : ''}`,
+            tracksFetched: fetched
+          });
+        },
+        current.includeUnavailableTracks ? undefined : { keep: (doc) => cloudDocAudioAvailable(doc) }
+      );
       this.setProgress({
         ...this.progress,
         phase: 'Merging',
@@ -270,7 +337,8 @@ export class CloudService {
         artists: artists.items,
         albums: albums.items,
         tracks: tracks.items,
-        now: this.now()
+        now: this.now(),
+        includeUnavailableTracks: current.includeUnavailableTracks
       };
       let mergeSummary = {
         tracksAdded: 0,
@@ -280,7 +348,8 @@ export class CloudService {
         cloudArtists: 0,
         cloudAlbums: 0,
         cloudAudioAvailable: 0,
-        playlistTracks: 0
+        playlistTracks: 0,
+        tracksRemoved: 0
       };
       const playlistsBeforeMerge = this.deps.playlistService.get();
       let mergedPlaylists: PlaylistsData | null = null;
@@ -326,7 +395,8 @@ export class CloudService {
         failed,
         stats,
         tracksAdded: mergeSummary.tracksAdded,
-        tracksUpdated: mergeSummary.tracksUpdated
+        tracksUpdated: mergeSummary.tracksUpdated,
+        tracksRemoved: mergeSummary.tracksRemoved
       };
     } catch (error) {
       const stopped = controller.signal.aborted;
@@ -350,19 +420,40 @@ export class CloudService {
     const candidates = Object.values(this.deps.libraryService.getLibrary().tracks)
       .filter((track) => Boolean(track.cloud?.audioAvailable) && !track.path)
       .slice(0, Math.max(0, limit));
-    let downloaded = 0;
+    const downloads: Array<{ track: Track; destination: string; analyzed: Track }> = [];
     let failed = 0;
     let lastError = '';
     for (const track of candidates) {
       try {
-        await this.downloadCloudAudioForTrack(track, state);
-        downloaded += 1;
+        const prepared = await this.downloadCloudAudioFile(track, state);
+        downloads.push({ track, ...prepared });
+        this.setProgress({
+          ...this.progress,
+          phase: 'Downloading audio',
+          message: `Downloading cloud audio… ${downloads.length} of ${candidates.length}`,
+          downloaded: downloads.length
+        });
       } catch (error) {
         failed += 1;
         if (!lastError) lastError = error instanceof Error ? error.message : 'Cloud audio download failed.';
       }
     }
-    return { downloaded, failed, lastError };
+    if (downloads.length === 0) return { downloaded: 0, failed, lastError };
+    const now = this.now();
+    let applied = 0;
+    await this.deps.libraryService.mutateLibrary((library) => {
+      let changed = false;
+      const tracks = { ...library.tracks };
+      for (const item of downloads) {
+        const existing = tracks[item.track.id];
+        if (!existing) continue;
+        tracks[item.track.id] = this.mergeDownloadedTrack(existing, item.destination, item.analyzed, now);
+        changed = true;
+        applied += 1;
+      }
+      return changed ? { ...library, tracks } : library;
+    });
+    return { downloaded: applied, failed, lastError };
   }
 
   async openCloudAudio(
@@ -387,6 +478,23 @@ export class CloudService {
     return this.downloadCloudAudioForTrack(track, state);
   }
 
+  private mergeDownloadedTrack(existing: Track, destination: string, analyzed: Track, now: number): Track {
+    return {
+      ...existing,
+      path: destination,
+      source: 'cloud',
+      format: analyzed.format,
+      bitrate: analyzed.bitrate ?? existing.bitrate,
+      sampleRate: analyzed.sampleRate ?? existing.sampleRate,
+      size: analyzed.size,
+      mtimeMs: analyzed.mtimeMs,
+      durationMs: analyzed.durationMs > 0 ? analyzed.durationMs : existing.durationMs,
+      lyrics: existing.lyrics ?? analyzed.lyrics,
+      coverId: existing.coverId ?? analyzed.coverId,
+      updatedAt: now
+    };
+  }
+
   private async downloadCloudAudioForTrack(track: Track, state: CloudState): Promise<CloudDownloadResult> {
     if (!track.cloud?.trackId || !track.cloud.audioAvailable) {
       throw new CloudServiceError('Cloud audio is not available for this track yet.');
@@ -398,6 +506,22 @@ export class CloudService {
       } catch {
         // fall through and re-download
       }
+    }
+    const { destination, analyzed } = await this.downloadCloudAudioFile(track, state);
+    let updatedTrack: Track = { ...track, path: destination };
+    await this.deps.libraryService.mutateLibrary((library) => {
+      const existing = library.tracks[track.id];
+      if (!existing) return library;
+      const merged = this.mergeDownloadedTrack(existing, destination, analyzed, this.now());
+      updatedTrack = merged;
+      return { ...library, tracks: { ...library.tracks, [track.id]: merged } };
+    });
+    return { track: updatedTrack, alreadyDownloaded: false };
+  }
+
+  private async downloadCloudAudioFile(track: Track, state: CloudState): Promise<{ destination: string; analyzed: Track }> {
+    if (!track.cloud?.trackId || !track.cloud.audioAvailable) {
+      throw new CloudServiceError('Cloud audio is not available for this track yet.');
     }
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(track.cloud.trackId)) {
       throw new CloudServiceError('The cloud track id is invalid.');
@@ -444,33 +568,11 @@ export class CloudService {
       }
       throw new CloudServiceError(error instanceof Error ? error.message : 'Cloud audio download failed.');
     }
-
     const analyzed = await this.deps.libraryService.analyzeAudioFile(destination, {
       source: 'cloud',
       fallbackAlbum: track.album
     });
-    let updatedTrack: Track = { ...track, path: destination };
-    await this.deps.libraryService.mutateLibrary((library) => {
-      const existing = library.tracks[track.id];
-      if (!existing) return library;
-      const merged: Track = {
-        ...existing,
-        path: destination,
-        source: 'cloud',
-        format: analyzed.format,
-        bitrate: analyzed.bitrate ?? existing.bitrate,
-        sampleRate: analyzed.sampleRate ?? existing.sampleRate,
-        size: analyzed.size,
-        mtimeMs: analyzed.mtimeMs,
-        durationMs: analyzed.durationMs > 0 ? analyzed.durationMs : existing.durationMs,
-        lyrics: existing.lyrics ?? analyzed.lyrics,
-        coverId: existing.coverId ?? analyzed.coverId,
-        updatedAt: this.now()
-      };
-      updatedTrack = merged;
-      return { ...library, tracks: { ...library.tracks, [track.id]: merged } };
-    });
-    return { track: updatedTrack, alreadyDownloaded: false };
+    return { destination, analyzed };
   }
 
   private async submitRequest(body: {

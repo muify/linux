@@ -51,6 +51,7 @@ const CHANNELS = {
   mediaKey: 'media:key',
   cloudConfigure: 'cloud:configure',
   cloudSetUseForDownloads: 'cloud:set-use-for-downloads',
+  cloudSetIncludeUnavailableTracks: 'cloud:set-include-unavailable-tracks',
   cloudDisconnect: 'cloud:disconnect',
   cloudSync: 'cloud:sync',
   cloudCancelSync: 'cloud:cancel-sync',
@@ -170,6 +171,8 @@ const api: MuifyApi = {
   cloudConfigure: (input: CloudConfigureInput): Promise<CloudStatus> => ipcRenderer.invoke(CHANNELS.cloudConfigure, input),
   cloudSetUseForDownloads: (value: boolean): Promise<CloudStatus> =>
     ipcRenderer.invoke(CHANNELS.cloudSetUseForDownloads, value),
+  cloudSetIncludeUnavailableTracks: (value: boolean): Promise<CloudStatus> =>
+    ipcRenderer.invoke(CHANNELS.cloudSetIncludeUnavailableTracks, value),
   cloudDisconnect: (): Promise<CloudStatus> => ipcRenderer.invoke(CHANNELS.cloudDisconnect),
   cloudSync: (): Promise<CloudSyncResult> => ipcRenderer.invoke(CHANNELS.cloudSync),
   cloudCancelSync: (): Promise<boolean> => ipcRenderer.invoke(CHANNELS.cloudCancelSync),

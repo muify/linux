@@ -20,6 +20,7 @@ afterEach(() => {
 
 const TOKEN = 'mfy_secret_token_for_tests_987654321';
 const TRACK_ID = 'tr-aaaaaaaaaaaaaaaa';
+const SECOND_TRACK_ID = 'tr-bbbbbbbbbbbbbbbb';
 
 function statsJson() {
   return {
@@ -33,7 +34,7 @@ function statsJson() {
   };
 }
 
-function manifestJson(kind: 'artists' | 'albums' | 'tracks', serverTime = 9000000) {
+function manifestJson(kind: 'artists' | 'albums' | 'tracks', serverTime = 9000000, extraTrack = false) {
   if (kind === 'artists') {
     return { items: [{ _id: 'ar-1111111111111111', name: 'Anathema', imageUrl: null, genres: ['doom'] }], nextCursor: null, serverTime };
   }
@@ -44,31 +45,34 @@ function manifestJson(kind: 'artists' | 'albums' | 'tracks', serverTime = 900000
       serverTime
     };
   }
-  return {
-    items: [
-      {
-        _id: TRACK_ID,
-        artistId: 'ar-1111111111111111',
-        albumId: 'al-2222222222222222',
-        albumTitle: 'Eternity',
-        title: 'The Beloved',
-        artists: ['Anathema'],
-        durationMs: 300000,
-        trackNumber: 2,
-        discNumber: 1,
-        isrc: 'GBAAA0400123',
-        audio: { status: 'available', provider: 'upload', sizeBytes: 12345, contentType: 'audio/mpeg', bitrateKbps: 320, available: true, streamUrl: `/v1/tracks/${TRACK_ID}/audio` },
-        license: 'CC-BY-4.0',
-        sourceUrl: 'https://archive.org/details/example',
-        updatedAt: 8000000
-      }
-    ],
-    nextCursor: null,
-    serverTime
+  const first = {
+    _id: TRACK_ID,
+    artistId: 'ar-1111111111111111',
+    albumId: 'al-2222222222222222',
+    albumTitle: 'Eternity',
+    title: 'The Beloved',
+    artists: ['Anathema'],
+    durationMs: 300000,
+    trackNumber: 2,
+    discNumber: 1,
+    isrc: 'GBAAA0400123',
+    audio: { status: 'available', provider: 'upload', sizeBytes: 12345, contentType: 'audio/mpeg', bitrateKbps: 320, available: true, streamUrl: `/v1/tracks/${TRACK_ID}/audio` },
+    license: 'CC-BY-4.0',
+    sourceUrl: 'https://archive.org/details/example',
+    updatedAt: 8000000
   };
+  const second = {
+    ...first,
+    _id: SECOND_TRACK_ID,
+    title: 'Fragile Dreams',
+    trackNumber: 3,
+    isrc: null,
+    audio: { ...first.audio, streamUrl: `/v1/tracks/${SECOND_TRACK_ID}/audio` }
+  };
+  return { items: extraTrack ? [first, second] : [first], nextCursor: null, serverTime };
 }
 
-function createHarness(options: { audioAvailable?: boolean } = {}) {
+function createHarness(options: { audioAvailable?: boolean; extraTrack?: boolean; autoDownloadLimit?: number } = {}) {
   const root = makeTempDir('muify-cloud-');
   temps.push(root);
   const libraryStore = new JsonStore<LibraryData>(path.join(root, 'library.json'), emptyLibrary, (raw) => sanitizeLibraryData(raw));
@@ -98,11 +102,11 @@ function createHarness(options: { audioAvailable?: boolean } = {}) {
     if (href.includes('/v1/archive/artists')) return new Response(JSON.stringify(manifestJson('artists')), { status: 200 });
     if (href.includes('/v1/archive/albums')) return new Response(JSON.stringify(manifestJson('albums')), { status: 200 });
     if (href.includes('/v1/archive/tracks')) {
-      const payload = manifestJson('tracks');
+      const payload = manifestJson('tracks', 9000000, options.extraTrack === true);
       if (options.audioAvailable === false) (payload.items[0] as Record<string, unknown>).audio = { status: 'none', available: false };
       return new Response(JSON.stringify(payload), { status: 200 });
     }
-    if (href.includes(`/v1/tracks/${TRACK_ID}/audio`)) {
+    if (/\/v1\/tracks\/tr-[a-z0-9]+\/audio$/.test(href)) {
       const range = headers.Range;
       if (range) {
         return new Response(audioBytes.subarray(0, 10), {
@@ -126,7 +130,7 @@ function createHarness(options: { audioAvailable?: boolean } = {}) {
     onState: (status) => states.push(status),
     onProgress: (value) => progress.push(value),
     now: () => 10000000,
-    autoDownloadLimit: 1
+    autoDownloadLimit: options.autoDownloadLimit ?? 1
   });
   return { root, libraryStore, playlistStore, cloudStore, libraryService, playlistService, cloudService, calls, states, progress, libraryUpdates, playlistUpdates, audioBytes };
 }
@@ -211,6 +215,68 @@ describe('CloudService', () => {
     expect(result.summary).toMatch(/downloaded 1 cloud audio/i);
   });
 
+  it('batches automatic cloud downloads into one library update', async () => {
+    const h = createHarness({ extraTrack: true, autoDownloadLimit: 2 });
+    await Promise.all([h.libraryStore.load(), h.playlistStore.load(), h.cloudStore.load()]);
+    await h.cloudService.configure({ baseUrl: 'https://muify.example.test', token: TOKEN, useForDownloads: true });
+    const result = await h.cloudService.syncNow();
+    expect(result.downloaded).toBe(2);
+    expect(h.libraryUpdates).toHaveLength(2);
+    const first = h.libraryService.getLibrary().tracks[cloudTrackLocalId(TRACK_ID)];
+    const second = h.libraryService.getLibrary().tracks[cloudTrackLocalId(SECOND_TRACK_ID)];
+    expect(first.path).toContain('cloud-audio');
+    expect(second.path).toContain('cloud-audio');
+    expect(fs.existsSync(first.path)).toBe(true);
+    expect(fs.existsSync(second.path)).toBe(true);
+    expect(
+      h.progress.some((entry) => typeof entry === 'object' && entry !== null && (entry as { downloaded?: number }).downloaded === 2)
+    ).toBe(true);
+  });
+
+  it('skips unavailable cloud metadata by default and only merges it when explicitly enabled', async () => {
+    const h = createHarness({ audioAvailable: false });
+    await Promise.all([h.libraryStore.load(), h.playlistStore.load(), h.cloudStore.load()]);
+    const connected = await h.cloudService.configure({ baseUrl: 'https://muify.example.test', token: TOKEN });
+    expect(connected.includeUnavailableTracks).toBe(false);
+    const sync = await h.cloudService.syncNow();
+    expect(sync.tracksAdded).toBe(0);
+    expect(h.cloudStore.get().lastSyncAt).toBe(9000000);
+    const localTrackId = cloudTrackLocalId(TRACK_ID);
+    expect(h.libraryService.getLibrary().tracks[localTrackId]).toBeUndefined();
+
+    const enabled = await h.cloudService.setIncludeUnavailableTracks(true);
+    expect(enabled.includeUnavailableTracks).toBe(true);
+    expect(h.cloudStore.get().lastSyncAt).toBeNull();
+    const full = await h.cloudService.syncNow();
+    expect(full.tracksAdded).toBe(1);
+    expect(h.libraryService.getLibrary().tracks[localTrackId]).toBeTruthy();
+
+    const disabled = await h.cloudService.setIncludeUnavailableTracks(false);
+    expect(disabled.includeUnavailableTracks).toBe(false);
+    expect(h.libraryService.getLibrary().tracks[localTrackId]).toBeUndefined();
+    expect(
+      h.playlistService.get().playlists.find((playlist) => playlist.id === CLOUD_ARCHIVE_PLAYLIST_ID)?.trackIds ?? []
+    ).toEqual([]);
+    const saved = JSON.parse(fs.readFileSync(path.join(h.root, 'library.json'), 'utf8')) as LibraryData;
+    expect(saved.tracks[localTrackId]).toBeUndefined();
+  });
+
+  it('prunes unavailable cloud placeholders for existing libraries at startup', async () => {
+    const h = createHarness({ audioAvailable: false });
+    await Promise.all([h.libraryStore.load(), h.playlistStore.load(), h.cloudStore.load()]);
+    await h.cloudService.configure({ baseUrl: 'https://muify.example.test', token: TOKEN });
+    await h.cloudService.setIncludeUnavailableTracks(true);
+    await h.cloudService.syncNow();
+    const localTrackId = cloudTrackLocalId(TRACK_ID);
+    expect(h.libraryService.getLibrary().tracks[localTrackId]).toBeTruthy();
+    await h.cloudStore.save({ ...h.cloudStore.get(), includeUnavailableTracks: false });
+    const result = await h.cloudService.pruneUnavailableTracks();
+    expect(result.removed).toBe(1);
+    expect(h.libraryService.getLibrary().tracks[localTrackId]).toBeUndefined();
+    const saved = JSON.parse(fs.readFileSync(path.join(h.root, 'library.json'), 'utf8')) as LibraryData;
+    expect(saved.tracks[localTrackId]).toBeUndefined();
+  });
+
   it('downloads a cloud track on demand and skips duplicates', async () => {
     const h = createHarness();
     await Promise.all([h.libraryStore.load(), h.playlistStore.load(), h.cloudStore.load()]);
@@ -229,6 +295,7 @@ describe('CloudService', () => {
     const h = createHarness({ audioAvailable: false });
     await Promise.all([h.libraryStore.load(), h.playlistStore.load(), h.cloudStore.load()]);
     await h.cloudService.configure({ baseUrl: 'https://muify.example.test', token: TOKEN });
+    await h.cloudService.setIncludeUnavailableTracks(true);
     await h.cloudService.syncNow();
     const localTrackId = cloudTrackLocalId(TRACK_ID);
     const result = await h.cloudService.requestTrack(localTrackId);
@@ -301,6 +368,7 @@ describe('CloudService', () => {
     const h = createHarness({ audioAvailable: false });
     await Promise.all([h.libraryStore.load(), h.playlistStore.load(), h.cloudStore.load()]);
     await h.cloudService.configure({ baseUrl: 'https://muify.example.test', token: TOKEN });
+    await h.cloudService.setIncludeUnavailableTracks(true);
     await h.cloudService.syncNow();
     const albumResult = await h.cloudService.requestAlbum('album:anathema|eternity');
     expect(albumResult.requestId).toBe('req-1');

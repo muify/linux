@@ -61,6 +61,8 @@ export interface CloudMergeInput {
   albums: CloudAlbumDoc[];
   tracks: CloudTrackDoc[];
   now?: number;
+  /** When false, metadata-only archive placeholders without audio are skipped and pruned. */
+  includeUnavailableTracks?: boolean;
 }
 
 export interface CloudMergeSummary {
@@ -72,6 +74,7 @@ export interface CloudMergeSummary {
   cloudAlbums: number;
   cloudAudioAvailable: number;
   playlistTracks: number;
+  tracksRemoved: number;
 }
 
 export interface CloudMergeResult {
@@ -158,6 +161,11 @@ interface PreparedCloudTrack {
   link: CloudTrackLink;
 }
 
+export function cloudDocAudioAvailable(doc: CloudTrackDoc): boolean {
+  const audio = doc.audio && typeof doc.audio === 'object' ? doc.audio : {};
+  return typeof audio.available === 'boolean' ? audio.available : audio.status === 'available';
+}
+
 function prepareTrack(
   doc: CloudTrackDoc,
   artistsById: Map<string, CloudArtistDoc>,
@@ -183,10 +191,7 @@ function prepareTrack(
   const coverUrl = coverId ? rawCover : null;
 
   const audio = doc.audio && typeof doc.audio === 'object' ? doc.audio : {};
-  const audioAvailable =
-    typeof audio.available === 'boolean'
-      ? audio.available
-      : audio.status === 'available' && Boolean(audio.streamUrl || audio.status === 'available');
+  const audioAvailable = cloudDocAudioAvailable(doc);
   const rawStream = typeof audio.streamUrl === 'string' ? audio.streamUrl.trim() : '';
   const streamPath = audioAvailable
     ? rawStream.startsWith('/v1/')
@@ -351,7 +356,13 @@ function updateCloudPlaylist(
   orderedCloudTrackIds: string[],
   now: number
 ): PlaylistsData {
-  if (orderedCloudTrackIds.length === 0) return playlists;
+  if (orderedCloudTrackIds.length === 0) {
+    if (!playlists.playlists.some((playlist) => playlist.id === CLOUD_ARCHIVE_PLAYLIST_ID)) return playlists;
+    return {
+      ...playlists,
+      playlists: playlists.playlists.filter((playlist) => playlist.id !== CLOUD_ARCHIVE_PLAYLIST_ID)
+    };
+  }
   const existing = playlists.playlists.find((playlist) => playlist.id === CLOUD_ARCHIVE_PLAYLIST_ID);
   if (
     existing &&
@@ -392,19 +403,26 @@ export function mergeCloudArchive(
   input: CloudMergeInput
 ): CloudMergeResult {
   const now = input.now ?? Date.now();
-  const cloudTracks = Array.isArray(input.tracks) ? input.tracks : [];
-  const artistsById = new Map<string, CloudArtistDoc>();
-  for (const artist of input.artists ?? []) {
-    const id = docId(artist);
-    if (id) artistsById.set(id, artist);
-  }
-  const albumsById = new Map<string, CloudAlbumDoc>();
-  for (const album of input.albums ?? []) {
-    const id = docId(album);
-    if (id) albumsById.set(id, album);
+  const includeUnavailableTracks = input.includeUnavailableTracks !== false;
+  const incomingTracks = Array.isArray(input.tracks) ? input.tracks : [];
+  const cloudTracks = includeUnavailableTracks
+    ? incomingTracks
+    : incomingTracks.filter((doc) => cloudDocAudioAvailable(doc));
+  const nextTracks: Record<string, Track> = { ...library.tracks };
+  let libraryChanged = false;
+  let tracksRemoved = 0;
+
+  if (!includeUnavailableTracks) {
+    for (const [trackId, track] of Object.entries(nextTracks)) {
+      if (track.source === 'cloud' && track.path === '' && track.cloud?.trackId && !track.cloud.audioAvailable) {
+        delete nextTracks[trackId];
+        tracksRemoved += 1;
+        libraryChanged = true;
+      }
+    }
   }
 
-  if (cloudTracks.length === 0) {
+  if (cloudTracks.length === 0 && !libraryChanged) {
     return {
       library,
       playlists,
@@ -416,12 +434,23 @@ export function mergeCloudArchive(
         cloudArtists: (input.artists ?? []).length,
         cloudAlbums: (input.albums ?? []).length,
         cloudAudioAvailable: 0,
-        playlistTracks: 0
+        playlistTracks: 0,
+        tracksRemoved: 0
       }
     };
   }
 
-  const nextTracks: Record<string, Track> = { ...library.tracks };
+  const artistsById = new Map<string, CloudArtistDoc>();
+  for (const artist of input.artists ?? []) {
+    const id = docId(artist);
+    if (id) artistsById.set(id, artist);
+  }
+  const albumsById = new Map<string, CloudAlbumDoc>();
+  for (const album of input.albums ?? []) {
+    const id = docId(album);
+    if (id) albumsById.set(id, album);
+  }
+
   const byCloudId = new Map<string, string>();
   const byIsrc = new Map<string, string>();
   const byName = new Map<string, string>();
@@ -438,7 +467,6 @@ export function mergeCloudArchive(
   const playlistOrder = (playlists.playlists.find((playlist) => playlist.id === CLOUD_ARCHIVE_PLAYLIST_ID)?.trackIds ?? []).slice();
   const seenInOrder = new Set<string>();
   const manifestLocalIds: string[] = [];
-  let libraryChanged = false;
 
   for (const doc of cloudTracks) {
     const prepared = prepareTrack(doc, artistsById, albumsById, now);
@@ -517,7 +545,8 @@ export function mergeCloudArchive(
       cloudArtists: (input.artists ?? []).length,
       cloudAlbums: (input.albums ?? []).length,
       cloudAudioAvailable,
-      playlistTracks: playlistIds.length
+      playlistTracks: playlistIds.length,
+      tracksRemoved
     }
   };
 }

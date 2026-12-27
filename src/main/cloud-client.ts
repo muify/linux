@@ -166,10 +166,12 @@ export class CloudClient {
   async fetchManifest<T = Record<string, unknown>>(
     kind: 'artists' | 'albums' | 'tracks',
     since: number,
-    onProgress?: (fetched: number, pages: number) => void
+    onProgress?: (fetched: number, pages: number) => void,
+    options: { keep?: (item: T) => boolean } = {}
   ): Promise<CloudManifestResult<T>> {
     const safeSince = Number.isFinite(since) && since > 0 ? Math.trunc(since) : 0;
     const items: T[] = [];
+    let scanned = 0;
     let cursor: string | null = null;
     let pages = 0;
     let serverTime = 0;
@@ -182,9 +184,12 @@ export class CloudClient {
       }
       pages += 1;
       for (const item of data.items) {
-        if (isRecord(item)) items.push(item as T);
+        if (!isRecord(item)) continue;
+        scanned += 1;
+        const typed = item as T;
+        if (!options.keep || options.keep(typed)) items.push(typed);
       }
-      onProgress?.(items.length, pages);
+      onProgress?.(scanned, pages);
       if (typeof data.serverTime === 'number' && Number.isFinite(data.serverTime) && data.serverTime > serverTime) {
         serverTime = Math.trunc(data.serverTime);
       }

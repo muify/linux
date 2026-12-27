@@ -40,18 +40,29 @@ describe('cloud state helpers', () => {
 
   it('round-trips persisted state and rejects corrupt files', () => {
     const initial = defaultCloudState();
-    expect(initial).toMatchObject({ enabled: false, token: '', useForDownloads: false, baseUrl: 'https://muify.45-135-242-168.nip.io' });
+    expect(initial).toMatchObject({
+      enabled: false,
+      token: '',
+      useForDownloads: false,
+      includeUnavailableTracks: false,
+      baseUrl: 'https://muify.45-135-242-168.nip.io'
+    });
     const state = {
       ...initial,
       enabled: true,
       token: TOKEN,
       useForDownloads: true,
+      includeUnavailableTracks: true,
       lastSyncAt: 999,
       lastSummary: 'ok',
       lastError: '',
       stats: statsJson()
     };
     expect(sanitizeCloudState(state)).toEqual(state);
+    const legacy = { ...state } as Record<string, unknown>;
+    delete legacy.includeUnavailableTracks;
+    expect(sanitizeCloudState(legacy)).toMatchObject({ includeUnavailableTracks: false });
+    expect(sanitizeCloudState({ ...state, includeUnavailableTracks: 'yes' })).toMatchObject({ includeUnavailableTracks: false });
     expect(sanitizeCloudState({ ...state, version: 2 })).toBeNull();
     expect(sanitizeCloudState({ ...state, baseUrl: 'ftp://bad' })).toBeNull();
     expect(sanitizeCloudState('nope')).toBeNull();
@@ -97,6 +108,51 @@ describe('CloudClient', () => {
     expect(urls[0]).toBe(`${BASE}/v1/archive/artists?since=123&limit=500`);
     expect(urls[1]).toContain('cursor=abc%2F123');
     expect(urls[1]).toContain('since=123');
+  });
+
+  it('discards filtered manifest items while paging but reports scanned progress', async () => {
+    const fakeFetch = (async (url: string | URL | Request) => {
+      const href = String(url);
+      if (!href.includes('cursor=')) {
+        return new Response(
+          JSON.stringify({
+            items: [
+              { _id: 'keep-1', keep: true },
+              { _id: 'drop-1', keep: false }
+            ],
+            nextCursor: 'next-page',
+            serverTime: 555
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          items: [
+            { _id: 'drop-2', keep: false },
+            { _id: 'keep-2', keep: true }
+          ],
+          nextCursor: null,
+          serverTime: 556
+        }),
+        { status: 200 }
+      );
+    }) as typeof fetch;
+    const client = new CloudClient(BASE, TOKEN, fakeFetch);
+    const progress: Array<[number, number]> = [];
+    const page = await client.fetchManifest<{ _id?: string; keep?: boolean }>(
+      'tracks',
+      0,
+      (fetched, pages) => progress.push([fetched, pages]),
+      { keep: (item) => item.keep === true }
+    );
+    expect(page.items.map((item) => item._id)).toEqual(['keep-1', 'keep-2']);
+    expect(progress).toEqual([
+      [2, 1],
+      [4, 2]
+    ]);
+    expect(page.pages).toBe(2);
+    expect(page.serverTime).toBe(556);
   });
 
   it('maps auth, server and network errors to safe friendly messages', async () => {

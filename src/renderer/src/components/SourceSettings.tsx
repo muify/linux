@@ -84,6 +84,7 @@ export function CloudArchiveCard() {
     cloud,
     configureCloud,
     setCloudUseForDownloads,
+    setCloudIncludeUnavailableTracks,
     syncCloud,
     cancelCloudSync,
     disconnectCloud
@@ -257,6 +258,26 @@ export function CloudArchiveCard() {
             onChange={(event) => void setCloudUseForDownloads(event.target.checked)}
             disabled={!connected || connecting || disconnecting}
             aria-label="Use cloud for missing downloads"
+          />
+        </label>
+
+        <label className="switch-row">
+          <span className="switch-row__text">
+            <strong>Include unavailable archive tracks</strong>
+            <span>
+              Off by default so your library stays fast: only archive tracks with audio are linked. Turn this on only if you
+              need the full metadata catalog — it can add tens of thousands of non-playable placeholder tracks and requires a
+              full resync.
+            </span>
+          </span>
+          <input
+            type="checkbox"
+            role="switch"
+            className="switch"
+            checked={cloud.includeUnavailableTracks}
+            onChange={(event) => void setCloudIncludeUnavailableTracks(event.target.checked)}
+            disabled={!connected || busy}
+            aria-label="Include unavailable archive tracks"
           />
         </label>
 

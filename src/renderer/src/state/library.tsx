@@ -118,6 +118,7 @@ interface LibraryContextValue {
   setAutoCheckUpdates: (enabled: boolean) => Promise<boolean>;
   configureCloud: (input: CloudConfigureInput) => Promise<FormActionResult>;
   setCloudUseForDownloads: (value: boolean) => Promise<boolean>;
+  setCloudIncludeUnavailableTracks: (value: boolean) => Promise<boolean>;
   syncCloud: () => Promise<boolean>;
   cancelCloudSync: () => Promise<boolean>;
   disconnectCloud: () => Promise<boolean>;
@@ -651,6 +652,26 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
     [toast]
   );
 
+  const setCloudIncludeUnavailableTracks = useCallback(
+    async (value: boolean): Promise<boolean> => {
+      try {
+        const status = await window.muify.cloudSetIncludeUnavailableTracks(value);
+        setCloud(status);
+        toast(
+          value
+            ? 'Unavailable archive tracks will be merged on the next full sync.'
+            : 'Only archive tracks with audio will be linked from now on.',
+          'info'
+        );
+        return true;
+      } catch (error) {
+        toast(cleanErrorMessage(error, 'That setting could not be saved.'), 'error');
+        return false;
+      }
+    },
+    [toast]
+  );
+
   const syncCloud = useCallback(async (): Promise<boolean> => {
     try {
       const result = await window.muify.cloudSync();
@@ -932,6 +953,7 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
       setAutoCheckUpdates,
       configureCloud,
       setCloudUseForDownloads,
+      setCloudIncludeUnavailableTracks,
       syncCloud,
       cancelCloudSync,
       disconnectCloud,
@@ -999,6 +1021,7 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
       setAutoCheckUpdates,
       configureCloud,
       setCloudUseForDownloads,
+      setCloudIncludeUnavailableTracks,
       syncCloud,
       cancelCloudSync,
       disconnectCloud,

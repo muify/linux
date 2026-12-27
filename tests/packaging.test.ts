@@ -11,12 +11,12 @@ const readmeSource = readFileSync(path.join(root, 'README.md'), 'utf8');
 const lock = JSON.parse(readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
 
 describe('Linux desktop integration', () => {
-  it('keeps the release and app version in sync for 1.0.2', () => {
-    expect(pkg.version).toBe('1.0.2');
-    expect(lock.version).toBe('1.0.2');
-    expect(lock.packages[''].version).toBe('1.0.2');
-    expect(typesSource).toContain("APP_VERSION = '1.0.2'");
-    expect(readmeSource).toContain('Version **1.0.2**');
+  it('keeps the release and app version in sync for 1.0.3', () => {
+    expect(pkg.version).toBe('1.0.3');
+    expect(lock.version).toBe('1.0.3');
+    expect(lock.packages[''].version).toBe('1.0.3');
+    expect(typesSource).toContain("APP_VERSION = '1.0.3'");
+    expect(readmeSource).toContain('Version **1.0.3**');
   });
 
   it('uses one reverse-DNS identity for the Electron app ID, WM_CLASS and desktop file', () => {

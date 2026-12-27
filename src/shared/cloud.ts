@@ -15,6 +15,7 @@ export interface CloudState {
   /** Bearer token. Stored only in app-private cloud.json and never returned to the renderer. */
   token: string;
   useForDownloads: boolean;
+  includeUnavailableTracks: boolean;
   lastSyncAt: number | null;
   lastSummary: string;
   lastError: string;
@@ -36,6 +37,7 @@ export interface CloudStatus {
   hasToken: boolean;
   baseUrl: string;
   useForDownloads: boolean;
+  includeUnavailableTracks: boolean;
   lastSyncAt: number | null;
   lastSummary: string;
   lastError: string;
@@ -52,6 +54,7 @@ export interface CloudSyncResult {
   stats: CloudStats;
   tracksAdded?: number;
   tracksUpdated?: number;
+  tracksRemoved?: number;
 }
 
 export interface CloudDownloadResult {
@@ -79,6 +82,7 @@ export function defaultCloudState(): CloudState {
     baseUrl: DEFAULT_CLOUD_BASE_URL,
     token: '',
     useForDownloads: false,
+    includeUnavailableTracks: false,
     lastSyncAt: null,
     lastSummary: '',
     lastError: '',
@@ -139,6 +143,7 @@ export function sanitizeCloudState(raw: unknown): CloudState | null {
     baseUrl,
     token,
     useForDownloads: value.useForDownloads,
+    includeUnavailableTracks: value.includeUnavailableTracks === true,
     lastSyncAt,
     lastSummary: optionString(value.lastSummary, 500),
     lastError: optionString(value.lastError, 600),
@@ -152,6 +157,7 @@ export function cloudStatusFromState(state: CloudState, linkedTrackCount: number
     hasToken: state.token.length > 0,
     baseUrl: state.baseUrl,
     useForDownloads: state.useForDownloads,
+    includeUnavailableTracks: state.includeUnavailableTracks,
     lastSyncAt: state.lastSyncAt,
     lastSummary: state.lastSummary,
     lastError: state.lastError,

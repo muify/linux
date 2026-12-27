@@ -112,6 +112,7 @@ const CHANNELS = {
   mediaKey: 'media:key',
   cloudConfigure: 'cloud:configure',
   cloudSetUseForDownloads: 'cloud:set-use-for-downloads',
+  cloudSetIncludeUnavailableTracks: 'cloud:set-include-unavailable-tracks',
   cloudDisconnect: 'cloud:disconnect',
   cloudSync: 'cloud:sync',
   cloudCancelSync: 'cloud:cancel-sync',
@@ -1042,6 +1043,11 @@ function registerIpc(): void {
     return await cloudService.setUseForDownloads(rawValue);
   });
 
+  ipcMain.handle(CHANNELS.cloudSetIncludeUnavailableTracks, async (_event, rawValue: unknown) => {
+    if (typeof rawValue !== 'boolean') throw new ValidationError('The unavailable-tracks switch must be true or false.');
+    return await cloudService.setIncludeUnavailableTracks(rawValue);
+  });
+
   ipcMain.handle(CHANNELS.cloudDisconnect, async () => {
     return await cloudService.disconnect();
   });
@@ -1721,6 +1727,14 @@ async function initServices(): Promise<void> {
     downloadService.restore().catch((error) => logError('download restore failed', error)),
     torrentService.restore().catch((error) => logError('torrent restore failed', error))
   ]);
+  if (!cloudStore.get().includeUnavailableTracks) {
+    try {
+      const { removed } = await cloudService.pruneUnavailableTracks();
+      if (removed > 0) log(`removed ${removed} unavailable cloud placeholder tracks`);
+    } catch (error) {
+      logError('cloud placeholder cleanup failed:', error instanceof Error ? error.message : error);
+    }
+  }
   await historyService.syncSystemPlaylists().catch((error) => logError('system playlist sync failed', error));
   configureFeatureWatchers();
   log(`data directory: ${userData}`);

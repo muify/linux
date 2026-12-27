@@ -305,4 +305,93 @@ describe('mergeCloudArchive', () => {
     });
     expect(second.summary).toMatchObject({ tracksAdded: 0, tracksUpdated: 0, cloudTracks: 1 });
   });
+
+  it('skips metadata-only cloud tracks when unavailable archive sync is disabled', () => {
+    const queued = cloudTrack({
+      _id: 'tr-bbbbbbbbbbbbbbbb',
+      title: 'Queued Song',
+      isrc: null,
+      audio: { status: 'queued', available: false }
+    });
+    const result = mergeCloudArchive(makeLibrary([]), makePlaylists(), {
+      artists,
+      albums,
+      tracks: [cloudTrack(), queued],
+      now,
+      includeUnavailableTracks: false
+    });
+    expect(Object.keys(result.library.tracks)).toEqual([cloudTrackLocalId('tr-aaaaaaaaaaaaaaaa')]);
+    expect(result.summary).toMatchObject({ tracksAdded: 1, tracksRemoved: 0 });
+    expect(result.playlists.playlists.find((playlist) => playlist.id === CLOUD_ARCHIVE_PLAYLIST_ID)?.trackIds).toEqual([
+      cloudTrackLocalId('tr-aaaaaaaaaaaaaaaa')
+    ]);
+  });
+
+  it('prunes existing metadata-only cloud placeholders without touching available, local or imported tracks', () => {
+    const queued = cloudTrack({
+      _id: 'tr-bbbbbbbbbbbbbbbb',
+      title: 'Queued Song',
+      isrc: null,
+      audio: { status: 'queued', available: false }
+    });
+    const seeded = mergeCloudArchive(makeLibrary([]), makePlaylists(), {
+      artists,
+      albums,
+      tracks: [cloudTrack(), queued],
+      now
+    });
+    expect(Object.keys(seeded.library.tracks)).toHaveLength(2);
+    const importedWithCloudLink = {
+      ...makeTrack({
+        id: trackIdFor(8),
+        title: 'Imported Song',
+        artist: 'Imported Artist',
+        album: 'Imported Album',
+        albumArtist: 'Imported Artist',
+        path: '',
+        source: 'spotify'
+      }),
+      cloud: {
+        trackId: 'tr-dddddddddddddddd',
+        artistId: null,
+        albumId: null,
+        streamPath: null,
+        audioAvailable: false,
+        audioStatus: 'none',
+        provider: null,
+        license: null,
+        sourceUrl: null,
+        updatedAt: 1
+      }
+    };
+    const libraryWithImport: LibraryData = {
+      ...seeded.library,
+      tracks: { ...seeded.library.tracks, [importedWithCloudLink.id]: importedWithCloudLink }
+    };
+    const pruned = mergeCloudArchive(libraryWithImport, seeded.playlists, {
+      artists: [],
+      albums: [],
+      tracks: [],
+      now: now + 1,
+      includeUnavailableTracks: false
+    });
+    expect(Object.keys(pruned.library.tracks).sort()).toEqual(
+      [cloudTrackLocalId('tr-aaaaaaaaaaaaaaaa'), importedWithCloudLink.id].sort()
+    );
+    expect(pruned.summary.tracksRemoved).toBe(1);
+    expect(pruned.playlists.playlists.find((playlist) => playlist.id === CLOUD_ARCHIVE_PLAYLIST_ID)?.trackIds).toEqual([
+      cloudTrackLocalId('tr-aaaaaaaaaaaaaaaa'),
+      importedWithCloudLink.id
+    ]);
+    const again = mergeCloudArchive(pruned.library, pruned.playlists, {
+      artists: [],
+      albums: [],
+      tracks: [],
+      now: now + 2,
+      includeUnavailableTracks: false
+    });
+    expect(again.library).toBe(pruned.library);
+    expect(again.playlists).toBe(pruned.playlists);
+    expect(again.summary.tracksRemoved).toBe(0);
+  });
 });

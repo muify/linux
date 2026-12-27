@@ -115,6 +115,7 @@ export interface MuifyApi {
 
   cloudConfigure(input: CloudConfigureInput): Promise<CloudStatus>;
   cloudSetUseForDownloads(value: boolean): Promise<CloudStatus>;
+  cloudSetIncludeUnavailableTracks(value: boolean): Promise<CloudStatus>;
   cloudDisconnect(): Promise<CloudStatus>;
   cloudSync(): Promise<CloudSyncResult>;
   cloudCancelSync(): Promise<boolean>;
@@ -228,6 +229,7 @@ export const IPC = {
   mediaKey: 'media:key',
   cloudConfigure: 'cloud:configure',
   cloudSetUseForDownloads: 'cloud:set-use-for-downloads',
+  cloudSetIncludeUnavailableTracks: 'cloud:set-include-unavailable-tracks',
   cloudDisconnect: 'cloud:disconnect',
   cloudSync: 'cloud:sync',
   cloudCancelSync: 'cloud:cancel-sync',
