@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { coverIdForUrl } from '../../../shared/covers';
 import { HeartIcon, SparklesIcon } from './Icons';
 import { coverGradientStyle, cx } from '../utils';
 
@@ -7,6 +8,8 @@ export type CoverKind = 'track' | 'album' | 'artist' | 'playlist' | 'liked' | 'm
 export interface CoverArtProps {
   kind: CoverKind;
   coverId?: string | null;
+  /** Remote cover URL; converted to a cache id when no coverId is stored yet. */
+  coverUrl?: string | null;
   /** For playlists and mixes: up to four covers rendered as a 2x2 collage. */
   coverIds?: string[];
   seed?: string;
@@ -40,12 +43,14 @@ function CoverImage({ coverId, className }: { coverId: string; className?: strin
 export function CoverArt({
   kind,
   coverId = null,
+  coverUrl,
   coverIds,
   seed,
   alt = '',
   className,
   rounded = 'square'
 }: CoverArtProps) {
+  const resolvedCoverId = coverId ?? (coverUrl ? coverIdForUrl(coverUrl) : null);
   const circular = kind === 'artist' || rounded === 'circle';
   const rootClass = cx('cover-art', circular && 'cover-art--circle', className);
 
@@ -73,7 +78,7 @@ export function CoverArt({
     );
   }
 
-  const singleCover = uniqueCovers[0] ?? coverId;
+  const singleCover = uniqueCovers[0] ?? resolvedCoverId;
   if (singleCover) {
     return (
       <span className={rootClass} role={alt ? 'img' : undefined} aria-label={alt || undefined} aria-hidden={alt ? undefined : true}>

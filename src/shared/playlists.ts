@@ -1,11 +1,14 @@
-import type { Playlist, PlaylistsData } from './types';
+import type { Playlist, PlaylistsData, Track } from './types';
 
 /** Pure playlist + Liked Songs mutations. All functions return new objects. */
 
 export const MAX_PLAYLIST_NAME = 100;
 export const MAX_PLAYLIST_DESCRIPTION = 300;
 export const MAX_PLAYLISTS = 500;
-export const MAX_PLAYLIST_TRACKS = 20000;
+export const MAX_PLAYLIST_TRACKS = 100000;
+export const MAX_PINNED_PLAYLISTS = 4;
+
+export type PlaylistSortMode = 'title' | 'artist' | 'album' | 'added' | 'duration';
 
 const PLAYLIST_ID_RE = /^[A-Za-z0-9_-]{6,64}$/;
 
@@ -205,4 +208,79 @@ export function nextPlaylistName(data: PlaylistsData): string {
     if (!names.has(candidate.toLowerCase())) return candidate;
   }
   return `My Playlist ${Date.now()}`;
+}
+
+export function setPlaylistPinned(
+  data: PlaylistsData,
+  id: string,
+  pinned: boolean,
+  now: number = Date.now()
+): PlaylistsData {
+  const existing = data.playlists.find((playlist) => playlist.id === id);
+  if (!existing) return data;
+  if (Boolean(existing.pinned) === pinned) return data;
+  if (pinned) {
+    const pinnedCount = data.playlists.filter((playlist) => playlist.pinned && playlist.id !== id).length;
+    if (pinnedCount >= MAX_PINNED_PLAYLISTS) {
+      throw new Error(`You can pin up to ${MAX_PINNED_PLAYLISTS} items. Unpin one first.`);
+    }
+  }
+  return {
+    ...data,
+    playlists: data.playlists.map((playlist) => {
+      if (playlist.id !== id) return playlist;
+      if (pinned) return { ...playlist, pinned: true, updatedAt: now };
+      const { pinned: _removed, ...rest } = playlist;
+      return { ...rest, updatedAt: now };
+    })
+  };
+}
+
+/** Sort a playlist's known tracks; unknown ids stay in their original order at the end. */
+export function sortPlaylistTracks(
+  data: PlaylistsData,
+  id: string,
+  mode: PlaylistSortMode,
+  tracksById: Record<string, Track>,
+  now: number = Date.now()
+): PlaylistsData {
+  const existing = data.playlists.find((playlist) => playlist.id === id);
+  if (!existing) return data;
+  const known: Track[] = [];
+  const missing: string[] = [];
+  for (const trackId of existing.trackIds) {
+    const track = tracksById[trackId];
+    if (track) known.push(track);
+    else missing.push(trackId);
+  }
+  const compareText = (a: string, b: string): number => a.localeCompare(b, 'en', { sensitivity: 'base' });
+  known.sort((a, b) => {
+    let result = 0;
+    switch (mode) {
+      case 'title':
+        result = compareText(a.title, b.title);
+        break;
+      case 'artist':
+        result = compareText(a.artist, b.artist) || compareText(a.album, b.album);
+        break;
+      case 'album':
+        result = compareText(a.album, b.album) || (a.discNumber ?? 1) - (b.discNumber ?? 1) || (a.trackNumber ?? 0) - (b.trackNumber ?? 0);
+        break;
+      case 'added':
+        result = b.addedAt - a.addedAt;
+        break;
+      case 'duration':
+        result = a.durationMs - b.durationMs;
+        break;
+    }
+    return result || compareText(a.title, b.title) || a.id.localeCompare(b.id);
+  });
+  const trackIds = [...known.map((track) => track.id), ...missing];
+  if (trackIds.every((trackId, index) => trackId === existing.trackIds[index])) return data;
+  return {
+    ...data,
+    playlists: data.playlists.map((playlist) =>
+      playlist.id === id ? { ...playlist, trackIds, updatedAt: now } : playlist
+    )
+  };
 }

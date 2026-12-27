@@ -23,7 +23,7 @@ export function TopBar() {
     setSearchQuery,
     focusSearchSignal
   } = useNavigation();
-  const { addFolders, isAddingFolder } = useLibrary();
+  const { addFolders, isAddingFolder, addRecentSearch } = useLibrary();
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -95,6 +95,9 @@ export function TopBar() {
               event.stopPropagation();
               if (searchQuery.length > 0) setSearchQuery('');
               else event.currentTarget.blur();
+            } else if (event.key === 'Enter') {
+              const q = searchQuery.trim();
+              if (q.length >= 2) void addRecentSearch(q);
             }
           }}
           placeholder="What do you want to play?"

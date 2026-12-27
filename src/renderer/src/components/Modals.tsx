@@ -16,6 +16,7 @@ import { useToast } from '../state/toast';
 import { useUI } from '../state/ui';
 import { CoverArt } from './CoverArt';
 import { CheckIcon, FolderIcon, PlusIcon, SearchIcon, TrashIcon } from './Icons';
+import { DirectUrlModal, LegalSourcesModal, TorrentsModal, TrackInfoModal } from './AcquisitionModals';
 import { Modal } from './Modal';
 import { cx } from '../utils';
 
@@ -35,6 +36,22 @@ export function ModalHost() {
       return <AddTracksModal playlistId={modal.playlistId} onClose={closeModal} />;
     case 'removeFolder':
       return <RemoveFolderModal folderPath={modal.folderPath} onClose={closeModal} />;
+    case 'directUrl':
+      return (
+        <DirectUrlModal
+          attachTrackId={modal.attachTrackId}
+          initialTitle={modal.title}
+          initialArtist={modal.artist}
+          initialAlbum={modal.album}
+          onClose={closeModal}
+        />
+      );
+    case 'legalSources':
+      return <LegalSourcesModal trackId={modal.trackId} onClose={closeModal} />;
+    case 'torrents':
+      return <TorrentsModal initialQuery={modal.query} onClose={closeModal} />;
+    case 'trackInfo':
+      return <TrackInfoModal trackId={modal.trackId} onClose={closeModal} />;
     default:
       return null;
   }

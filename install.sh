@@ -4,7 +4,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/muify/linux/main/install.sh | bash
 #
 # Options (environment variables):
-#   MUIFY_VERSION=v1.0.0        Install a specific release tag (default: latest)
+#   MUIFY_VERSION=v1.0.1        Install a specific release tag (default: latest)
 #   MUIFY_INSTALL_DIR=~/.local/bin   Where to put the `muify` executable
 #   MUIFY_NO_DESKTOP=1          Skip the .desktop entry and icon
 #
@@ -18,7 +18,9 @@ VERSION="${MUIFY_VERSION:-latest}"
 BIN_DIR="${MUIFY_INSTALL_DIR:-$HOME/.local/bin}"
 DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 APP_DIR="$DATA_HOME/applications"
-ICON_DIR="$DATA_HOME/icons/hicolor/512x512/apps"
+ICON_ROOT="$DATA_HOME/icons/hicolor"
+DESKTOP_ID="com.muify.linux"
+DESKTOP_FILE="$APP_DIR/${DESKTOP_ID}.desktop"
 
 say() { printf '\033[1;32m==>\033[0m %s\n' "$*"; }
 die() { printf '\033[1;31merror:\033[0m %s\n' "$*" >&2; exit 1; }
@@ -100,15 +102,54 @@ fi
 say "Installed ${TAG} to ${BIN_DIR}/muify"
 
 if [[ "${MUIFY_NO_DESKTOP:-0}" != "1" ]]; then
-  mkdir -p "$APP_DIR" "$ICON_DIR"
-  ICON_URL="https://raw.githubusercontent.com/${REPO}/main/build/icons/muify-icon-512.png"
-  if curl -fsSL --retry 4 --retry-all-errors --retry-delay 2 --connect-timeout 15 -o "$ICON_DIR/muify.png" "$ICON_URL" 2>/dev/null; then
-    # Quote the executable path per the Desktop Entry specification.
-    EXEC_PATH="${BIN_DIR//\\/\\\\}"
-    EXEC_PATH="${EXEC_PATH//\"/\\\"}"
-    EXEC_PATH="${EXEC_PATH//\$/\\\$}"
-    EXEC_PATH="${EXEC_PATH//\`/\\\`}"
-    cat > "$APP_DIR/muify.desktop" <<EOF
+  mkdir -p "$APP_DIR" "$ICON_ROOT/scalable/apps"
+  installed_sizes=0
+  for size in 16 24 32 48 64 128 192 256 512; do
+    size_dir="$ICON_ROOT/${size}x${size}/apps"
+    mkdir -p "$size_dir"
+    downloaded=0
+    for ref in "$TAG" "main"; do
+      if curl -fsSL --retry 4 --retry-all-errors --retry-delay 2 --connect-timeout 15 \
+        -o "$size_dir/muify.png" "https://raw.githubusercontent.com/${REPO}/${ref}/build/icons/muify-icon-${size}.png" 2>/dev/null \
+        && [[ -s "$size_dir/muify.png" ]]; then
+        downloaded=1
+        break
+      fi
+      rm -f "$size_dir/muify.png"
+    done
+    if [[ "$downloaded" == "1" ]]; then
+      installed_sizes=$((installed_sizes + 1))
+    fi
+  done
+
+  # Always install the vector icon: the desktop entry must exist even if the
+  # raster icon downloads fail, and the launcher then still has a valid icon.
+  cat > "$ICON_ROOT/scalable/apps/muify.svg" <<'SVG'
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#31E273"/>
+      <stop offset="0.55" stop-color="#1ED760"/>
+      <stop offset="1" stop-color="#10AD4E"/>
+    </linearGradient>
+  </defs>
+  <rect x="20" y="20" width="472" height="472" rx="116" fill="url(#g)"/>
+  <path fill="#050505" transform="translate(80 72) scale(16)" d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/>
+</svg>
+SVG
+
+  # v1.0.0 installed an entry named muify.desktop with the wrong WM class.
+  # Remove that legacy entry when it is ours, then write the matching identity.
+  if [[ -f "$APP_DIR/muify.desktop" ]] && grep -q '^Name=Muify$' "$APP_DIR/muify.desktop" 2>/dev/null; then
+    rm -f "$APP_DIR/muify.desktop"
+  fi
+
+  # Quote the executable path per the Desktop Entry specification.
+  EXEC_PATH="${BIN_DIR//\\/\\\\}"
+  EXEC_PATH="${EXEC_PATH//\"/\\\"}"
+  EXEC_PATH="${EXEC_PATH//\$/\\\$}"
+  EXEC_PATH="${EXEC_PATH//\`/\\\`}"
+  cat > "$DESKTOP_FILE" <<EOF
 [Desktop Entry]
 Type=Application
 Name=Muify
@@ -120,13 +161,15 @@ Terminal=false
 Categories=AudioVideo;Audio;Player;
 Keywords=music;player;audio;local;offline;playlist;library;
 StartupNotify=true
-StartupWMClass=Muify
+StartupWMClass=com.muify.linux
 EOF
-    update-desktop-database "$APP_DIR" >/dev/null 2>&1 || true
-    gtk-update-icon-cache -q -t "$DATA_HOME/icons/hicolor" >/dev/null 2>&1 || true
-    say "Added the Muify desktop entry and icon."
+  chmod 644 "$DESKTOP_FILE"
+  update-desktop-database "$APP_DIR" >/dev/null 2>&1 || true
+  gtk-update-icon-cache -f -t "$ICON_ROOT" >/dev/null 2>&1 || true
+  if [[ "$installed_sizes" -gt 0 ]]; then
+    say "Added the Muify desktop entry and icons."
   else
-    say "Warning: could not download the icon; skipping desktop entry."
+    say "Added the Muify desktop entry with the built-in vector icon."
   fi
 fi
 

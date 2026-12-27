@@ -1,12 +1,17 @@
-import { useEffect, useMemo, useState } from 'react';
-import { resolveTracks, songCountLabel } from '../../../shared/library';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { albumIdFor, formatDuration, resolveTracks, songCountLabel } from '../../../shared/library';
 import { searchLibrary } from '../../../shared/search';
 import type { Album, Artist, Playlist, Track } from '../../../shared/types';
+import type { ArchiveSearchItem } from '../../../shared/archive';
+import type { CatalogAlbum, CatalogArtist, CatalogSearchResult, CatalogTrackHit } from '../../../shared/catalog';
 import { SectionHeader } from '../components/Cards';
 import { CoverArt } from '../components/CoverArt';
 import { EmptyState } from '../components/EmptyState';
 import {
   AlbumIcon,
+  CloseIcon,
+  DownloadIcon,
+  ExternalLinkIcon,
   FolderPlusIcon,
   HeartIcon,
   LibraryIcon,
@@ -24,10 +29,12 @@ import { TrackList } from '../components/TrackList';
 import { useLibrary } from '../state/library';
 import { useNavigation } from '../state/navigation';
 import { usePlayer } from '../state/player';
+import { useToast } from '../state/toast';
 import { useUI } from '../state/ui';
-import { cx } from '../utils';
+import { cleanErrorMessage, cx, safeWebLink } from '../utils';
 
 type BrowseKind = 'all' | 'artists' | 'albums' | 'playlists';
+type ResultFilter = 'all' | 'songs' | 'artists' | 'albums' | 'playlists';
 
 interface BrowseState {
   kind: BrowseKind;
@@ -53,6 +60,30 @@ function tileStyle(index: number): { background: string } {
   return { background: `linear-gradient(135deg, ${from} 0%, ${to} 100%)` };
 }
 
+const FILTERS: Array<{ id: ResultFilter; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'songs', label: 'Songs' },
+  { id: 'artists', label: 'Artists' },
+  { id: 'albums', label: 'Albums' },
+  { id: 'playlists', label: 'Playlists' }
+];
+
+interface RemoteState {
+  loading: boolean;
+  catalog: CatalogSearchResult | null;
+  archive: ArchiveSearchItem[];
+  catalogError: string | null;
+  archiveError: string | null;
+}
+
+const EMPTY_REMOTE: RemoteState = {
+  loading: false,
+  catalog: null,
+  archive: [],
+  catalogError: null,
+  archiveError: null
+};
+
 export function SearchScreen() {
   const { searchQuery, setSearchQuery, navigate, openSearch } = useNavigation();
   const {
@@ -68,15 +99,29 @@ export function SearchScreen() {
     coverIdsForPlaylist,
     stats,
     addFolders,
-    isAddingFolder
+    isAddingFolder,
+    history,
+    addRecentSearch,
+    removeRecentSearch,
+    clearRecentSearches,
+    isTrackPlayable,
+    smartDownload,
+    materializeCatalogTrack,
+    ensureCatalogAlbum,
+    ensureCatalogArtist
   } = useLibrary();
   const { state, currentTrack, playTrack, playContext, togglePlay } = usePlayer();
   const { openContextMenuAtElement } = useUI();
+  const { toast } = useToast();
   const trackMenu = useTrackMenu();
   const albumMenu = useAlbumMenu();
   const artistMenu = useArtistMenu();
   const playlistMenu = usePlaylistMenu();
   const [browse, setBrowse] = useState<BrowseState | null>(null);
+  const [filter, setFilter] = useState<ResultFilter>('all');
+  const [remote, setRemote] = useState<RemoteState>(EMPTY_REMOTE);
+  const [busyRemoteKey, setBusyRemoteKey] = useState<string | null>(null);
+  const remoteSeq = useRef(0);
 
   const query = searchQuery.trim();
   const results = useMemo(
@@ -86,13 +131,56 @@ export function SearchScreen() {
   const recent = state.recentlyPlayed[0] ?? null;
 
   useEffect(() => {
+    if (query.length === 0) setFilter('all');
     if (query.length > 0 && browse !== null) setBrowse(null);
   }, [query, browse]);
+
+  useEffect(() => {
+    const q = searchQuery.trim();
+    remoteSeq.current += 1;
+    const seq = remoteSeq.current;
+    if (q.length < 2) {
+      setRemote(EMPTY_REMOTE);
+      return;
+    }
+    setRemote((current) => ({ ...current, loading: true, catalogError: null, archiveError: null }));
+    const timer = window.setTimeout(async () => {
+      const [catalogResult, archiveResult] = await Promise.allSettled([
+        window.muify.searchCatalog(q),
+        window.muify.searchArchive(q, { rows: 8, page: 1 })
+      ]);
+      if (seq !== remoteSeq.current) return;
+      setRemote({
+        loading: false,
+        catalog: catalogResult.status === 'fulfilled' ? catalogResult.value : null,
+        archive: archiveResult.status === 'fulfilled' ? archiveResult.value : [],
+        catalogError:
+          catalogResult.status === 'rejected'
+            ? cleanErrorMessage(catalogResult.reason, 'The online catalogue could not be reached.')
+            : null,
+        archiveError:
+          archiveResult.status === 'rejected'
+            ? cleanErrorMessage(archiveResult.reason, 'Internet Archive could not be reached.')
+            : null
+      });
+    }, 220);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [searchQuery]);
 
   const handleClear = () => {
     setSearchQuery('');
     setBrowse(null);
+    setFilter('all');
     openSearch({ focus: true });
+  };
+
+  const runRecent = (value: string) => {
+    setSearchQuery(value);
+    setFilter('all');
+    openSearch({ query: value, focus: true });
+    void addRecentSearch(value);
   };
 
   if (stats.trackCount === 0) {
@@ -122,6 +210,14 @@ export function SearchScreen() {
   }
 
   const activeBrowse = query.length === 0 ? browse : null;
+  const activateTrack = (track: Track, listIds: string[]) => {
+    if (currentTrack?.id === track.id) {
+      togglePlay();
+      return;
+    }
+    if (isTrackPlayable(track)) playTrack(track.id, { listIds });
+    else void smartDownload(track.id);
+  };
 
   const renderTopResult = () => {
     const top = results.top;
@@ -142,12 +238,9 @@ export function SearchScreen() {
       const isThis = currentTrack?.id === track.id;
       title = track.title;
       subtitle = `Song • ${track.artist}`;
-      cover = <CoverArt kind="track" coverId={track.coverId} seed={track.album} alt={`${track.title} cover`} />;
-      onOpen = () => playTrack(track.id, { listIds });
-      onPlay = () => {
-        if (isThis) togglePlay();
-        else playTrack(track.id, { listIds });
-      };
+      cover = <CoverArt kind="track" coverId={track.coverId} coverUrl={track.coverUrl} seed={track.album} alt={`${track.title} cover`} />;
+      onOpen = () => activateTrack(track, listIds);
+      onPlay = () => activateTrack(track, listIds);
       playing = isThis && state.isPlaying;
       onMore = (button) => trackMenu.openTrackMenuFromButton(button, track, { listIds });
       onContextMenu = (event) => trackMenu.openTrackMenuAt(event, track, { listIds });
@@ -160,8 +253,14 @@ export function SearchScreen() {
       cover = <CoverArt kind="album" coverId={album.coverId} seed={album.id} alt={`${album.title} cover`} />;
       onOpen = () => navigate({ name: 'album', id: album.id });
       onPlay = () => {
+        const playable = album.trackIds.filter((id) => tracksById[id] && isTrackPlayable(tracksById[id]));
+        if (playable.length === 0) {
+          const missing = album.trackIds.filter((id) => tracksById[id] && !isTrackPlayable(tracksById[id]));
+          if (missing.length > 0) navigate({ name: 'album', id: album.id });
+          return;
+        }
         if (active) togglePlay();
-        else playContext(album.trackIds, { recent: { type: 'album', id: album.id } });
+        else playContext(playable, { recent: { type: 'album', id: album.id } });
       };
       playing = active && state.isPlaying;
       onMore = (button) => albumMenu.openFromButton(button, album);
@@ -175,8 +274,13 @@ export function SearchScreen() {
       cover = <CoverArt kind="artist" coverId={artist.coverId} seed={artist.id} alt={`${artist.name}`} />;
       onOpen = () => navigate({ name: 'artist', id: artist.id });
       onPlay = () => {
+        const playable = artist.trackIds.filter((id) => tracksById[id] && isTrackPlayable(tracksById[id]));
+        if (playable.length === 0) {
+          navigate({ name: 'artist', id: artist.id });
+          return;
+        }
         if (active) togglePlay();
-        else playContext(artist.trackIds, { recent: { type: 'artist', id: artist.id } });
+        else playContext(playable, { recent: { type: 'artist', id: artist.id } });
       };
       playing = active && state.isPlaying;
       onMore = (button) => artistMenu.openFromButton(button, artist);
@@ -185,6 +289,7 @@ export function SearchScreen() {
     } else {
       const playlist: Playlist = top.playlist;
       const ids = resolveTracks(playlist.trackIds, tracksById).map((track) => track.id);
+      const playable = ids.filter((id) => tracksById[id] && isTrackPlayable(tracksById[id]));
       const active = recent?.type === 'playlist' && recent.id === playlist.id && Boolean(currentTrack && ids.includes(currentTrack.id));
       title = playlist.name;
       subtitle = `Playlist • ${songCountLabel(ids.length)}`;
@@ -198,9 +303,12 @@ export function SearchScreen() {
       );
       onOpen = () => navigate({ name: 'playlist', id: playlist.id });
       onPlay = () => {
-        if (ids.length === 0) return;
+        if (playable.length === 0) {
+          navigate({ name: 'playlist', id: playlist.id });
+          return;
+        }
         if (active) togglePlay();
-        else playContext(ids, { recent: { type: 'playlist', id: playlist.id } });
+        else playContext(playable, { recent: { type: 'playlist', id: playlist.id } });
       };
       playing = active && state.isPlaying;
       onMore = (button) => playlistMenu.openFromButton(button, playlist.id);
@@ -216,7 +324,7 @@ export function SearchScreen() {
             className="top-card__art-btn"
             onClick={onOpen}
             tabIndex={-1}
-            aria-label={top.type === 'track' ? `Play ${title}` : `Open ${title}`}
+            aria-label={top.type === 'track' ? `${isTrackPlayable((top as { track: Track }).track) ? 'Play' : 'Download'} ${title}` : `Open ${title}`}
           >
             {cover}
           </button>
@@ -325,138 +433,300 @@ export function SearchScreen() {
     );
   };
 
-  // Genres available as search shortcuts, plus the core browse categories.
-  const categoryTiles: Array<{ key: string; label: string; icon: React.ReactNode; colorIndex: number; onClick: () => void }> = [];
-  let tileColor = 0;
-  if (likedCount > 0) {
-    categoryTiles.push({
-      key: 'liked',
-      label: 'Liked Songs',
-      icon: <HeartIcon size={44} filled />,
-      colorIndex: tileColor++,
-      onClick: () => navigate({ name: 'liked' })
-    });
-  }
-  categoryTiles.push(
-    {
-      key: 'all',
-      label: 'All songs',
-      icon: <MusicNoteIcon size={44} />,
-      colorIndex: tileColor++,
-      onClick: () => setBrowse({ kind: 'all', title: 'All songs', colorIndex: 0 })
-    },
-    {
-      key: 'artists',
-      label: 'Artists',
-      icon: <MicIcon size={44} />,
-      colorIndex: tileColor++,
-      onClick: () => setBrowse({ kind: 'artists', title: 'Artists', colorIndex: 1 })
-    },
-    {
-      key: 'albums',
-      label: 'Albums',
-      icon: <AlbumIcon size={44} />,
-      colorIndex: tileColor++,
-      onClick: () => setBrowse({ kind: 'albums', title: 'Albums', colorIndex: 2 })
-    },
-    {
-      key: 'playlists',
-      label: 'Playlists',
-      icon: <LibraryIcon size={44} />,
-      colorIndex: tileColor++,
-      onClick: () => setBrowse({ kind: 'playlists', title: 'Playlists', colorIndex: 3 })
+  const addCatalogTrack = async (hit: CatalogTrackHit, key: string) => {
+    if (busyRemoteKey) return;
+    setBusyRemoteKey(key);
+    try {
+      await materializeCatalogTrack(hit);
+      toast(`Added “${hit.track.title}” to your library as a metadata-only track.`, 'success');
+    } catch (reason) {
+      toast(cleanErrorMessage(reason, 'That catalogue track could not be added.'), 'error');
+    } finally {
+      setBusyRemoteKey(null);
     }
-  );
-  for (const genre of genres.slice(0, 8)) {
-    const index = tileColor++;
-    categoryTiles.push({
-      key: `genre-${genre.name}`,
-      label: genre.name,
-      icon: <SparklesIcon size={44} />,
-      colorIndex: index,
-      onClick: () => setSearchQuery(genre.name)
-    });
-  }
+  };
 
-  const hasNoResults =
-    query.length > 0 &&
-    results.songs.length === 0 &&
-    results.albums.length === 0 &&
-    results.artists.length === 0 &&
-    results.playlists.length === 0;
+  const openCatalogAlbum = async (album: CatalogAlbum, key: string) => {
+    if (busyRemoteKey) return;
+    setBusyRemoteKey(key);
+    try {
+      const albumId = await ensureCatalogAlbum(album);
+      if (!albumId) return;
+      toast(`Opened “${album.title}” with its complete tracklist.`, 'success');
+      navigate({ name: 'album', id: albumId });
+    } catch (reason) {
+      toast(cleanErrorMessage(reason, 'That catalogue album could not be loaded.'), 'error');
+    } finally {
+      setBusyRemoteKey(null);
+    }
+  };
 
-  return (
-    <div className="screen search-screen">
-      {query.length > 0 ? (
-        hasNoResults ? (
-          <EmptyState
-            icon={<SearchIcon size={28} />}
-            title={`No results for “${query}”`}
-            description="Check the spelling, or try searching for a song, album, artist, playlist or genre in your library."
-            actions={
-              <button type="button" className="btn btn--outline btn--lg" onClick={handleClear}>
-                Clear search
+  const openCatalogArtist = async (artist: CatalogArtist, key: string) => {
+    if (busyRemoteKey) return;
+    setBusyRemoteKey(key);
+    try {
+      const artistId = await ensureCatalogArtist(artist);
+      if (!artistId) return;
+      navigate({ name: 'artist', id: artistId });
+    } catch (reason) {
+      toast(cleanErrorMessage(reason, 'That catalogue artist could not be loaded.'), 'error');
+    } finally {
+      setBusyRemoteKey(null);
+    }
+  };
+
+  const renderRemote = () => {
+    if (query.length < 2) return null;
+    const catalog = remote.catalog;
+    const showCatalogSongs = filter === 'all' || filter === 'songs';
+    const showCatalogAlbums = filter === 'all' || filter === 'albums';
+    const showCatalogArtists = filter === 'all' || filter === 'artists';
+    const showArchive = filter === 'all' || filter === 'songs' || filter === 'albums';
+    const hasCatalog =
+      catalog && (showCatalogSongs ? catalog.tracks.length > 0 : false || (showCatalogAlbums && catalog.albums.length > 0) || (showCatalogArtists && catalog.artists.length > 0));
+    const hasAnything = Boolean(hasCatalog || (catalog && (catalog.tracks.length || catalog.albums.length || catalog.artists.length)) || remote.archive.length > 0 || remote.loading || remote.catalogError || remote.archiveError);
+    if (!hasAnything) return null;
+    return (
+      <div className="remote-results">
+        {(remote.loading || remote.catalogError || (catalog && (showCatalogSongs || showCatalogAlbums || showCatalogArtists))) ? (
+          <section className="home-section" aria-label="From the catalogue">
+            <SectionHeader title="From the catalogue" />
+            {remote.loading && !catalog ? (
+              <div className="source-loading" role="status">
+                <span className="spinner" aria-hidden="true" /> Searching online music catalogues…
+              </div>
+            ) : remote.catalogError ? (
+              <p className="settings-note settings-note--warn">{remote.catalogError}</p>
+            ) : catalog ? (
+              <div className="remote-list">
+                {showCatalogSongs && catalog.tracks.length > 0 ? (
+                  <ul className="remote-rows" aria-label="Catalogue songs">
+                    {catalog.tracks.slice(0, filter === 'songs' ? 15 : 5).map((hit, index) => {
+                      const key = `cat-track-${hit.providerId}-${index}`;
+                      return (
+                        <li key={key} className="remote-row">
+                          <span className="remote-row__icon" aria-hidden="true">
+                            <MusicNoteIcon size={18} />
+                          </span>
+                          <span className="remote-row__text">
+                            <strong>{hit.track.title}</strong>
+                            <span>
+                              {hit.track.artists.join(', ') || hit.albumArtist}
+                              {hit.albumTitle ? ` · ${hit.albumTitle}` : ''}
+                              {hit.track.durationMs > 0 ? ` · ${formatDuration(hit.track.durationMs)}` : ''} · {hit.providerId}
+                            </span>
+                          </span>
+                          <button
+                            type="button"
+                            className="btn btn--outline btn--sm"
+                            disabled={busyRemoteKey !== null}
+                            onClick={() => void addCatalogTrack(hit, key)}
+                          >
+                            <DownloadIcon size={14} />
+                            {busyRemoteKey === key ? 'Adding…' : 'Add'}
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : null}
+                {showCatalogAlbums && catalog.albums.length > 0 ? (
+                  <ul className="remote-rows" aria-label="Catalogue albums">
+                    {catalog.albums.slice(0, filter === 'albums' ? 12 : 4).map((album, index) => {
+                      const key = `cat-album-${album.providerId}-${index}`;
+                      return (
+                        <li key={key} className="remote-row">
+                          <CoverArt kind="album" coverUrl={album.coverUrl ?? null} seed={album.title} className="remote-row__art" alt="" />
+                          <span className="remote-row__text">
+                            <strong>{album.title}</strong>
+                            <span>
+                              Album · {album.artistName}
+                              {album.year ? ` · ${album.year}` : ''}
+                              {album.trackCount ? ` · ${album.trackCount} tracks` : ''}
+                            </span>
+                          </span>
+                          <button
+                            type="button"
+                            className="btn btn--outline btn--sm"
+                            disabled={busyRemoteKey !== null}
+                            onClick={() => void openCatalogAlbum(album, key)}
+                          >
+                            <AlbumIcon size={14} />
+                            {busyRemoteKey === key ? 'Loading…' : 'Open'}
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : null}
+                {showCatalogArtists && catalog.artists.length > 0 ? (
+                  <ul className="remote-rows" aria-label="Catalogue artists">
+                    {catalog.artists.slice(0, filter === 'artists' ? 12 : 4).map((artist, index) => {
+                      const key = `cat-artist-${artist.providerId}-${index}`;
+                      return (
+                        <li key={key} className="remote-row">
+                          <CoverArt kind="artist" coverUrl={artist.imageUrl ?? null} seed={artist.name} className="remote-row__art remote-row__art--round" alt="" />
+                          <span className="remote-row__text">
+                            <strong>{artist.name}</strong>
+                            <span>Artist{artist.genres.length > 0 ? ` · ${artist.genres.slice(0, 3).join(', ')}` : ''}</span>
+                          </span>
+                          <button
+                            type="button"
+                            className="btn btn--outline btn--sm"
+                            disabled={busyRemoteKey !== null}
+                            onClick={() => void openCatalogArtist(artist, key)}
+                          >
+                            <MicIcon size={14} />
+                            Open
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : null}
+                {catalog.tracks.length === 0 && catalog.albums.length === 0 && catalog.artists.length === 0 ? (
+                  <p className="browse-empty">No catalogue matches for “{query}”.</p>
+                ) : null}
+              </div>
+            ) : null}
+          </section>
+        ) : null}
+
+        {showArchive ? (
+          <section className="home-section" aria-label="From the Internet Archive">
+            <SectionHeader
+              title="From the Internet Archive"
+              actionLabel="View all"
+              onAction={() => navigate({ name: 'archiveSearch', query })}
+            />
+            {remote.loading && remote.archive.length === 0 && !remote.archiveError ? (
+              <div className="source-loading" role="status">
+                <span className="spinner" aria-hidden="true" /> Searching Internet Archive releases…
+              </div>
+            ) : remote.archiveError ? (
+              <p className="settings-note settings-note--warn">{remote.archiveError}</p>
+            ) : remote.archive.length > 0 ? (
+              <ul className="remote-rows" aria-label="Internet Archive releases">
+                {remote.archive.map((item) => (
+                  <li key={item.identifier} className="remote-row">
+                    <CoverArt kind="album" coverUrl={item.coverUrl} seed={item.identifier} className="remote-row__art" alt="" />
+                    <span className="remote-row__text">
+                      <strong>{item.title}</strong>
+                      <span>
+                        {item.creator || 'Unknown creator'}
+                        {item.year ? ` · ${item.year}` : ''} · {item.licenseLabel}
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn--outline btn--sm"
+                      onClick={() => navigate({ name: 'archive', identifier: item.identifier })}
+                    >
+                      <ExternalLinkIcon size={14} />
+                      View release
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="browse-empty">No permissively licensed Internet Archive matches for “{query}”.</p>
+            )}
+          </section>
+        ) : null}
+      </div>
+    );
+  };
+
+  if (query.length === 0) {
+    // Genres available as search shortcuts, plus the core browse categories.
+    const categoryTiles: Array<{ key: string; label: string; icon: React.ReactNode; colorIndex: number; onClick: () => void }> = [];
+    let tileColor = 0;
+    if (likedCount > 0) {
+      categoryTiles.push({
+        key: 'liked',
+        label: 'Liked Songs',
+        icon: <HeartIcon size={44} filled />,
+        colorIndex: tileColor++,
+        onClick: () => navigate({ name: 'liked' })
+      });
+    }
+    categoryTiles.push(
+      {
+        key: 'all',
+        label: 'All songs',
+        icon: <MusicNoteIcon size={44} />,
+        colorIndex: tileColor++,
+        onClick: () => setBrowse({ kind: 'all', title: 'All songs', colorIndex: 0 })
+      },
+      {
+        key: 'artists',
+        label: 'Artists',
+        icon: <MicIcon size={44} />,
+        colorIndex: tileColor++,
+        onClick: () => setBrowse({ kind: 'artists', title: 'Artists', colorIndex: 1 })
+      },
+      {
+        key: 'albums',
+        label: 'Albums',
+        icon: <AlbumIcon size={44} />,
+        colorIndex: tileColor++,
+        onClick: () => setBrowse({ kind: 'albums', title: 'Albums', colorIndex: 2 })
+      },
+      {
+        key: 'playlists',
+        label: 'Playlists',
+        icon: <LibraryIcon size={44} />,
+        colorIndex: tileColor++,
+        onClick: () => setBrowse({ kind: 'playlists', title: 'Playlists', colorIndex: 3 })
+      }
+    );
+    for (const genre of genres.slice(0, 8)) {
+      const index = tileColor++;
+      categoryTiles.push({
+        key: `genre-${genre.name}`,
+        label: genre.name,
+        icon: <SparklesIcon size={44} />,
+        colorIndex: index,
+        onClick: () => setSearchQuery(genre.name)
+      });
+    }
+
+    if (activeBrowse) return <div className="screen search-screen">{renderBrowse(activeBrowse)}</div>;
+
+    return (
+      <div className="screen search-screen">
+        {history.recentSearches.length > 0 ? (
+          <section className="recent-searches" aria-label="Recent searches">
+            <div className="recent-searches__head">
+              <h2 className="block-title">Recent searches</h2>
+              <button type="button" className="btn btn--ghost btn--sm" onClick={() => void clearRecentSearches()}>
+                Clear all
               </button>
-            }
-          />
-        ) : (
-          <div className="search-results">
-            <div className={cx('search-results__top', results.songs.length === 0 && 'search-results__top--single')}>
-              <section aria-label="Top result">
-                <h2 className="block-title">Top result</h2>
-                {renderTopResult()}
-              </section>
-              {results.songs.length > 0 ? (
-                <section className="search-results__songs" aria-label="Songs">
-                  <h2 className="block-title">Songs</h2>
-                  <div className="search-songs-panel">
-                    <TrackListSlice songs={results.songs} />
-                  </div>
-                </section>
-              ) : null}
             </div>
-
-            {results.artists.length > 0 ? (
-              <section className="home-section" aria-label="Artists">
-                <SectionHeader title="Artists" />
-                <div className="card-grid">
-                  {results.artists.slice(0, 6).map((artist) => (
-                    <ArtistCard key={artist.id} artist={artist} />
-                  ))}
-                </div>
-              </section>
-            ) : null}
-
-            {results.albums.length > 0 ? (
-              <section className="home-section" aria-label="Albums">
-                <SectionHeader title="Albums" />
-                <div className="card-grid">
-                  {results.albums.slice(0, 6).map((album) => (
-                    <AlbumCard key={album.id} album={album} />
-                  ))}
-                </div>
-              </section>
-            ) : null}
-
-            {results.playlists.length > 0 ? (
-              <section className="home-section" aria-label="Playlists">
-                <SectionHeader title="Playlists" />
-                <div className="card-grid">
-                  {results.playlists.slice(0, 6).map((playlist) => (
-                    <PlaylistCard key={playlist.id} playlist={playlist} />
-                  ))}
-                </div>
-              </section>
-            ) : null}
-          </div>
-        )
-      ) : activeBrowse ? (
-        renderBrowse(activeBrowse)
-      ) : (
+            <div className="recent-search-chips">
+              {history.recentSearches.map((entry) => (
+                <span key={entry} className="recent-search-chip">
+                  <button type="button" className="recent-search-chip__main" onClick={() => runRecent(entry)}>
+                    <SearchIcon size={14} />
+                    {entry}
+                  </button>
+                  <button
+                    type="button"
+                    className="recent-search-chip__remove"
+                    onClick={() => void removeRecentSearch(entry)}
+                    aria-label={`Remove recent search ${entry}`}
+                  >
+                    <CloseIcon size={13} />
+                  </button>
+                </span>
+              ))}
+            </div>
+          </section>
+        ) : null}
         <div className="browse">
           <div className="browse__head">
             <h1 className="browse__title">Browse all</h1>
-            <p className="browse__sub">Jump into your library by songs, artists, albums, playlists and genres.</p>
+            <p className="browse__sub">Jump into your library by songs, artists, albums, playlists and genres — or type to search online catalogues.</p>
           </div>
           <div className="browse-grid">
             {categoryTiles.map((tile) => (
@@ -475,7 +745,156 @@ export function SearchScreen() {
             ))}
           </div>
         </div>
-      )}
+      </div>
+    );
+  }
+
+  const hasNoLocal =
+    results.songs.length === 0 &&
+    results.albums.length === 0 &&
+    results.artists.length === 0 &&
+    results.playlists.length === 0;
+  const localSongs = filter === 'songs' ? results.songs : results.songs.slice(0, 5);
+  const localArtists = filter === 'artists' ? results.artists : results.artists.slice(0, 6);
+  const localAlbums = filter === 'albums' ? results.albums : results.albums.slice(0, 6);
+  const localPlaylists = filter === 'playlists' ? results.playlists : results.playlists.slice(0, 6);
+
+  return (
+    <div className="screen search-screen">
+      <div className="search-filters" role="tablist" aria-label="Filter search results">
+        {FILTERS.map((entry) => (
+          <button
+            key={entry.id}
+            type="button"
+            role="tab"
+            aria-selected={filter === entry.id}
+            className={cx('pill-tab', filter === entry.id && 'is-active')}
+            onClick={() => setFilter(entry.id)}
+          >
+            {entry.label}
+          </button>
+        ))}
+        <button type="button" className="btn btn--ghost btn--sm search-filters__clear" onClick={handleClear}>
+          Clear search
+        </button>
+      </div>
+
+      {filter === 'all' && !hasNoLocal ? (
+        <div className="search-results">
+          <div className={cx('search-results__top', results.songs.length === 0 && 'search-results__top--single')}>
+            <section aria-label="Top result">
+              <h2 className="block-title">Top result</h2>
+              {renderTopResult()}
+            </section>
+            {results.songs.length > 0 ? (
+              <section className="search-results__songs" aria-label="Songs">
+                <h2 className="block-title">Songs</h2>
+                <div className="search-songs-panel">
+                  <TrackListSlice songs={results.songs} />
+                </div>
+              </section>
+            ) : null}
+          </div>
+
+          {results.artists.length > 0 ? (
+            <section className="home-section" aria-label="Artists">
+              <SectionHeader title="Artists" />
+              <div className="card-grid">
+                {localArtists.map((artist) => (
+                  <ArtistCard key={artist.id} artist={artist} />
+                ))}
+              </div>
+            </section>
+          ) : null}
+
+          {results.albums.length > 0 ? (
+            <section className="home-section" aria-label="Albums">
+              <SectionHeader title="Albums" />
+              <div className="card-grid">
+                {localAlbums.map((album) => (
+                  <AlbumCard key={album.id} album={album} />
+                ))}
+              </div>
+            </section>
+          ) : null}
+
+          {results.playlists.length > 0 ? (
+            <section className="home-section" aria-label="Playlists">
+              <SectionHeader title="Playlists" />
+              <div className="card-grid">
+                {localPlaylists.map((playlist) => (
+                  <PlaylistCard key={playlist.id} playlist={playlist} />
+                ))}
+              </div>
+            </section>
+          ) : null}
+        </div>
+      ) : null}
+
+      {filter !== 'all' ? (
+        <div className="search-filtered">
+          {filter === 'songs' ? (
+            results.songs.length > 0 ? (
+              <TrackList
+                tracks={results.songs}
+                contextIds={results.songs.map((track) => track.id)}
+                showAlbum
+                showDateAdded
+                showCover
+                label="Song search results"
+              />
+            ) : (
+              <p className="browse-empty">No songs in your library match “{query}”.</p>
+            )
+          ) : null}
+          {filter === 'artists' ? (
+            results.artists.length > 0 ? (
+              <div className="card-grid">
+                {results.artists.map((artist) => (
+                  <ArtistCard key={artist.id} artist={artist} />
+                ))}
+              </div>
+            ) : (
+              <p className="browse-empty">No artists in your library match “{query}”.</p>
+            )
+          ) : null}
+          {filter === 'albums' ? (
+            results.albums.length > 0 ? (
+              <div className="card-grid">
+                {results.albums.map((album) => (
+                  <AlbumCard key={album.id} album={album} />
+                ))}
+              </div>
+            ) : (
+              <p className="browse-empty">No albums in your library match “{query}”.</p>
+            )
+          ) : null}
+          {filter === 'playlists' ? (
+            results.playlists.length > 0 ? (
+              <div className="card-grid">
+                {results.playlists.map((playlist) => (
+                  <PlaylistCard key={playlist.id} playlist={playlist} />
+                ))}
+              </div>
+            ) : (
+              <p className="browse-empty">No playlists in your library match “{query}”.</p>
+            )
+          ) : null}
+        </div>
+      ) : null}
+
+      {filter === 'all' && hasNoLocal ? (
+        <div className="search-local-empty">
+          <p>
+            <SearchIcon size={16} /> No matches for “{query}” in your library.
+          </p>
+          <button type="button" className="btn btn--outline btn--sm" onClick={handleClear}>
+            Clear search
+          </button>
+        </div>
+      ) : null}
+
+      {renderRemote()}
     </div>
   );
 }

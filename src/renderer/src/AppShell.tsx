@@ -10,7 +10,11 @@ import { PlaybackBar } from './components/PlaybackBar';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
 import { AlbumScreen } from './screens/AlbumScreen';
+import { ArchiveScreen } from './screens/ArchiveScreen';
+import { ArchiveSearchScreen } from './screens/ArchiveSearchScreen';
+import { ArtistCollectionScreen } from './screens/ArtistCollectionScreen';
 import { ArtistScreen } from './screens/ArtistScreen';
+import { DownloadsScreen } from './screens/DownloadsScreen';
 import { HomeScreen } from './screens/HomeScreen';
 import { LibraryScreen } from './screens/LibraryScreen';
 import { LikedScreen } from './screens/LikedScreen';
@@ -43,6 +47,14 @@ function heroColorForRoute(route: Route): string {
     case 'album':
     case 'artist':
       return heroTopFor(route.id);
+    case 'collection':
+      return heroTopFor(route.artistId);
+    case 'archive':
+      return heroTopFor(route.identifier);
+    case 'archiveSearch':
+      return '#173f4a';
+    case 'downloads':
+      return '#163a32';
     default:
       return '#1f4d3a';
   }
@@ -65,6 +77,14 @@ function ScreenRouter() {
       return <AlbumScreen key={route.id} albumId={route.id} />;
     case 'artist':
       return <ArtistScreen key={route.id} artistId={route.id} />;
+    case 'collection':
+      return <ArtistCollectionScreen key={`${route.artistId}-${route.kind}`} artistId={route.artistId} kind={route.kind} />;
+    case 'archive':
+      return <ArchiveScreen key={route.identifier} identifier={route.identifier} />;
+    case 'archiveSearch':
+      return <ArchiveSearchScreen initialQuery={route.query} />;
+    case 'downloads':
+      return <DownloadsScreen />;
     case 'mix':
       return <MixScreen key={route.id} mixId={route.id} />;
     case 'settings':

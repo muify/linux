@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import {
   albumIdFor,
@@ -7,26 +7,34 @@ import {
   formatDuration,
   formatSampleRate
 } from '../../../shared/library';
+import { parseLrc } from '../../../shared/lyrics';
+import type { LyricsResult } from '../../../shared/catalog';
 import type { Track } from '../../../shared/types';
 import { useLibrary } from '../state/library';
 import { useNavigation } from '../state/navigation';
 import { usePlayer } from '../state/player';
 import { useUI } from '../state/ui';
-import { cx } from '../utils';
+import { cx, safeWebLink } from '../utils';
 import { CoverArt } from './CoverArt';
 import {
   ArrowDownIcon,
   ArrowUpIcon,
   CloseIcon,
+  ExternalLinkIcon,
   GripIcon,
   HeadphonesIcon,
+  HeartIcon,
   MicIcon,
   MusicNoteIcon,
   PlayIcon,
+  RefreshIcon,
   TrashIcon
 } from './Icons';
 
 export type NowPlayingTab = 'queue' | 'lyrics' | 'info';
+
+const MAX_VISIBLE_UPCOMING = 200;
+const SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 
 interface NowPlayingPanelProps {
   tab: NowPlayingTab;
@@ -41,6 +49,7 @@ const TABS: Array<{ id: NowPlayingTab; label: string }> = [
 ];
 
 function fileNameOf(filePath: string): string {
+  if (!filePath) return 'Not downloaded (metadata only)';
   const parts = filePath.split('/');
   return parts[parts.length - 1] || filePath;
 }
@@ -58,7 +67,6 @@ function Equalizer({ playing }: { playing: boolean }) {
 function QueueTab() {
   const {
     state,
-    currentEntry,
     currentTrack,
     upcoming,
     playQueueIndex,
@@ -77,18 +85,15 @@ function QueueTab() {
       .map((entry, offset) => ({ entry, index: state.currentIndex + 1 + offset, track: tracksById[entry.trackId] }))
       .filter((row): row is { entry: (typeof upcoming)[number]; index: number; track: Track } => Boolean(row.track));
   }, [upcoming, state.currentIndex, tracksById]);
-
-  const removeRow = (uid: string, track: Track) => {
-    removeFromQueue(uid);
-  };
+  const visibleUpcomingRows = upcomingRows.length > MAX_VISIBLE_UPCOMING ? upcomingRows.slice(0, MAX_VISIBLE_UPCOMING) : upcomingRows;
 
   return (
     <div className="queue-tab">
       {currentTrack ? (
         <section aria-label="Now playing">
-          <h3 className="queue-heading">Now playing</h3>
+          <h3 className="queue-heading">Playing now</h3>
           <div className="queue-row queue-row--current">
-            <CoverArt kind="track" coverId={currentTrack.coverId} seed={currentTrack.album} className="queue-row__art" />
+            <CoverArt kind="track" coverId={currentTrack.coverId} coverUrl={currentTrack.coverUrl} seed={currentTrack.album} className="queue-row__art" />
             <div className="queue-row__text">
               <span className="queue-row__title">{currentTrack.title}</span>
               <span className="queue-row__artist">{currentTrack.artist}</span>
@@ -122,120 +127,128 @@ function QueueTab() {
             </p>
           </div>
         ) : (
-          <ol className="queue-list">
-            {upcomingRows.map((row, position) => {
-              const { entry, index, track } = row;
-              const title = track.title;
-              return (
-                <li
-                  key={entry.uid}
-                  className={cx(
-                    'queue-row',
-                    'queue-row--upcoming',
-                    draggedUid === entry.uid && 'is-dragging',
-                    overUid === entry.uid && draggedUid && draggedUid !== entry.uid && 'is-drop-target'
-                  )}
-                  draggable
-                  onDragStart={(event) => {
-                    event.dataTransfer.effectAllowed = 'move';
-                    event.dataTransfer.setData('text/plain', entry.uid);
-                    setDraggedUid(entry.uid);
-                  }}
-                  onDragEnd={() => {
-                    setDraggedUid(null);
-                    setOverUid(null);
-                  }}
-                  onDragOver={(event) => {
-                    if (!draggedUid) return;
-                    event.preventDefault();
-                    event.dataTransfer.dropEffect = 'move';
-                    if (overUid !== entry.uid) setOverUid(entry.uid);
-                  }}
-                  onDragLeave={() => {
-                    if (overUid === entry.uid) setOverUid(null);
-                  }}
-                  onDrop={(event) => {
-                    event.preventDefault();
-                    const sourceUid = draggedUid ?? event.dataTransfer.getData('text/plain');
-                    const sourceIndex = state.queue.findIndex((item) => item.uid === sourceUid);
-                    if (sourceIndex > state.currentIndex && sourceIndex !== index) {
-                      moveUpcoming(sourceIndex, index);
-                    }
-                    setDraggedUid(null);
-                    setOverUid(null);
-                  }}
-                  onContextMenu={(event) => {
-                    event.preventDefault();
-                    openContextMenu(
-                      { x: event.clientX, y: event.clientY },
-                      [
-                        {
-                          label: 'Play now',
-                          icon: <PlayIcon size={18} />,
-                          onSelect: () => playQueueIndex(index)
-                        },
-                        {
-                          label: 'Remove from queue',
-                          icon: <TrashIcon size={18} />,
-                          danger: true,
-                          onSelect: () => removeRow(entry.uid, track)
-                        }
-                      ]
-                    );
-                  }}
-                >
-                  <span className="queue-row__grip" aria-hidden="true" title="Drag to reorder">
-                    <GripIcon size={14} />
-                  </span>
-                  <button
-                    type="button"
-                    className="queue-row__main"
-                    onClick={() => playQueueIndex(index)}
-                    aria-label={`Play ${title} by ${track.artist} next`}
-                    title={`Play ${title} now`}
+          <>
+            <ol className="queue-list">
+              {visibleUpcomingRows.map((row, position) => {
+                const { entry, index, track } = row;
+                const title = track.title;
+                return (
+                  <li
+                    key={entry.uid}
+                    className={cx(
+                      'queue-row',
+                      'queue-row--upcoming',
+                      draggedUid === entry.uid && 'is-dragging',
+                      overUid === entry.uid && draggedUid && draggedUid !== entry.uid && 'is-drop-target'
+                    )}
+                    draggable
+                    onDragStart={(event) => {
+                      event.dataTransfer.effectAllowed = 'move';
+                      event.dataTransfer.setData('text/plain', entry.uid);
+                      setDraggedUid(entry.uid);
+                    }}
+                    onDragEnd={() => {
+                      setDraggedUid(null);
+                      setOverUid(null);
+                    }}
+                    onDragOver={(event) => {
+                      if (!draggedUid) return;
+                      event.preventDefault();
+                      event.dataTransfer.dropEffect = 'move';
+                      if (overUid !== entry.uid) setOverUid(entry.uid);
+                    }}
+                    onDragLeave={() => {
+                      if (overUid === entry.uid) setOverUid(null);
+                    }}
+                    onDrop={(event) => {
+                      event.preventDefault();
+                      const sourceUid = draggedUid ?? event.dataTransfer.getData('text/plain');
+                      const sourceIndex = state.queue.findIndex((item) => item.uid === sourceUid);
+                      if (sourceIndex > state.currentIndex && sourceIndex !== index) {
+                        moveUpcoming(sourceIndex, index);
+                      }
+                      setDraggedUid(null);
+                      setOverUid(null);
+                    }}
+                    onContextMenu={(event) => {
+                      event.preventDefault();
+                      openContextMenu(
+                        { x: event.clientX, y: event.clientY },
+                        [
+                          {
+                            label: 'Play now',
+                            icon: <PlayIcon size={18} />,
+                            onSelect: () => playQueueIndex(index)
+                          },
+                          {
+                            label: 'Remove from queue',
+                            icon: <TrashIcon size={18} />,
+                            danger: true,
+                            onSelect: () => removeFromQueue(entry.uid)
+                          }
+                        ]
+                      );
+                    }}
                   >
-                    <CoverArt kind="track" coverId={track.coverId} seed={track.album} className="queue-row__art" />
-                    <span className="queue-row__text">
-                      <span className="queue-row__title">{track.title}</span>
-                      <span className="queue-row__artist">{track.artist}</span>
+                    <span className="queue-row__grip" aria-hidden="true" title="Drag to reorder">
+                      <GripIcon size={14} />
                     </span>
-                  </button>
-                  <span className="queue-row__duration">{formatDuration(track.durationMs)}</span>
-                  <div className="queue-row__actions">
                     <button
                       type="button"
-                      className="icon-btn icon-btn--small"
-                      onClick={() => moveUpcoming(index, index - 1)}
-                      disabled={position === 0}
-                      aria-label={`Move ${title} up`}
-                      title="Move up"
+                      className="queue-row__main"
+                      onClick={() => playQueueIndex(index)}
+                      aria-label={`Play ${title} by ${track.artist} next`}
+                      title={`Play ${title} now`}
                     >
-                      <ArrowUpIcon size={16} />
+                      <CoverArt kind="track" coverId={track.coverId} coverUrl={track.coverUrl} seed={track.album} className="queue-row__art" />
+                      <span className="queue-row__text">
+                        <span className="queue-row__title">{track.title}</span>
+                        <span className="queue-row__artist">{track.artist}</span>
+                      </span>
                     </button>
-                    <button
-                      type="button"
-                      className="icon-btn icon-btn--small"
-                      onClick={() => moveUpcoming(index, index + 1)}
-                      disabled={position === upcomingRows.length - 1}
-                      aria-label={`Move ${title} down`}
-                      title="Move down"
-                    >
-                      <ArrowDownIcon size={16} />
-                    </button>
-                    <button
-                      type="button"
-                      className="icon-btn icon-btn--small"
-                      onClick={() => removeRow(entry.uid, track)}
-                      aria-label={`Remove ${title} from queue`}
-                      title="Remove from queue"
-                    >
-                      <CloseIcon size={16} />
-                    </button>
-                  </div>
-                </li>
-              );
-            })}
-          </ol>
+                    <span className="queue-row__duration">{formatDuration(track.durationMs)}</span>
+                    <div className="queue-row__actions">
+                      <button
+                        type="button"
+                        className="icon-btn icon-btn--small"
+                        onClick={() => moveUpcoming(index, index - 1)}
+                        disabled={position === 0}
+                        aria-label={`Move ${title} up`}
+                        title="Move up"
+                      >
+                        <ArrowUpIcon size={16} />
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-btn icon-btn--small"
+                        onClick={() => moveUpcoming(index, index + 1)}
+                        disabled={position === upcomingRows.length - 1}
+                        aria-label={`Move ${title} down`}
+                        title="Move down"
+                      >
+                        <ArrowDownIcon size={16} />
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-btn icon-btn--small"
+                        onClick={() => removeFromQueue(entry.uid)}
+                        aria-label={`Remove ${title} from queue`}
+                        title="Remove from queue"
+                      >
+                        <CloseIcon size={16} />
+                      </button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
+            {upcomingRows.length > visibleUpcomingRows.length ? (
+              <p className="queue-more">
+                Showing the first {visibleUpcomingRows.length} of {upcomingRows.length.toLocaleString()} upcoming songs. They will
+                all keep playing in order.
+              </p>
+            ) : null}
+          </>
         )}
       </section>
     </div>
@@ -243,39 +256,173 @@ function QueueTab() {
 }
 
 function LyricsTab({ track }: { track: Track }) {
-  const lyrics = track.lyrics?.trim();
-  if (!lyrics) {
+  const { state, seek } = usePlayer();
+  const [remote, setRemote] = useState<LyricsResult | null | undefined>(undefined);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const activeRef = useRef<HTMLButtonElement | null>(null);
+
+  const embedded = track.lyrics?.trim() ?? '';
+  const embeddedLines = useMemo(() => (embedded ? parseLrc(embedded) : []), [embedded]);
+
+  useEffect(() => {
+    if (embedded) return;
+    let alive = true;
+    setLoading(true);
+    setError(null);
+    setRemote(undefined);
+    window.muify
+      .fetchLyrics(track.id)
+      .then((result) => {
+        if (!alive) return;
+        setRemote(result);
+        setLoading(false);
+      })
+      .catch(() => {
+        if (!alive) return;
+        setError('Lyrics could not be fetched right now. Check your connection and try again.');
+        setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [attempt, embedded, track.id]);
+
+  const synced = embedded ? embeddedLines : remote?.synced ?? [];
+  const plain = embedded ? (embeddedLines.length > 0 ? '' : embedded) : remote?.plain ?? '';
+  const instrumental = Boolean(remote?.instrumental && !embedded);
+  const activeIndex = useMemo(() => {
+    if (synced.length === 0) return -1;
+    let index = -1;
+    for (let i = 0; i < synced.length; i += 1) {
+      if (synced[i].timeMs <= state.positionMs + 150) index = i;
+      else break;
+    }
+    return index;
+  }, [state.positionMs, synced]);
+
+  useEffect(() => {
+    if (activeIndex < 0) return;
+    activeRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, [activeIndex]);
+
+  if (embedded && synced.length === 0 && plain) {
+    return (
+      <div className="lyrics-tab">
+        <div className="lyrics-block selectable">{plain}</div>
+        <p className="lyrics-source">Embedded lyrics from this file’s tags (unsynced).</p>
+      </div>
+    );
+  }
+
+  if (!embedded && loading) {
+    return (
+      <div className="panel-empty">
+        <span className="spinner" aria-hidden="true" />
+        <p className="panel-empty__title">Looking up lyrics…</p>
+        <p className="panel-empty__text">Searching LRCLIB for synced or plain lyrics matching this track.</p>
+      </div>
+    );
+  }
+
+  if (!embedded && error) {
     return (
       <div className="panel-empty">
         <span className="panel-empty__icon" aria-hidden="true">
           <MicIcon size={26} />
         </span>
-        <p className="panel-empty__title">No lyrics in this file</p>
-        <p className="panel-empty__text">
-          Muify stays offline and never fetches lyrics from the internet. Lyrics embedded in a song’s tags will appear
-          here automatically.
-        </p>
+        <p className="panel-empty__title">Couldn’t fetch lyrics</p>
+        <p className="panel-empty__text">{error}</p>
+        <button type="button" className="btn btn--outline btn--sm" onClick={() => setAttempt((value) => value + 1)}>
+          <RefreshIcon size={15} />
+          Try again
+        </button>
       </div>
     );
   }
+
+  if (instrumental) {
+    return (
+      <div className="panel-empty">
+        <span className="panel-empty__icon" aria-hidden="true">
+          <MusicNoteIcon size={26} />
+        </span>
+        <p className="panel-empty__title">Instrumental track</p>
+        <p className="panel-empty__text">LRCLIB marks this recording as having no lyrics.</p>
+      </div>
+    );
+  }
+
+  if (!embedded && remote === null) {
+    return (
+      <div className="panel-empty">
+        <span className="panel-empty__icon" aria-hidden="true">
+          <MicIcon size={26} />
+        </span>
+        <p className="panel-empty__title">No lyrics found</p>
+        <p className="panel-empty__text">
+          Nothing on LRCLIB matched this track closely enough. Embedded lyrics will show here automatically if present.
+        </p>
+        <button type="button" className="btn btn--outline btn--sm" onClick={() => setAttempt((value) => value + 1)}>
+          <RefreshIcon size={15} />
+          Search again
+        </button>
+      </div>
+    );
+  }
+
+  if (synced.length > 0) {
+    return (
+      <div className="lyrics-tab">
+        <div className="lyrics-synced" aria-label="Synced lyrics">
+          {synced.map((line, index) => (
+            <button
+              key={`${line.timeMs}-${index}`}
+              ref={index === activeIndex ? activeRef : undefined}
+              type="button"
+              className={cx('lyrics-line', index === activeIndex && 'is-active')}
+              onClick={() => seek(line.timeMs)}
+              aria-current={index === activeIndex ? 'true' : undefined}
+              title="Tap to jump to this line"
+            >
+              {line.text}
+            </button>
+          ))}
+        </div>
+        <p className="lyrics-source">{embedded ? 'Synced lyrics embedded in this file.' : 'Synced lyrics from LRCLIB.'}</p>
+      </div>
+    );
+  }
+
   return (
     <div className="lyrics-tab">
-      <div className="lyrics-block selectable">{lyrics}</div>
-      <p className="lyrics-source">Embedded lyrics from this file’s tags.</p>
+      <div className="lyrics-block selectable">{plain || 'No lyrics found for this song.'}</div>
+      <p className="lyrics-source">{embedded ? 'Embedded lyrics from this file’s tags.' : 'Lyrics from LRCLIB.'}</p>
     </div>
   );
 }
 
 function InfoTab({ track }: { track: Track }) {
+  const sourceLink = track.sourceUrl ?? track.cloud?.sourceUrl ?? null;
   const rows: Array<[string, string]> = [
     ['Artist', track.artist],
     ['Album', track.album],
-    ['Album artist', track.albumArtist],
+    ['Album artist', track.albumArtist || '—'],
     ['Year', track.year ? String(track.year) : '—'],
-    ['Genre', track.genre ?? '—'],
-    ['Format', track.format],
+    ['Release date', track.releaseDate ?? '—'],
+    ['Album type', track.albumType ?? '—'],
+    ['Genre', track.genre ?? (track.genres && track.genres.length > 0 ? track.genres.join(', ') : '—')],
+    ['Label', track.label ?? '—'],
+    ['Format', track.format || '—'],
     ['Bitrate', formatBitrate(track.bitrate)],
     ['Sample rate', formatSampleRate(track.sampleRate)],
+    ['Source', track.source ?? 'local'],
+    ['ISRC', track.isrc ?? '—'],
+    ['MusicBrainz', track.mbid ?? '—'],
+    ['License', track.license ?? track.cloud?.license ?? '—'],
+    ['Attribution', track.attribution ?? '—'],
+    ['Enriched by', track.enrichmentSources && track.enrichmentSources.length > 0 ? track.enrichmentSources.join(', ') : '—'],
     ['File', fileNameOf(track.path)]
   ];
   return (
@@ -284,21 +431,41 @@ function InfoTab({ track }: { track: Track }) {
         {rows.map(([label, value]) => (
           <div key={label} className="info-list__row">
             <dt>{label}</dt>
-            <dd className={label === 'File' ? 'selectable' : undefined} title={label === 'File' ? track.path : undefined}>
-              {value}
+            <dd className={label === 'File' || label === 'Attribution' ? 'selectable' : undefined} title={label === 'File' ? track.path : value}>
+              {value || '—'}
             </dd>
           </div>
         ))}
       </dl>
-      <p className="info-note">Played straight from your disk. Muify doesn’t upload or share your files.</p>
+      {sourceLink ? (
+        <button type="button" className="btn btn--outline btn--sm" onClick={() => safeWebLink(sourceLink)}>
+          <ExternalLinkIcon size={15} />
+          Open source page
+        </button>
+      ) : null}
+      <p className="info-note">
+        {track.path
+          ? 'Played from your local file or media cache. Muify doesn’t upload or share your files.'
+          : 'Metadata-only track — no audio is stored locally yet. Add audio from a licensed source, cloud archive or device.'}
+      </p>
     </div>
   );
 }
 
 export function NowPlayingPanel({ tab, onTabChange, onClose }: NowPlayingPanelProps) {
-  const { currentTrack, state } = usePlayer();
+  const { currentTrack, state, setSleepTimer, sleepTimerEndsAt, sleepTimerAtTrackEnd } = usePlayer();
+  const { settings, updateSettings, isLiked, toggleLiked } = useLibrary();
   const { navigate } = useNavigation();
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const liked = currentTrack ? isLiked(currentTrack.id) : false;
+  const sleepRemainingMin = sleepTimerEndsAt ? Math.max(1, Math.ceil((sleepTimerEndsAt - Date.now()) / 60000)) : null;
+  const sleepValue = sleepTimerAtTrackEnd
+    ? 'track'
+    : sleepRemainingMin !== null
+      ? [15, 30, 45, 60].includes(sleepRemainingMin)
+        ? String(sleepRemainingMin)
+        : 'custom'
+      : 'off';
 
   const handleTabKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const currentIndex = TABS.findIndex((item) => item.id === tab);
@@ -311,6 +478,19 @@ export function NowPlayingPanel({ tab, onTabChange, onClose }: NowPlayingPanelPr
     event.preventDefault();
     onTabChange(TABS[nextIndex].id);
     tabRefs.current[nextIndex]?.focus();
+  };
+
+  const handleSleepChange = (value: string) => {
+    if (value === 'off') {
+      setSleepTimer(null);
+      return;
+    }
+    if (value === 'track') {
+      setSleepTimer(null, true);
+      return;
+    }
+    const minutes = Number(value);
+    if (Number.isFinite(minutes) && minutes > 0) setSleepTimer(minutes);
   };
 
   return (
@@ -334,6 +514,7 @@ export function NowPlayingPanel({ tab, onTabChange, onClose }: NowPlayingPanelPr
             <CoverArt
               kind="album"
               coverId={currentTrack.coverId}
+              coverUrl={currentTrack.coverUrl}
               seed={currentTrack.album}
               className="now-panel__cover"
               alt={`${currentTrack.album} cover`}
@@ -364,6 +545,49 @@ export function NowPlayingPanel({ tab, onTabChange, onClose }: NowPlayingPanelPr
                 {currentTrack.album}
                 {currentTrack.year ? ` • ${currentTrack.year}` : ''}
               </button>
+              <div className="now-panel__tools">
+                <button
+                  type="button"
+                  className={cx('icon-btn now-panel__like', liked && 'is-active')}
+                  onClick={() => void toggleLiked(currentTrack.id)}
+                  aria-pressed={liked}
+                  aria-label={liked ? 'Remove from Liked Songs' : 'Save to Liked Songs'}
+                  title={liked ? 'Remove from Liked Songs' : 'Save to Liked Songs'}
+                >
+                  <HeartIcon size={18} filled={liked} />
+                </button>
+                <label className="now-panel__select">
+                  <span>Speed</span>
+                  <select
+                    value={String(settings.playbackSpeed)}
+                    onChange={(event) => void updateSettings({ playbackSpeed: Number(event.target.value) })}
+                    aria-label="Playback speed"
+                  >
+                    {SPEED_OPTIONS.map((speed) => (
+                      <option key={speed} value={String(speed)}>
+                        {speed}×
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="now-panel__select">
+                  <span>Sleep</span>
+                  <select value={sleepValue} onChange={(event) => handleSleepChange(event.target.value)} aria-label="Sleep timer">
+                    <option value="off">Off</option>
+                    <option value="15">15 min</option>
+                    <option value="30">30 min</option>
+                    <option value="45">45 min</option>
+                    <option value="60">60 min</option>
+                    <option value="track">End of track</option>
+                    {sleepValue === 'custom' && sleepRemainingMin !== null ? (
+                      <option value="custom">Active ({sleepRemainingMin} min left)</option>
+                    ) : null}
+                  </select>
+                </label>
+              </div>
+              {currentTrack.source && currentTrack.source !== 'local' ? (
+                <span className="now-panel__source">Source: {currentTrack.source}</span>
+              ) : null}
             </div>
           </div>
 
@@ -399,7 +623,7 @@ export function NowPlayingPanel({ tab, onTabChange, onClose }: NowPlayingPanelPr
             tabIndex={0}
           >
             {tab === 'queue' ? <QueueTab /> : null}
-            {tab === 'lyrics' ? <LyricsTab track={currentTrack} /> : null}
+            {tab === 'lyrics' ? <LyricsTab key={currentTrack.id} track={currentTrack} /> : null}
             {tab === 'info' ? <InfoTab track={currentTrack} /> : null}
           </div>
         </>

@@ -12,19 +12,51 @@ import {
   shell
 } from 'electron';
 import { spawn } from 'node:child_process';
-import { createReadStream, promises as fs } from 'node:fs';
+import { createReadStream, promises as fs, watch, type FSWatcher } from 'node:fs';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
-import type { BootstrapData, MediaKey } from '../shared/api';
-import type { LibraryData, PersistedPlaybackState, PlaylistsData, ScanProgress, Settings } from '../shared/types';
+import type { BootstrapData, MediaKey, TorrentAddOptions, TorrentPickResult } from '../shared/api';
+import type { LibraryData, PersistedPlaybackState, PlaylistsData, ScanProgress, Settings, Track } from '../shared/types';
 import { defaultSettings, emptyLibrary, emptyPlaylists } from '../shared/types';
 import { JsonStore } from './store';
 import { LibraryService } from './library';
+import { PlaylistService } from './playlists';
 import { UpdateManager } from './updates';
+import { CloudService } from './cloud-service';
+import { TelegramService } from './telegram-service';
+import { ImportService } from './import-service';
+import { HistoryService } from './history-service';
+import { EnrichmentService } from './enrichment-service';
+import { DownloadService } from './download-service';
+import { TorrentService } from './torrent-service';
+import { OpenCatalogClient } from './catalog-client';
+import { InternetArchiveClient } from './archive-client';
+import { LyricsService } from './lyrics-service';
+import { migrateLegacyDesktopEntry } from './desktop-entry';
+import { defaultHistoryState, sanitizeHistoryState } from '../shared/history';
+import type { HistoryState } from '../shared/history';
+import { defaultEnrichmentState, sanitizeEnrichmentState } from '../shared/enrichment';
+import type { AlbumTracklistResult, EnrichmentProgress, EnrichmentState } from '../shared/enrichment';
+import { defaultDownloadState, sanitizeDownloadState } from '../shared/downloads';
+import type { DownloadState } from '../shared/downloads';
+import { defaultTorrentState, sanitizeTorrentState, inspectTorrentBytes } from '../shared/torrent';
+import type { TorrentState } from '../shared/torrent';
+import { albumIdFor, artistIdFor, getAlbums, getArtists } from '../shared/library';
+import { applyAlbumTracklist, mergeAlbumProfile, materializeCatalogTrackHit } from '../shared/enrichment';
+import type { CatalogAlbum, CatalogArtist, CatalogTrackHit } from '../shared/catalog';
+import type { LegalSourceMatch } from '../shared/smart-match';
+import { coverIdForUrl } from '../shared/covers';
+import { defaultCloudState, sanitizeCloudState } from '../shared/cloud';
+import type { CloudState, CloudStatus } from '../shared/cloud';
+import { emptyTelegramState, sanitizeTelegramState } from '../shared/telegram';
+import type { TelegramState, TelegramStatus } from '../shared/telegram';
+import { sanitizeImportStatus } from '../shared/spotify-import';
+import type { ImportStatus } from '../shared/spotify-import';
 import {
   ValidationError,
   isAllowedExternalUrl,
+  isAllowedWebUrl,
   isValidCoverId,
   isValidTrackId,
   loadLibraryData,
@@ -38,6 +70,9 @@ import {
 
 // Ensure the development app uses the same profile folder as the packaged app.
 app.setName('Muify');
+// Keep the Wayland app_id / X11 WM_CLASS aligned with the installed .desktop file
+// so GNOME can associate windows with the launcher icon and pin it to the dash.
+app.setDesktopName('com.muify.linux.desktop');
 // Media keys are handled deterministically through globalShortcut with a
 // before-input-event fallback, so Chromium's own MPRIS handler is disabled.
 app.commandLine.appendSwitch('disable-features', 'HardwareMediaKeyHandling');
@@ -64,6 +99,7 @@ const CHANNELS = {
   libraryUpdated: 'library:updated',
   scanProgress: 'library:scan-progress',
   savePlaylists: 'playlists:save',
+  playlistsUpdated: 'playlists:updated',
   saveSettings: 'settings:save',
   savePlaybackState: 'state:save',
   openExternal: 'external:open',
@@ -73,21 +109,126 @@ const CHANNELS = {
   installUpdate: 'updates:install',
   updateState: 'updates:state',
   updateProgress: 'updates:progress',
-  mediaKey: 'media:key'
+  mediaKey: 'media:key',
+  cloudConfigure: 'cloud:configure',
+  cloudSetUseForDownloads: 'cloud:set-use-for-downloads',
+  cloudDisconnect: 'cloud:disconnect',
+  cloudSync: 'cloud:sync',
+  cloudDownloadTrack: 'cloud:download-track',
+  cloudRequestTrack: 'cloud:request-track',
+  cloudRequestAlbum: 'cloud:request-album',
+  cloudRequestArtist: 'cloud:request-artist',
+  cloudState: 'cloud:state',
+  telegramConnect: 'telegram:connect',
+  telegramSetServerUrl: 'telegram:set-server-url',
+  telegramDisconnect: 'telegram:disconnect',
+  telegramSync: 'telegram:sync',
+  telegramState: 'telegram:state',
+  importPick: 'imports:pick',
+  importPaths: 'imports:paths',
+  importsState: 'imports:state',
+  verifyLibraryFiles: 'library:verify-files',
+  openWebUrl: 'external:open-web',
+  historyRecordPlay: 'history:record-play',
+  addRecentSearch: 'history:add-search',
+  removeRecentSearch: 'history:remove-search',
+  clearRecentSearches: 'history:clear-searches',
+  historyState: 'history:state',
+  downloadDirectUrl: 'downloads:direct-url',
+  smartDownload: 'downloads:smart',
+  smartDownloadTracks: 'downloads:smart-many',
+  findLegalSources: 'downloads:find-sources',
+  downloadArchiveMatch: 'downloads:archive-match',
+  enqueueTrackDownload: 'downloads:enqueue-track',
+  pauseDownload: 'downloads:pause',
+  resumeDownload: 'downloads:resume',
+  cancelDownload: 'downloads:cancel',
+  retryDownload: 'downloads:retry',
+  removeDownload: 'downloads:remove',
+  pauseAllDownloads: 'downloads:pause-all',
+  resumeAllDownloads: 'downloads:resume-all',
+  stopAllDownloads: 'downloads:stop-all',
+  retryAllFailedDownloads: 'downloads:retry-all',
+  clearFinishedDownloads: 'downloads:clear-finished',
+  storageSummary: 'downloads:storage-summary',
+  downloadsState: 'downloads:state',
+  smartDownloadsState: 'downloads:smart-state',
+  searchArchive: 'archive:search',
+  getArchiveItem: 'archive:item',
+  archiveDownloadRelease: 'archive:download-release',
+  archiveDownloadTrack: 'archive:download-track',
+  torrentSearch: 'torrent:search',
+  torrentPickFile: 'torrent:pick-file',
+  torrentInspectPath: 'torrent:inspect-path',
+  torrentAddFile: 'torrent:add-file',
+  torrentAddMagnet: 'torrent:add-magnet',
+  torrentAddUrl: 'torrent:add-url',
+  torrentSetSelection: 'torrent:set-selection',
+  torrentPause: 'torrent:pause',
+  torrentResume: 'torrent:resume',
+  torrentCancel: 'torrent:cancel',
+  torrentRemove: 'torrent:remove',
+  torrentPauseAll: 'torrent:pause-all',
+  torrentResumeAll: 'torrent:resume-all',
+  torrentStopAll: 'torrent:stop-all',
+  torrentClearFinished: 'torrent:clear-finished',
+  torrentState: 'torrent:state',
+  searchCatalog: 'catalog:search',
+  ensureAlbumTracklist: 'enrichment:ensure-album-tracklist',
+  enrichArtist: 'enrichment:artist',
+  enrichTrack: 'enrichment:track',
+  enrichLibraryMissing: 'enrichment:missing',
+  cancelEnrichment: 'enrichment:cancel',
+  materializeCatalogTrack: 'catalog:materialize-track',
+  ensureCatalogAlbum: 'catalog:ensure-album',
+  ensureCatalogArtist: 'catalog:ensure-artist',
+  fetchLyrics: 'lyrics:fetch',
+  enrichAlbum: 'enrichment:album',
+  enrichmentState: 'enrichment:state',
+  enrichmentProgress: 'enrichment:progress'
 } as const;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_FOLDER_ARGS = 32;
+const CLOUD_AUTO_SYNC_INTERVAL_MS = 10 * 60 * 1000;
+const TELEGRAM_AUTO_SYNC_INTERVAL_MS = 5 * 60 * 1000;
+const AUTO_SYNC_START_DELAY_MS = 2500;
+const MAX_COVER_BYTES = 25 * 1024 * 1024;
 
 let mainWindow: BrowserWindow | null = null;
 let libraryStore: JsonStore<LibraryData>;
 let playlistsStore: JsonStore<PlaylistsData>;
 let settingsStore: JsonStore<Settings>;
 let stateStore: JsonStore<PersistedPlaybackState | null>;
+let cloudStore: JsonStore<CloudState>;
+let telegramStore: JsonStore<TelegramState>;
+let importStore: JsonStore<ImportStatus>;
 let libraryService: LibraryService;
+let playlistService: PlaylistService;
 let updateManager: UpdateManager;
+let cloudService: CloudService;
+let telegramService: TelegramService;
+let importService: ImportService;
+let historyStore: JsonStore<HistoryState>;
+let enrichmentStore: JsonStore<EnrichmentState>;
+let downloadStore: JsonStore<DownloadState>;
+let torrentStore: JsonStore<TorrentState>;
+let historyService: HistoryService;
+let enrichmentService: EnrichmentService;
+let downloadService: DownloadService;
+let torrentService: TorrentService;
+let archiveClient: InternetArchiveClient;
+let catalogClient: OpenCatalogClient;
+let lyricsService: LyricsService;
 let coversDir = '';
 let quittingAfterFlush = false;
+let startupSyncScheduled = false;
+let cloudSyncTimer: NodeJS.Timeout | null = null;
+let telegramSyncTimer: NodeJS.Timeout | null = null;
+let folderWatchers: FSWatcher[] = [];
+let folderWatchTimer: NodeJS.Timeout | null = null;
+let historySyncTimer: NodeJS.Timeout | null = null;
+let folderPollTimer: NodeJS.Timeout | null = null;
 const globalMediaKeys: Record<MediaKey, boolean> = { playpause: false, next: false, prev: false, stop: false };
 
 function log(...args: unknown[]): void {
@@ -204,6 +345,107 @@ async function serveFile(request: Request, filePath: string, contentType: string
   return new Response(webStream, { status, headers });
 }
 
+let coverIndexLibrary: LibraryData | null = null;
+let coverIndexEnrichment: EnrichmentState | null = null;
+let coverUrlIndexIds = new Map<string, string>();
+
+function remoteCoverUrlFor(coverId: string): string | null {
+  const library = libraryService.getLibrary();
+  const enrichment = enrichmentService?.getState() ?? null;
+  if (library !== coverIndexLibrary || enrichment !== coverIndexEnrichment) {
+    coverIndexLibrary = library;
+    coverIndexEnrichment = enrichment;
+    coverUrlIndexIds = new Map();
+    for (const track of Object.values(library.tracks)) {
+      if (!track.coverUrl) continue;
+      const remoteId = coverIdForUrl(track.coverUrl);
+      if (remoteId && !coverUrlIndexIds.has(remoteId)) coverUrlIndexIds.set(remoteId, track.coverUrl);
+    }
+    if (enrichment) {
+      for (const profile of Object.values(enrichment.albums)) {
+        const url = profile.coverUrl;
+        if (!url) continue;
+        const remoteId = profile.coverId ?? coverIdForUrl(url);
+        if (remoteId && !coverUrlIndexIds.has(remoteId)) coverUrlIndexIds.set(remoteId, url);
+      }
+      for (const profile of Object.values(enrichment.artists)) {
+        const url = profile.imageUrl;
+        if (!url) continue;
+        const remoteId = profile.coverId ?? coverIdForUrl(url);
+        if (remoteId && !coverUrlIndexIds.has(remoteId)) coverUrlIndexIds.set(remoteId, url);
+      }
+    }
+  }
+  return coverUrlIndexIds.get(coverId) ?? null;
+}
+
+async function writeCoverFile(coverPath: string, data: Buffer): Promise<void> {
+  const tmp = path.join(
+    coversDir,
+    `.tmp-remote-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`
+  );
+  try {
+    await fs.writeFile(tmp, data, { mode: 0o600 });
+    await fs.rename(tmp, coverPath);
+  } catch (error) {
+    try {
+      await fs.unlink(tmp);
+    } catch {
+      // ignore cleanup failure
+    }
+    throw error;
+  }
+}
+
+async function serveRemoteCover(request: Request, coverId: string, coverPath: string): Promise<Response> {
+  try {
+    await fs.access(coverPath);
+  } catch {
+    const remoteUrl = remoteCoverUrlFor(coverId);
+    if (!remoteUrl) return notFound();
+    try {
+      const response = await fetch(remoteUrl, {
+        headers: { Accept: 'image/*', 'User-Agent': 'Muify/1.0 (Linux; local music client)' }
+      });
+      if (!response.ok) return notFound();
+      const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
+      if (contentType && !contentType.startsWith('image/')) return notFound();
+      const declared = Number(response.headers.get('content-length') ?? '0');
+      if (Number.isFinite(declared) && declared > MAX_COVER_BYTES) return notFound();
+      const data = Buffer.from(await response.arrayBuffer());
+      if (data.length === 0 || data.length > MAX_COVER_BYTES) return notFound();
+      await writeCoverFile(coverPath, data);
+    } catch {
+      return notFound();
+    }
+  }
+  return await serveFile(request, coverPath, mimeForCover(coverId), true);
+}
+
+async function proxyCloudAudio(request: Request, track: Track): Promise<Response> {
+  try {
+    const method = request.method === 'HEAD' ? 'HEAD' : 'GET';
+    const range = request.headers.get('range');
+    const upstream = await cloudService.openCloudAudio(track, { method, range });
+    if (!upstream) return notFound();
+    if (upstream.status !== 200 && upstream.status !== 206) return notFound();
+    const headers = new Headers();
+    for (const name of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'last-modified', 'etag']) {
+      const value = upstream.headers.get(name);
+      if (value) headers.set(name, value);
+    }
+    if (!headers.has('content-type')) headers.set('content-type', mimeForAudioPath(track.path || '.mp3'));
+    headers.set('cache-control', 'no-store');
+    if (!headers.has('accept-ranges')) headers.set('accept-ranges', 'bytes');
+    if (method === 'HEAD' || !upstream.body) {
+      return new Response(null, { status: upstream.status, headers });
+    }
+    return new Response(upstream.body, { status: upstream.status, headers });
+  } catch {
+    return notFound();
+  }
+}
+
 async function handleMuifyProtocol(request: Request): Promise<Response> {
   try {
     const url = new URL(request.url);
@@ -218,13 +460,20 @@ async function handleMuifyProtocol(request: Request): Promise<Response> {
       if (!isValidCoverId(id)) return notFound();
       const coverPath = path.join(coversDir, id);
       if (path.dirname(coverPath) !== coversDir) return notFound();
-      return await serveFile(request, coverPath, mimeForCover(id), true);
+      return await serveRemoteCover(request, id, coverPath);
     }
     if (url.hostname === 'audio') {
       if (!isValidTrackId(id)) return notFound();
       const track = libraryService.getLibrary().tracks[id];
       if (!track) return notFound();
-      return await serveFile(request, track.path, mimeForAudioPath(track.path), false);
+      if (track.path) {
+        const local = await serveFile(request, track.path, mimeForAudioPath(track.path), false);
+        if (local.status !== 404) return local;
+      }
+      if (track.cloud?.trackId && track.cloud.audioAvailable) {
+        return await proxyCloudAudio(request, track);
+      }
+      return notFound();
     }
     return notFound();
   } catch {
@@ -364,6 +613,190 @@ function createWindow(): void {
   void win.loadFile(rendererIndex).catch(logError);
 }
 
+function runBackgroundSyncs(): void {
+  try {
+    const cloudStatus = cloudService.status();
+    if (cloudStatus.enabled && cloudStatus.hasToken && !cloudStatus.syncing) {
+      void cloudService.syncNow().catch((error) => logError('automatic cloud sync failed:', error instanceof Error ? error.message : error));
+    }
+  } catch (error) {
+    logError('automatic cloud sync failed:', error);
+  }
+  try {
+    const telegramStatus = telegramService.status();
+    if (telegramStatus.connected && !telegramStatus.syncing) {
+      void telegramService.syncNow().catch((error) => logError('automatic Telegram sync failed:', error instanceof Error ? error.message : error));
+    }
+  } catch (error) {
+    logError('automatic Telegram sync failed:', error);
+  }
+}
+
+function scheduleHistorySync(): void {
+  if (historySyncTimer) return;
+  historySyncTimer = setTimeout(() => {
+    historySyncTimer = null;
+    void historyService.syncSystemPlaylists().catch((error) => logError('system playlist sync failed', error));
+  }, 350);
+  historySyncTimer.unref?.();
+}
+
+function scheduleDebouncedScan(): void {
+  if (folderWatchTimer) clearTimeout(folderWatchTimer);
+  folderWatchTimer = setTimeout(() => {
+    folderWatchTimer = null;
+    try {
+      void libraryService.requestScan().catch((error) => logError('folder watcher scan failed', error));
+    } catch (error) {
+      logError('folder watcher scan failed', error);
+    }
+  }, 1200);
+  folderWatchTimer.unref?.();
+}
+
+function configureFeatureWatchers(): void {
+  for (const watcher of folderWatchers.splice(0)) {
+    try {
+      watcher.close();
+    } catch {
+      // ignore
+    }
+  }
+  if (folderWatchTimer) {
+    clearTimeout(folderWatchTimer);
+    folderWatchTimer = null;
+  }
+  if (folderPollTimer) {
+    clearInterval(folderPollTimer);
+    folderPollTimer = null;
+  }
+  if (!settingsStore || !libraryService) return;
+  const settings = settingsStore.get();
+  const folders = libraryService.getLibrary().folders;
+  if (!settings.autoWatchFolders || folders.length === 0) return;
+  for (const folder of folders) {
+    try {
+      const watcher = watch(folder.path, { persistent: false, recursive: true }, () => scheduleDebouncedScan());
+      watcher.on('error', () => undefined);
+      folderWatchers.push(watcher);
+    } catch {
+      // Some filesystems do not support recursive watching; polling remains as a backstop.
+    }
+  }
+  folderPollTimer = setInterval(() => {
+    try {
+      if (settingsStore.get().autoWatchFolders) void libraryService.requestScan().catch(() => undefined);
+    } catch {
+      // ignore
+    }
+  }, 15 * 60 * 1000);
+  folderPollTimer.unref?.();
+}
+
+async function verifyLibraryFiles(): Promise<{ checked: number; missing: number; unreadable: number }> {
+  const tracks = Object.values(libraryService.getLibrary().tracks).filter((track) => Boolean(track.path));
+  let missing = 0;
+  let unreadable = 0;
+  for (const track of tracks) {
+    try {
+      const stat = await fs.stat(track.path);
+      if (!stat.isFile() || stat.size <= 0) missing += 1;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT' || code === 'ENOTDIR') missing += 1;
+      else unreadable += 1;
+    }
+  }
+  return { checked: tracks.length, missing, unreadable };
+}
+
+function sanitizeTorrentOptions(raw: unknown): TorrentAddOptions {
+  if (raw === undefined || raw === null) return {};
+  if (typeof raw !== 'object' || Array.isArray(raw)) throw new ValidationError('Invalid torrent options.');
+  const value = raw as Record<string, unknown>;
+  const optionalText = (key: string, max: number): string | undefined => {
+    if (value[key] === undefined || value[key] === null) return undefined;
+    if (typeof value[key] !== 'string') throw new ValidationError(`${key} must be a string.`);
+    return (value[key] as string).slice(0, max);
+  };
+  let selectedIndices: number[] | undefined;
+  if (Array.isArray(value.selectedIndices)) {
+    selectedIndices = value.selectedIndices
+      .filter((entry): entry is number => typeof entry === 'number' && Number.isInteger(entry) && entry >= 0)
+      .slice(0, 5000);
+  }
+  return {
+    name: optionalText('name', 300),
+    selectedIndices,
+    originLabel: optionalText('originLabel', 120),
+    licenseLabel: optionalText('licenseLabel', 200) ?? null,
+    attribution: optionalText('attribution', 600) ?? null,
+    sourcePageUrl: optionalText('sourcePageUrl', 2048) ?? null
+  };
+}
+
+async function inspectTorrentPath(filePath: string): Promise<TorrentPickResult> {
+  if (typeof filePath !== 'string' || filePath.length === 0 || filePath.length > 4096 || !path.isAbsolute(filePath)) {
+    throw new ValidationError('Choose a .torrent file to inspect.');
+  }
+  let stat;
+  try {
+    stat = await fs.stat(filePath);
+  } catch {
+    throw new ValidationError("That .torrent file couldn't be read.");
+  }
+  if (!stat.isFile()) throw new ValidationError('Choose a .torrent file.');
+  if (stat.size > 5 * 1024 * 1024) throw new ValidationError('That .torrent file is too large (max 5 MB).');
+  const bytes = await fs.readFile(filePath);
+  const preview = inspectTorrentBytes(bytes);
+  const { defaultTorrentSelection } = await import('../shared/torrent');
+  return {
+    filePath,
+    name: path.basename(filePath),
+    preview,
+    defaultSelection: defaultTorrentSelection(preview.files)
+  };
+}
+
+function requireTorrentsEnabled(): void {
+  if (!settingsStore.get().torrentsEnabled) {
+    throw new ValidationError('Torrents are off. Enable them in Settings → Cloud archive, Telegram & sources first.');
+  }
+}
+
+function scheduleStartupSyncs(): void {
+  if (startupSyncScheduled) return;
+  startupSyncScheduled = true;
+  const startupTimer = setTimeout(() => {
+    runBackgroundSyncs();
+  }, AUTO_SYNC_START_DELAY_MS);
+  startupTimer.unref?.();
+  cloudSyncTimer = setInterval(() => {
+    try {
+      const status = cloudService.status();
+      if (status.enabled && status.hasToken && !status.syncing) {
+        void cloudService.syncNow().catch((error) => logError('automatic cloud sync failed:', error instanceof Error ? error.message : error));
+      }
+    } catch {
+      // ignore background timer errors
+    }
+  }, CLOUD_AUTO_SYNC_INTERVAL_MS);
+  cloudSyncTimer.unref?.();
+  telegramSyncTimer = setInterval(() => {
+    try {
+      const status = telegramService.status();
+      if (status.connected && !status.syncing) {
+        void telegramService
+          .syncNow()
+          .catch((error) => logError('automatic Telegram sync failed:', error instanceof Error ? error.message : error));
+      }
+    } catch {
+      // ignore background timer errors
+    }
+  }, TELEGRAM_AUTO_SYNC_INTERVAL_MS);
+  telegramSyncTimer.unref?.();
+}
+
 function onRendererReady(): void {
   try {
     if (libraryService.getLibrary().folders.length > 0) {
@@ -373,6 +806,7 @@ function onRendererReady(): void {
     logError('startup scan failed', error);
   }
   void runUpdateCheck(false).catch((error) => logError('automatic update check failed', error));
+  scheduleStartupSyncs();
 }
 
 // ---------------------------------------------------------------------------
@@ -450,11 +884,20 @@ function registerIpc(): void {
       isPackaged: app.isPackaged,
       userDataPath: app.getPath('userData'),
       library: libraryService.getLibrary(),
-      playlists: playlistsStore.get(),
+      playlists: playlistService.get(),
       settings: settingsStore.get(),
       playbackState: playback,
       updateState: updateManager.getUiState(),
-      scan: libraryService.getProgress()
+      scan: libraryService.getProgress(),
+      cloud: cloudService.status(),
+      telegram: telegramService.status(),
+      imports: importService.status(),
+      history: historyService.status(),
+      enrichment: enrichmentService.getState(),
+      enrichmentProgress: enrichmentService.status(),
+      downloads: downloadService.getTasks(),
+      smartDownloads: downloadService.smartStates(),
+      torrents: torrentService.getTasks()
     };
   });
 
@@ -487,6 +930,7 @@ function registerIpc(): void {
       paths = rawPaths as string[];
     }
     const updated = await libraryService.addFolders(paths);
+    configureFeatureWatchers();
     scheduleScan();
     return updated;
   });
@@ -496,6 +940,7 @@ function registerIpc(): void {
       throw new ValidationError('Invalid folder path.');
     }
     const updated = await libraryService.removeFolder(rawPath);
+    configureFeatureWatchers();
     scheduleScan();
     return updated;
   });
@@ -505,18 +950,24 @@ function registerIpc(): void {
   });
 
   ipcMain.handle(CHANNELS.savePlaylists, async (_event, raw: unknown): Promise<PlaylistsData> => {
-    const clean = sanitizePlaylistsForSave(raw);
-    await playlistsStore.save(clean);
-    return clean;
+    return await playlistService.saveFromRenderer(raw);
   });
 
   ipcMain.handle(CHANNELS.saveSettings, async (_event, raw: unknown): Promise<Settings> => {
     const patch = sanitizeSettingsPatch(raw);
     const current = settingsStore.get();
-    const next: Settings = { ...current, autoCheckUpdates: patch.autoCheckUpdates };
+    const next: Settings = { ...current };
+    for (const [key, value] of Object.entries(patch)) {
+      if (value !== undefined) {
+        (next as unknown as Record<string, unknown>)[key] = value;
+      }
+    }
     await settingsStore.save(next);
     if (patch.autoCheckUpdates) {
       void runUpdateCheck(false).catch((error) => logError('automatic update check failed', error));
+    }
+    if (patch.autoWatchFolders !== undefined || patch.torrentsEnabled !== undefined) {
+      void configureFeatureWatchers();
     }
     return next;
   });
@@ -564,6 +1015,518 @@ function registerIpc(): void {
     }
     return state;
   });
+
+  ipcMain.handle(CHANNELS.cloudConfigure, async (_event, raw: unknown) => {
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      throw new ValidationError('Invalid cloud configuration.');
+    }
+    const input = raw as Record<string, unknown>;
+    if (typeof input.baseUrl !== 'string') throw new ValidationError('Server URL must be a string.');
+    if (input.token !== undefined && input.token !== null && typeof input.token !== 'string') {
+      throw new ValidationError('API token must be a string.');
+    }
+    if (input.useForDownloads !== undefined && typeof input.useForDownloads !== 'boolean') {
+      throw new ValidationError('The download switch must be true or false.');
+    }
+    return await cloudService.configure({
+      baseUrl: input.baseUrl,
+      token: typeof input.token === 'string' ? input.token : undefined,
+      useForDownloads: typeof input.useForDownloads === 'boolean' ? input.useForDownloads : undefined
+    });
+  });
+
+  ipcMain.handle(CHANNELS.cloudSetUseForDownloads, async (_event, rawValue: unknown) => {
+    if (typeof rawValue !== 'boolean') throw new ValidationError('The download switch must be true or false.');
+    return await cloudService.setUseForDownloads(rawValue);
+  });
+
+  ipcMain.handle(CHANNELS.cloudDisconnect, async () => {
+    return await cloudService.disconnect();
+  });
+
+  ipcMain.handle(CHANNELS.cloudSync, async () => {
+    return await cloudService.syncNow();
+  });
+
+  ipcMain.handle(CHANNELS.cloudDownloadTrack, async (_event, rawTrackId: unknown) => {
+    if (!isValidTrackId(rawTrackId)) throw new ValidationError('Invalid track id.');
+    return await cloudService.downloadTrack(rawTrackId);
+  });
+
+  ipcMain.handle(CHANNELS.cloudRequestTrack, async (_event, rawTrackId: unknown) => {
+    if (!isValidTrackId(rawTrackId)) throw new ValidationError('Invalid track id.');
+    return await cloudService.requestTrack(rawTrackId);
+  });
+
+  ipcMain.handle(CHANNELS.cloudRequestAlbum, async (_event, rawAlbumId: unknown) => {
+    if (typeof rawAlbumId !== 'string' || rawAlbumId.length === 0 || rawAlbumId.length > 1024) {
+      throw new ValidationError('Invalid album id.');
+    }
+    return await cloudService.requestAlbum(rawAlbumId);
+  });
+
+  ipcMain.handle(CHANNELS.cloudRequestArtist, async (_event, rawArtistId: unknown) => {
+    if (typeof rawArtistId !== 'string' || rawArtistId.length === 0 || rawArtistId.length > 1024) {
+      throw new ValidationError('Invalid artist id.');
+    }
+    return await cloudService.requestArtist(rawArtistId);
+  });
+
+  ipcMain.handle(CHANNELS.telegramConnect, async (_event, rawToken: unknown) => {
+    if (typeof rawToken !== 'string' || rawToken.length > 512) throw new ValidationError('Paste your BotFather bot token.');
+    const status = await telegramService.connect(rawToken);
+    if (status.connected && !status.syncing) {
+      void telegramService
+        .syncNow()
+        .catch((error) => logError('Telegram sync after connect failed:', error instanceof Error ? error.message : error));
+    }
+    return status;
+  });
+
+  ipcMain.handle(CHANNELS.telegramSetServerUrl, async (_event, rawUrl: unknown) => {
+    if (typeof rawUrl !== 'string' || rawUrl.length > 2048) throw new ValidationError('Enter a valid Bot API server URL.');
+    const status = await telegramService.setServerUrl(rawUrl);
+    if (status.connected && !status.syncing) {
+      void telegramService
+        .syncNow()
+        .catch((error) => logError('Telegram sync after server change failed:', error instanceof Error ? error.message : error));
+    }
+    return status;
+  });
+
+  ipcMain.handle(CHANNELS.telegramDisconnect, async () => {
+    return await telegramService.disconnect();
+  });
+
+  ipcMain.handle(CHANNELS.telegramSync, async () => {
+    return await telegramService.syncNow();
+  });
+
+  ipcMain.handle(CHANNELS.importPick, async (_event, rawMode: unknown) => {
+    const mode = rawMode === 'folder' ? 'folder' : rawMode === 'files' ? 'files' : null;
+    if (!mode) throw new ValidationError('Choose whether to import files or a folder.');
+    const options: Electron.OpenDialogOptions =
+      mode === 'files'
+        ? {
+            title: 'Import Spotify backup',
+            buttonLabel: 'Import',
+            properties: ['openFile', 'multiSelections'],
+            filters: [
+              { name: 'Spotify backup', extensions: ['zip', 'json'] },
+              { name: 'All files', extensions: ['*'] }
+            ]
+          }
+        : {
+            title: 'Import Spotify backup folder',
+            buttonLabel: 'Import folder',
+            properties: ['openDirectory', 'multiSelections']
+          };
+    const result = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options);
+    if (result.canceled || result.filePaths.length === 0) return null;
+    const imported = await importService.importPaths(result.filePaths);
+    if (settingsStore.get().autoEnrichOnImport && imported.tracksAdded > 0) {
+      void enrichmentService
+        .enrichMissing({ limit: 25 })
+        .catch((error) => logError('auto enrichment after import failed:', error instanceof Error ? error.message : error));
+    }
+    return imported;
+  });
+
+  ipcMain.handle(CHANNELS.importPaths, async (_event, rawPaths: unknown) => {
+    if (!Array.isArray(rawPaths) || rawPaths.length === 0 || rawPaths.length > 32) {
+      throw new ValidationError('Choose up to 32 backup files or folders.');
+    }
+    for (const candidate of rawPaths) {
+      if (typeof candidate !== 'string' || candidate.length === 0 || candidate.length > 4096 || !path.isAbsolute(candidate)) {
+        throw new ValidationError('Backup paths must be absolute paths.');
+      }
+    }
+    const result = await importService.importPaths(rawPaths as string[]);
+    if (settingsStore.get().autoEnrichOnImport && result.tracksAdded > 0) {
+      void enrichmentService
+        .enrichMissing({ limit: 25 })
+        .catch((error) => logError('auto enrichment after import failed:', error instanceof Error ? error.message : error));
+    }
+    return result;
+  });
+
+  ipcMain.handle(CHANNELS.verifyLibraryFiles, async () => {
+    return await verifyLibraryFiles();
+  });
+
+  ipcMain.handle(CHANNELS.openWebUrl, async (_event, raw: unknown): Promise<boolean> => {
+    if (!isAllowedWebUrl(raw)) return false;
+    try {
+      await shell.openExternal(raw as string);
+      return true;
+    } catch (error) {
+      logError('openWebUrl failed', error);
+      return false;
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // History + recent searches
+  // -------------------------------------------------------------------------
+
+  ipcMain.on(CHANNELS.historyRecordPlay, (event, raw: unknown) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) return;
+    if (!isValidTrackId(raw)) return;
+    void historyService.recordPlay(raw).catch((error) => logError('could not record play', error));
+  });
+
+  ipcMain.handle(CHANNELS.addRecentSearch, async (_event, raw: unknown) => {
+    if (typeof raw !== 'string' || raw.length > 200) throw new ValidationError('Invalid search query.');
+    return await historyService.addRecentSearch(raw);
+  });
+
+  ipcMain.handle(CHANNELS.removeRecentSearch, async (_event, raw: unknown) => {
+    if (typeof raw !== 'string' || raw.length > 200) throw new ValidationError('Invalid search query.');
+    return await historyService.removeRecentSearch(raw);
+  });
+
+  ipcMain.handle(CHANNELS.clearRecentSearches, async () => {
+    return await historyService.clearRecentSearches();
+  });
+
+  // -------------------------------------------------------------------------
+  // Downloads, archive, smart sourcing
+  // -------------------------------------------------------------------------
+
+  ipcMain.handle(CHANNELS.downloadDirectUrl, async (_event, raw: unknown) => {
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      throw new ValidationError('Invalid direct link request.');
+    }
+    const input = raw as Record<string, unknown>;
+    if (typeof input.url !== 'string' || input.url.length === 0 || input.url.length > 4096) {
+      throw new ValidationError('Enter a valid https:// audio link.');
+    }
+    for (const key of ['title', 'artist', 'album'] as const) {
+      if (input[key] !== undefined && (typeof input[key] !== 'string' || (input[key] as string).length > 300)) {
+        throw new ValidationError(`Invalid ${key}.`);
+      }
+    }
+    if (input.attachTrackId !== undefined && !isValidTrackId(input.attachTrackId)) {
+      throw new ValidationError('Invalid track id.');
+    }
+    return await downloadService.downloadDirectUrl({
+      url: input.url,
+      title: typeof input.title === 'string' ? input.title : undefined,
+      artist: typeof input.artist === 'string' ? input.artist : undefined,
+      album: typeof input.album === 'string' ? input.album : undefined,
+      attachTrackId: typeof input.attachTrackId === 'string' ? input.attachTrackId : undefined
+    });
+  });
+
+  ipcMain.handle(CHANNELS.smartDownload, async (_event, rawTrackId: unknown) => {
+    if (!isValidTrackId(rawTrackId)) throw new ValidationError('Invalid track id.');
+    return await downloadService.smartDownload(rawTrackId);
+  });
+
+  ipcMain.handle(CHANNELS.smartDownloadTracks, async (_event, rawIds: unknown, rawLimit: unknown) => {
+    if (!Array.isArray(rawIds) || rawIds.length === 0 || rawIds.length > 500) {
+      throw new ValidationError('Choose tracks to download.');
+    }
+    const ids: string[] = [];
+    for (const id of rawIds) {
+      if (!isValidTrackId(id)) throw new ValidationError('Invalid track id.');
+      if (!ids.includes(id)) ids.push(id);
+    }
+    const limit = typeof rawLimit === 'number' && Number.isFinite(rawLimit) ? Math.max(1, Math.min(25, Math.trunc(rawLimit))) : 25;
+    await downloadService.smartDownloadTracks(ids, limit);
+  });
+
+  ipcMain.handle(CHANNELS.findLegalSources, async (_event, rawTrackId: unknown) => {
+    if (!isValidTrackId(rawTrackId)) throw new ValidationError('Invalid track id.');
+    return await downloadService.findLegalSources(rawTrackId);
+  });
+
+  ipcMain.handle(CHANNELS.downloadArchiveMatch, async (_event, rawTrackId: unknown, rawMatch: unknown) => {
+    if (!isValidTrackId(rawTrackId)) throw new ValidationError('Invalid track id.');
+    if (typeof rawMatch !== 'object' || rawMatch === null || Array.isArray(rawMatch)) {
+      throw new ValidationError('Invalid source match.');
+    }
+    const candidate = rawMatch as Record<string, unknown>;
+    if (typeof candidate.track !== 'object' || candidate.track === null || Array.isArray(candidate.track)) {
+      throw new ValidationError('Invalid source match.');
+    }
+    const track = candidate.track as Record<string, unknown>;
+    if (typeof track.downloadUrl !== 'string' || !/^https?:\/\//i.test(track.downloadUrl)) {
+      throw new ValidationError('Invalid source download URL.');
+    }
+    const text = (value: unknown, max: number): string => (typeof value === 'string' ? value.slice(0, max) : '');
+    const cleanMatch = {
+      identifier: text(candidate.identifier, 200),
+      itemTitle: text(candidate.itemTitle, 300),
+      itemPageUrl: text(candidate.itemPageUrl, 2048),
+      verdict: candidate.verdict === 'exact' || candidate.verdict === 'strong' || candidate.verdict === 'possible' ? candidate.verdict : 'possible',
+      pinnable: candidate.pinnable === true,
+      score: typeof candidate.score === 'number' && Number.isFinite(candidate.score) ? candidate.score : 0,
+      confidence: typeof candidate.confidence === 'number' && Number.isFinite(candidate.confidence) ? candidate.confidence : 0,
+      reasons: Array.isArray(candidate.reasons) ? candidate.reasons.filter((entry): entry is string => typeof entry === 'string').slice(0, 6) : [],
+      track: {
+        id: text(track.id, 80),
+        title: text(track.title, 300),
+        artists: Array.isArray(track.artists) ? track.artists.filter((entry): entry is string => typeof entry === 'string').slice(0, 12) : [],
+        durationMs: typeof track.durationMs === 'number' && Number.isFinite(track.durationMs) ? Math.max(0, Math.trunc(track.durationMs)) : 0,
+        trackNumber: typeof track.trackNumber === 'number' ? Math.trunc(track.trackNumber) : null,
+        fileName: text(track.fileName, 300),
+        downloadUrl: track.downloadUrl,
+        sizeBytes: typeof track.sizeBytes === 'number' ? Math.max(0, Math.trunc(track.sizeBytes)) : 0,
+        coverUrl: text(track.coverUrl, 2048),
+        licenseUrl: typeof track.licenseUrl === 'string' ? track.licenseUrl.slice(0, 2048) : null,
+        license: text(track.license, 200),
+        sourceUrl: text(track.sourceUrl, 2048),
+        attribution: text(track.attribution, 600)
+      }
+    };
+    return await downloadService.downloadArchiveMatch(rawTrackId, cleanMatch as unknown as LegalSourceMatch);
+  });
+
+  ipcMain.handle(CHANNELS.enqueueTrackDownload, async (_event, rawTrackId: unknown) => {
+    if (!isValidTrackId(rawTrackId)) throw new ValidationError('Invalid track id.');
+    const track = libraryService.getLibrary().tracks[rawTrackId];
+    if (!track) throw new ValidationError('That track is no longer in your library.');
+    if (!track.downloadUrl) throw new ValidationError('No download link is available for this track.');
+    const label = track.source === 'archive' ? 'Internet Archive' : track.source === 'direct' ? 'Direct link' : 'Download';
+    return await downloadService.enqueueTrack({ trackId: rawTrackId, url: track.downloadUrl, sourceLabel: label });
+  });
+
+  ipcMain.handle(CHANNELS.pauseDownload, async (_event, rawTrackId: unknown) => {
+    if (!isValidTrackId(rawTrackId)) throw new ValidationError('Invalid track id.');
+    return await downloadService.pauseTask(rawTrackId);
+  });
+  ipcMain.handle(CHANNELS.resumeDownload, async (_event, rawTrackId: unknown) => {
+    if (!isValidTrackId(rawTrackId)) throw new ValidationError('Invalid track id.');
+    return await downloadService.resumeTask(rawTrackId);
+  });
+  ipcMain.handle(CHANNELS.cancelDownload, async (_event, rawTrackId: unknown) => {
+    if (!isValidTrackId(rawTrackId)) throw new ValidationError('Invalid track id.');
+    return await downloadService.cancelTask(rawTrackId);
+  });
+  ipcMain.handle(CHANNELS.retryDownload, async (_event, rawTrackId: unknown) => {
+    if (!isValidTrackId(rawTrackId)) throw new ValidationError('Invalid track id.');
+    return await downloadService.retryTask(rawTrackId);
+  });
+  ipcMain.handle(CHANNELS.removeDownload, async (_event, rawTrackId: unknown) => {
+    if (!isValidTrackId(rawTrackId)) throw new ValidationError('Invalid track id.');
+    await downloadService.removeTask(rawTrackId);
+  });
+  ipcMain.handle(CHANNELS.pauseAllDownloads, async () => await downloadService.pauseAll());
+  ipcMain.handle(CHANNELS.resumeAllDownloads, async () => await downloadService.resumeAll());
+  ipcMain.handle(CHANNELS.stopAllDownloads, async () => await downloadService.stopAll());
+  ipcMain.handle(CHANNELS.retryAllFailedDownloads, async () => await downloadService.retryAllFailed());
+  ipcMain.handle(CHANNELS.clearFinishedDownloads, async () => await downloadService.clearFinished());
+  ipcMain.handle(CHANNELS.storageSummary, async () => await downloadService.storageSummary());
+
+  // -------------------------------------------------------------------------
+  // Internet Archive
+  // -------------------------------------------------------------------------
+
+  ipcMain.handle(CHANNELS.searchArchive, async (_event, rawQuery: unknown, rawOptions: unknown) => {
+    if (typeof rawQuery !== 'string' || rawQuery.length > 200) throw new ValidationError('Invalid archive search query.');
+    const options = typeof rawOptions === 'object' && rawOptions !== null && !Array.isArray(rawOptions)
+      ? (rawOptions as Record<string, unknown>)
+      : {};
+    const page = typeof options.page === 'number' && Number.isFinite(options.page) ? Math.max(1, Math.trunc(options.page)) : 1;
+    const rows = typeof options.rows === 'number' && Number.isFinite(options.rows) ? Math.max(1, Math.min(50, Math.trunc(options.rows))) : 24;
+    return await archiveClient.search(rawQuery, {
+      permissiveOnly: !settingsStore.get().includeRestrictedLicenses,
+      page,
+      rows
+    });
+  });
+
+  ipcMain.handle(CHANNELS.getArchiveItem, async (_event, rawIdentifier: unknown) => {
+    if (typeof rawIdentifier !== 'string' || rawIdentifier.length === 0 || rawIdentifier.length > 200) {
+      throw new ValidationError('Invalid Internet Archive identifier.');
+    }
+    return await archiveClient.item(rawIdentifier);
+  });
+
+  ipcMain.handle(CHANNELS.archiveDownloadRelease, async (_event, rawIdentifier: unknown) => {
+    if (typeof rawIdentifier !== 'string' || rawIdentifier.length === 0 || rawIdentifier.length > 200) {
+      throw new ValidationError('Invalid Internet Archive identifier.');
+    }
+    const item = await archiveClient.item(rawIdentifier);
+    const result = await downloadService.downloadArchiveItem(item);
+    return { queued: result.queued, tracks: result.tracks.length };
+  });
+
+  ipcMain.handle(CHANNELS.archiveDownloadTrack, async (_event, rawIdentifier: unknown, rawFileName: unknown) => {
+    if (typeof rawIdentifier !== 'string' || rawIdentifier.length === 0 || rawIdentifier.length > 200) {
+      throw new ValidationError('Invalid Internet Archive identifier.');
+    }
+    if (typeof rawFileName !== 'string' || rawFileName.length === 0 || rawFileName.length > 500) {
+      throw new ValidationError('Invalid archive track.');
+    }
+    const item = await archiveClient.item(rawIdentifier);
+    const track = item.tracks.find((entry) => entry.fileName === rawFileName);
+    if (!track) throw new ValidationError('That track is not part of this release.');
+    return await downloadService.downloadArchiveTrack(track, item);
+  });
+
+  // -------------------------------------------------------------------------
+  // Torrents (opt-in)
+  // -------------------------------------------------------------------------
+
+  ipcMain.handle(CHANNELS.torrentSearch, async (_event, rawQuery: unknown) => {
+    requireTorrentsEnabled();
+    if (typeof rawQuery !== 'string' || rawQuery.length > 200) throw new ValidationError('Invalid torrent search query.');
+    return await torrentService.search(rawQuery);
+  });
+
+  ipcMain.handle(CHANNELS.torrentPickFile, async () => {
+    requireTorrentsEnabled();
+    const options: Electron.OpenDialogOptions = {
+      title: 'Choose a .torrent file',
+      buttonLabel: 'Choose',
+      properties: ['openFile'],
+      filters: [{ name: 'Torrent file', extensions: ['torrent'] }]
+    };
+    const result = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options);
+    if (result.canceled || result.filePaths.length === 0) return null;
+    return await inspectTorrentPath(result.filePaths[0]);
+  });
+
+  ipcMain.handle(CHANNELS.torrentInspectPath, async (_event, rawPath: unknown) => {
+    requireTorrentsEnabled();
+    if (typeof rawPath !== 'string') throw new ValidationError('Choose a .torrent file.');
+    return await inspectTorrentPath(rawPath);
+  });
+
+  ipcMain.handle(CHANNELS.torrentAddFile, async (_event, rawPath: unknown, rawOptions: unknown) => {
+    requireTorrentsEnabled();
+    if (typeof rawPath !== 'string' || rawPath.length === 0 || rawPath.length > 4096 || !path.isAbsolute(rawPath)) {
+      throw new ValidationError('Choose a .torrent file.');
+    }
+    return await torrentService.addTorrentFile(rawPath, sanitizeTorrentOptions(rawOptions));
+  });
+
+  ipcMain.handle(CHANNELS.torrentAddMagnet, async (_event, rawMagnet: unknown, rawOptions: unknown) => {
+    requireTorrentsEnabled();
+    if (typeof rawMagnet !== 'string' || rawMagnet.length === 0 || rawMagnet.length > 4096) {
+      throw new ValidationError('Enter a valid magnet link.');
+    }
+    return await torrentService.addMagnet(rawMagnet, sanitizeTorrentOptions(rawOptions));
+  });
+
+  ipcMain.handle(CHANNELS.torrentAddUrl, async (_event, rawUrl: unknown, rawOptions: unknown) => {
+    requireTorrentsEnabled();
+    if (typeof rawUrl !== 'string' || rawUrl.length === 0 || rawUrl.length > 4096) {
+      throw new ValidationError('Enter a valid .torrent link.');
+    }
+    return await torrentService.addTorrentUrl(rawUrl, sanitizeTorrentOptions(rawOptions));
+  });
+
+  const torrentIdArg = (raw: unknown): string => {
+    if (typeof raw !== 'string' || !/^tor-[a-z0-9]{6,32}$/.test(raw)) throw new ValidationError('Invalid torrent task id.');
+    return raw;
+  };
+
+  ipcMain.handle(CHANNELS.torrentSetSelection, async (_event, rawId: unknown, rawIndices: unknown) => {
+    const id = torrentIdArg(rawId);
+    if (!Array.isArray(rawIndices)) throw new ValidationError('Invalid file selection.');
+    const indices = rawIndices
+      .filter((entry): entry is number => typeof entry === 'number' && Number.isInteger(entry) && entry >= 0)
+      .slice(0, 5000);
+    return await torrentService.setTaskSelection(id, indices);
+  });
+  ipcMain.handle(CHANNELS.torrentPause, async (_event, rawId: unknown) => await torrentService.pauseTask(torrentIdArg(rawId)));
+  ipcMain.handle(CHANNELS.torrentResume, async (_event, rawId: unknown) => await torrentService.resumeTask(torrentIdArg(rawId)));
+  ipcMain.handle(CHANNELS.torrentCancel, async (_event, rawId: unknown) => await torrentService.cancelTask(torrentIdArg(rawId)));
+  ipcMain.handle(CHANNELS.torrentRemove, async (_event, rawId: unknown) => {
+    await torrentService.removeTask(torrentIdArg(rawId));
+  });
+  ipcMain.handle(CHANNELS.torrentPauseAll, async () => await torrentService.pauseAll());
+  ipcMain.handle(CHANNELS.torrentResumeAll, async () => await torrentService.resumeAll());
+  ipcMain.handle(CHANNELS.torrentStopAll, async () => await torrentService.stopAll());
+  ipcMain.handle(CHANNELS.torrentClearFinished, async () => await torrentService.clearFinished());
+
+  // -------------------------------------------------------------------------
+  // Catalog + enrichment + lyrics
+  // -------------------------------------------------------------------------
+
+  ipcMain.handle(CHANNELS.searchCatalog, async (_event, rawQuery: unknown) => {
+    if (typeof rawQuery !== 'string' || rawQuery.length > 200) throw new ValidationError('Invalid catalog search query.');
+    if (rawQuery.trim().length < 2) return { albums: [], artists: [], tracks: [] };
+    return await enrichmentService.searchCatalog(rawQuery);
+  });
+
+  ipcMain.handle(CHANNELS.ensureAlbumTracklist, async (_event, rawAlbumId: unknown, rawForce: unknown) => {
+    if (typeof rawAlbumId !== 'string' || rawAlbumId.length === 0 || rawAlbumId.length > 1024) {
+      throw new ValidationError('Invalid album id.');
+    }
+    return await enrichmentService.ensureAlbumTracklist(rawAlbumId, rawForce === true);
+  });
+
+  ipcMain.handle(CHANNELS.enrichAlbum, async (_event, rawAlbumId: unknown, rawForce: unknown) => {
+    if (typeof rawAlbumId !== 'string' || rawAlbumId.length === 0 || rawAlbumId.length > 1024) {
+      throw new ValidationError('Invalid album id.');
+    }
+    return await enrichmentService.ensureAlbumTracklist(rawAlbumId, rawForce === true);
+  });
+
+  ipcMain.handle(CHANNELS.enrichArtist, async (_event, rawArtistId: unknown, rawNameHint: unknown, rawForce: unknown) => {
+    if (typeof rawArtistId !== 'string' || rawArtistId.length === 0 || rawArtistId.length > 1024) {
+      throw new ValidationError('Invalid artist id.');
+    }
+    const nameHint = typeof rawNameHint === 'string' && rawNameHint.trim().length > 0 ? rawNameHint.slice(0, 200) : null;
+    return await enrichmentService.enrichArtist(rawArtistId, rawForce === true, nameHint);
+  });
+
+  ipcMain.handle(CHANNELS.enrichTrack, async (_event, rawTrackId: unknown, rawForce: unknown) => {
+    if (!isValidTrackId(rawTrackId)) throw new ValidationError('Invalid track id.');
+    await enrichmentService.enrichTrack(rawTrackId, rawForce === true);
+  });
+
+  ipcMain.handle(CHANNELS.enrichLibraryMissing, async (_event, rawForce: unknown) => {
+    return await enrichmentService.enrichMissing({ force: rawForce === true });
+  });
+
+  ipcMain.handle(CHANNELS.cancelEnrichment, async () => {
+    enrichmentService.cancel();
+  });
+
+  ipcMain.handle(CHANNELS.materializeCatalogTrack, async (_event, rawHit: unknown) => {
+    if (typeof rawHit !== 'object' || rawHit === null || Array.isArray(rawHit)) {
+      throw new ValidationError('Invalid catalog track.');
+    }
+    const hit = rawHit as Record<string, unknown>;
+    if (typeof hit.track !== 'object' || hit.track === null || Array.isArray(hit.track)) {
+      throw new ValidationError('Invalid catalog track.');
+    }
+    const track = hit.track as Record<string, unknown>;
+    if (typeof track.title !== 'string' || typeof hit.providerId !== 'string') {
+      throw new ValidationError('Invalid catalog track.');
+    }
+    return await enrichmentService.materializeCatalogTrack(rawHit as CatalogTrackHit);
+  });
+
+  ipcMain.handle(CHANNELS.ensureCatalogAlbum, async (_event, rawAlbum: unknown) => {
+    if (typeof rawAlbum !== 'object' || rawAlbum === null || Array.isArray(rawAlbum)) {
+      throw new ValidationError('Invalid catalog album.');
+    }
+    const album = rawAlbum as Record<string, unknown>;
+    if (typeof album.title !== 'string' || typeof album.artistName !== 'string') {
+      throw new ValidationError('Invalid catalog album.');
+    }
+    return await enrichmentService.ensureCatalogAlbum(rawAlbum as CatalogAlbum);
+  });
+
+  ipcMain.handle(CHANNELS.ensureCatalogArtist, async (_event, rawArtist: unknown) => {
+    if (typeof rawArtist !== 'object' || rawArtist === null || Array.isArray(rawArtist)) {
+      throw new ValidationError('Invalid catalog artist.');
+    }
+    const artist = rawArtist as Record<string, unknown>;
+    if (typeof artist.name !== 'string') throw new ValidationError('Invalid catalog artist.');
+    return await enrichmentService.ensureCatalogArtist(rawArtist as CatalogArtist);
+  });
+
+  ipcMain.handle(CHANNELS.fetchLyrics, async (_event, rawTrackId: unknown) => {
+    if (!isValidTrackId(rawTrackId)) throw new ValidationError('Invalid track id.');
+    return await lyricsService.fetch(rawTrackId);
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -604,12 +1567,130 @@ async function initServices(): Promise<void> {
     () => null,
     (raw) => sanitizePlaybackState(raw)
   );
+  cloudStore = new JsonStore<CloudState>(
+    path.join(userData, 'cloud.json'),
+    defaultCloudState,
+    (raw) => sanitizeCloudState(raw)
+  );
+  telegramStore = new JsonStore<TelegramState>(
+    path.join(userData, 'telegram.json'),
+    () => emptyTelegramState(),
+    (raw) => sanitizeTelegramState(raw)
+  );
+  importStore = new JsonStore<ImportStatus>(
+    path.join(userData, 'imports.json'),
+    () => ({ version: 1, lastImportAt: null, backups: [] }),
+    (raw) => sanitizeImportStatus(raw)
+  );
+  historyStore = new JsonStore<HistoryState>(
+    path.join(userData, 'history.json'),
+    defaultHistoryState,
+    (raw) => sanitizeHistoryState(raw)
+  );
+  enrichmentStore = new JsonStore<EnrichmentState>(
+    path.join(userData, 'enrichment.json'),
+    defaultEnrichmentState,
+    (raw) => sanitizeEnrichmentState(raw)
+  );
+  downloadStore = new JsonStore<DownloadState>(
+    path.join(userData, 'downloads.json'),
+    defaultDownloadState,
+    (raw) => sanitizeDownloadState(raw)
+  );
+  torrentStore = new JsonStore<TorrentState>(
+    path.join(userData, 'torrents.json'),
+    defaultTorrentState,
+    (raw) => sanitizeTorrentState(raw)
+  );
 
-  await Promise.all([libraryStore.load(), playlistsStore.load(), settingsStore.load(), stateStore.load()]);
+  await Promise.all([
+    libraryStore.load(),
+    playlistsStore.load(),
+    settingsStore.load(),
+    stateStore.load(),
+    cloudStore.load(),
+    telegramStore.load(),
+    importStore.load(),
+    historyStore.load(),
+    enrichmentStore.load(),
+    downloadStore.load(),
+    torrentStore.load()
+  ]);
 
   libraryService = new LibraryService(libraryStore, coversDir, {
     onProgress: (progress: ScanProgress) => sendToRenderer(CHANNELS.scanProgress, progress),
-    onLibraryUpdated: (library: LibraryData) => sendToRenderer(CHANNELS.libraryUpdated, library)
+    onLibraryUpdated: (library: LibraryData) => {
+      sendToRenderer(CHANNELS.libraryUpdated, library);
+      scheduleHistorySync();
+    }
+  });
+  playlistService = new PlaylistService(playlistsStore, {
+    onUpdated: (data) => sendToRenderer(CHANNELS.playlistsUpdated, data)
+  });
+  historyService = new HistoryService({
+    store: historyStore,
+    libraryService,
+    playlistService,
+    onState: (state: HistoryState) => sendToRenderer(CHANNELS.historyState, state)
+  });
+  catalogClient = new OpenCatalogClient();
+  archiveClient = new InternetArchiveClient();
+  lyricsService = new LyricsService({
+    fetchLyrics: (input) => catalogClient.fetchLyrics(input),
+    getLibrary: () => libraryService.getLibrary()
+  });
+  enrichmentService = new EnrichmentService({
+    store: enrichmentStore,
+    libraryService,
+    client: catalogClient,
+    onState: (state: EnrichmentState) => sendToRenderer(CHANNELS.enrichmentState, state),
+    onProgress: (progress: EnrichmentProgress) => sendToRenderer(CHANNELS.enrichmentProgress, progress)
+  });
+  cloudService = new CloudService({
+    store: cloudStore,
+    libraryService,
+    playlistService,
+    userDataDir: userData,
+    onState: (status: CloudStatus) => sendToRenderer(CHANNELS.cloudState, status)
+  });
+  telegramService = new TelegramService({
+    store: telegramStore,
+    libraryService,
+    playlistService,
+    userDataDir: userData,
+    onState: (status: TelegramStatus) => sendToRenderer(CHANNELS.telegramState, status)
+  });
+  importService = new ImportService({
+    store: importStore,
+    libraryService,
+    playlistService,
+    onState: (status: ImportStatus) => sendToRenderer(CHANNELS.importsState, status)
+  });
+  downloadService = new DownloadService({
+    store: downloadStore,
+    libraryService,
+    playlistService,
+    historyService,
+    cloudService,
+    archiveClient,
+    userDataDir: userData,
+    includeRestrictedLicenses: () => settingsStore.get().includeRestrictedLicenses,
+    onState: (tasks) => sendToRenderer(CHANNELS.downloadsState, tasks),
+    onSmartState: (states) => sendToRenderer(CHANNELS.smartDownloadsState, states),
+    onDownloaded: (trackId) => {
+      if (settingsStore.get().autoEnrichOnImport) {
+        void enrichmentService
+          .enrichTrack(trackId)
+          .catch((error) => logError('auto enrichment after download failed:', error instanceof Error ? error.message : error));
+      }
+    }
+  });
+  torrentService = new TorrentService({
+    store: torrentStore,
+    libraryService,
+    historyService,
+    userDataDir: userData,
+    onState: (tasks) => sendToRenderer(CHANNELS.torrentState, tasks)
   });
 
   updateManager = new UpdateManager({
@@ -619,6 +1700,12 @@ async function initServices(): Promise<void> {
     onStateChanged: (state) => sendToRenderer(CHANNELS.updateState, state),
     onProgress: (download) => sendToRenderer(CHANNELS.updateProgress, download)
   });
+  await Promise.all([
+    downloadService.restore().catch((error) => logError('download restore failed', error)),
+    torrentService.restore().catch((error) => logError('torrent restore failed', error))
+  ]);
+  await historyService.syncSystemPlaylists().catch((error) => logError('system playlist sync failed', error));
+  configureFeatureWatchers();
   log(`data directory: ${userData}`);
 }
 
@@ -641,6 +1728,11 @@ if (!gotSingleInstanceLock) {
       await initServices();
       registerIpc();
       protocol.handle('muify', (request) => handleMuifyProtocol(request));
+      if (process.platform === 'linux') {
+        await migrateLegacyDesktopEntry({ iconSource: resolveWindowIcon() }).catch((error) =>
+          logError('desktop entry migration failed', error)
+        );
+      }
       createWindow();
       registerMediaKeys();
     })
@@ -670,7 +1762,14 @@ if (!gotSingleInstanceLock) {
       libraryStore.flush(),
       playlistsStore.flush(),
       settingsStore.flush(),
-      stateStore.flush()
+      stateStore.flush(),
+      cloudStore.flush(),
+      telegramStore.flush(),
+      importStore.flush(),
+      historyStore.flush(),
+      enrichmentStore.flush(),
+      downloadStore.flush(),
+      torrentStore.flush()
     ]).finally(() => {
       app.quit();
     });
@@ -678,5 +1777,18 @@ if (!gotSingleInstanceLock) {
 
   app.on('will-quit', () => {
     globalShortcut.unregisterAll();
+    if (cloudSyncTimer) clearInterval(cloudSyncTimer);
+    if (telegramSyncTimer) clearInterval(telegramSyncTimer);
+    if (folderWatchTimer) clearTimeout(folderWatchTimer);
+    if (historySyncTimer) clearTimeout(historySyncTimer);
+    if (folderPollTimer) clearInterval(folderPollTimer);
+    for (const watcher of folderWatchers.splice(0)) {
+      try {
+        watcher.close();
+      } catch {
+        // ignore
+      }
+    }
+    torrentService?.dispose();
   });
 }

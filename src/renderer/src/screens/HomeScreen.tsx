@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import type { MouseEvent as ReactMouseEvent } from 'react';
 import { formatLongDuration, resolveTracks, songCountLabel } from '../../../shared/library';
 import type { Album, Artist, Mix, Playlist } from '../../../shared/types';
@@ -6,18 +6,21 @@ import { MediaCard, QuickTile, SectionHeader } from '../components/Cards';
 import { CoverArt } from '../components/CoverArt';
 import { EmptyState } from '../components/EmptyState';
 import {
+  DownloadIcon,
   FolderIcon,
   FolderPlusIcon,
   NextIcon,
   PlayIcon,
   PlusIcon,
   QueueIcon,
+  SearchIcon,
   ShieldIcon,
   SparklesIcon,
   MusicNoteIcon,
   HeadphonesIcon
 } from '../components/Icons';
 import { useAlbumMenu, useArtistMenu, usePlaylistMenu } from '../components/menus';
+import { TrackList } from '../components/TrackList';
 import { useLibrary } from '../state/library';
 import { useNavigation } from '../state/navigation';
 import { usePlayer } from '../state/player';
@@ -50,7 +53,9 @@ export function HomeScreen() {
     likedCount,
     isAddingFolder,
     addFolders,
-    coverIdsForPlaylist
+    coverIdsForPlaylist,
+    isTrackPlayable,
+    history
   } = useLibrary();
   const { navigate } = useNavigation();
   const { state, currentTrack, playContext, togglePlay, toggleShuffle, playNext, addToQueue } = usePlayer();
@@ -65,11 +70,17 @@ export function HomeScreen() {
   const todayLabel = useMemo(() => formatToday(now), [now]);
   const isEmpty = stats.trackCount === 0;
   const activeContext = state.recentlyPlayed[0] ?? null;
+  const [contentFilter, setContentFilter] = useState<'all' | 'music' | 'playlists'>('all');
 
   const likedIds = useMemo(
     () => resolveTracks(playlistsData.likedTrackIds, tracksById).map((track) => track.id),
     [playlistsData.likedTrackIds, tracksById]
   );
+  const playableOf = (ids: string[]) =>
+    ids.filter((id) => {
+      const track = tracksById[id];
+      return Boolean(track && isTrackPlayable(track));
+    });
 
   const isContextActive = (type: string, id: string, ids: readonly string[]) =>
     Boolean(
@@ -83,27 +94,34 @@ export function HomeScreen() {
   const playlistIds = (playlist: Playlist) => resolveTracks(playlist.trackIds, tracksById).map((track) => track.id);
 
   const playLiked = () => {
-    if (likedIds.length === 0) return;
+    const ids = playableOf(likedIds);
+    if (ids.length === 0) return;
     if (isContextActive('liked', 'liked', likedIds)) togglePlay();
-    else playContext(likedIds, { recent: { type: 'liked', id: 'liked' } });
+    else playContext(ids, { recent: { type: 'liked', id: 'liked' } });
   };
   const playPlaylist = (playlist: Playlist) => {
-    const ids = playlistIds(playlist);
+    const ids = playableOf(playlistIds(playlist));
     if (ids.length === 0) return;
     if (isContextActive('playlist', playlist.id, ids)) togglePlay();
     else playContext(ids, { recent: { type: 'playlist', id: playlist.id } });
   };
   const playAlbum = (album: Album) => {
-    if (isContextActive('album', album.id, album.trackIds)) togglePlay();
-    else playContext(album.trackIds, { recent: { type: 'album', id: album.id } });
+    const ids = playableOf(album.trackIds);
+    if (ids.length === 0) return;
+    if (isContextActive('album', album.id, ids)) togglePlay();
+    else playContext(ids, { recent: { type: 'album', id: album.id } });
   };
   const playArtist = (artist: Artist) => {
-    if (isContextActive('artist', artist.id, artist.trackIds)) togglePlay();
-    else playContext(artist.trackIds, { recent: { type: 'artist', id: artist.id } });
+    const ids = playableOf(artist.trackIds);
+    if (ids.length === 0) return;
+    if (isContextActive('artist', artist.id, ids)) togglePlay();
+    else playContext(ids, { recent: { type: 'artist', id: artist.id } });
   };
   const playMix = (mix: Mix) => {
-    if (isContextActive('mix', mix.id, mix.trackIds)) togglePlay();
-    else playContext(mix.trackIds, { recent: { type: 'mix', id: mix.id } });
+    const ids = playableOf(mix.trackIds);
+    if (ids.length === 0) return;
+    if (isContextActive('mix', mix.id, ids)) togglePlay();
+    else playContext(ids, { recent: { type: 'mix', id: mix.id } });
   };
 
   const mixMenuItems = (mix: Mix): MenuItem[] => [
@@ -172,6 +190,20 @@ export function HomeScreen() {
     [albums]
   );
 
+  const recentPlayTracks = useMemo(
+    () => resolveTracks(history.recentTrackIds, tracksById),
+    [history.recentTrackIds, tracksById]
+  );
+  const downloadedAlbums = useMemo(
+    () =>
+      albums
+        .filter((album) => album.trackIds.some((id) => Boolean(tracksById[id]?.path)))
+        .slice()
+        .sort((a, b) => b.addedAt - a.addedAt)
+        .slice(0, 6),
+    [albums, tracksById]
+  );
+
   if (isEmpty) {
     return (
       <div className="home home--empty">
@@ -187,7 +219,7 @@ export function HomeScreen() {
           description={
             <>
               Add a folder of music from this computer and Muify will index your songs, albums and artists — complete
-              with cover art and tags. Everything stays on your machine: no account, no ads, no cloud.
+              with cover art and tags. Everything stays on your machine: no account, no ads, no telemetry.
             </>
           }
           actions={
@@ -432,18 +464,85 @@ export function HomeScreen() {
         </div>
       </section>
 
-      <section className="home-section" aria-label={recentCards.length > 0 ? 'Jump back in' : 'Recently added'}>
-        <SectionHeader title={recentCards.length > 0 ? 'Jump back in' : 'Recently added'} />
-        <div className="card-grid">
-          {recentCards.length > 0
-            ? recentCards.map(renderRecentCard)
-            : recentlyAddedAlbums.map((album) =>
-                renderRecentCard({ key: `album-${album.id}`, kind: 'album', album })
-              )}
-        </div>
-      </section>
+      <div className="home-filter-chips" role="group" aria-label="Home content filter">
+        {(['all', 'music', 'playlists'] as const).map((option) => (
+          <button
+            key={option}
+            type="button"
+            className={contentFilter === option ? 'side-chip is-active' : 'side-chip'}
+            aria-pressed={contentFilter === option}
+            onClick={() => setContentFilter(option)}
+          >
+            {option === 'all' ? 'All' : option === 'music' ? 'Music' : 'Playlists'}
+          </button>
+        ))}
+      </div>
 
-      {mixes.length > 0 ? (
+      {contentFilter !== 'playlists' ? (
+        <>
+          <section className="home-section" aria-label={recentCards.length > 0 ? 'Jump back in' : 'Recently added'}>
+            <SectionHeader title={recentCards.length > 0 ? 'Jump back in' : 'Recently added'} />
+            <div className="card-grid">
+              {recentCards.length > 0
+                ? recentCards.map(renderRecentCard)
+                : recentlyAddedAlbums.map((album) =>
+                    renderRecentCard({ key: `album-${album.id}`, kind: 'album', album })
+                  )}
+            </div>
+          </section>
+
+          {recentPlayTracks.length > 0 ? (
+            <section className="home-section" aria-label="Recent plays">
+              <SectionHeader title="Recent plays" actionLabel="Show all" onAction={() => navigate({ name: 'playlist', id: 'pl_recent_plays' })} />
+              <TrackList
+                tracks={recentPlayTracks.slice(0, 5)}
+                contextIds={recentPlayTracks.map((track) => track.id)}
+                showAlbum
+                showCover
+                label="Recent plays"
+              />
+            </section>
+          ) : null}
+
+          {downloadedAlbums.length > 0 ? (
+            <section className="home-section" aria-label="Downloaded albums">
+              <SectionHeader title="Downloaded albums" actionLabel="Show library" onAction={() => navigate({ name: 'library', tab: 'albums' })} />
+              <div className="card-grid">
+                {downloadedAlbums.map((album) => (
+                  <MediaCard
+                    key={`downloaded-${album.id}`}
+                    title={album.title}
+                    subtitle={`${album.artist}${album.year ? ` • ${album.year}` : ''}`}
+                    cover={<CoverArt kind="album" coverId={album.coverId} seed={album.id} alt={`${album.title} cover`} />}
+                    onOpen={() => navigate({ name: 'album', id: album.id })}
+                    onPlay={() => playAlbum(album)}
+                    playing={state.isPlaying && isContextActive('album', album.id, album.trackIds)}
+                    onMore={(button) => albumMenu.openFromButton(button, album)}
+                    onContextMenu={(event) => albumMenu.openAt(event, album)}
+                    menuLabel={`More options for ${album.title}`}
+                  />
+                ))}
+              </div>
+            </section>
+          ) : null}
+
+          <section className="home-section" aria-label="Discover licensed music">
+            <div className="discover-card">
+              <span className="discover-card__icon" aria-hidden="true">
+                <DownloadIcon size={24} />
+              </span>
+              <div className="discover-card__text">
+                <strong>Discover free music on the Internet Archive</strong>
+                <span>Browse Creative Commons and public-domain netlabel releases you can download legally.</span>
+              </div>
+              <button type="button" className="btn btn--outline" onClick={() => navigate({ name: 'archiveSearch' })}>
+                <SearchIcon size={16} />
+                Explore Internet Archive
+              </button>
+            </div>
+          </section>
+
+          {mixes.length > 0 ? (
         <section className="home-section" aria-label="Made for you">
           <SectionHeader title="Made for you" />
           <div className="card-grid">
@@ -467,8 +566,11 @@ export function HomeScreen() {
           </p>
         </section>
       ) : null}
+        </>
+      ) : null}
 
-      {playlists.length > 0 ? (
+      {contentFilter !== 'music' ? (
+        playlists.length > 0 ? (
         <section className="home-section" aria-label="Your playlists">
           <SectionHeader title="Your playlists" actionLabel="Show all" onAction={() => navigate({ name: 'library', tab: 'playlists' })} />
           <div className="card-grid">
@@ -511,7 +613,8 @@ export function HomeScreen() {
             Create playlist
           </button>
         </section>
-      )}
+        )
+      ) : null}
     </div>
   );
 }

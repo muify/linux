@@ -1,14 +1,19 @@
 import path from 'node:path';
 import type {
+  CloudTrackLink,
+  DownloadQuality,
+  EqualizerPreset,
   LibraryData,
   LibraryFolder,
   PersistedPlaybackState,
+  Playlist,
   PlaylistsData,
   QueueEntry,
   RecentItem,
   RepeatMode,
   Settings,
-  Track
+  Track,
+  TrackSource
 } from '../shared/types';
 import { MAX_PLAYLIST_DESCRIPTION, MAX_PLAYLIST_NAME, MAX_PLAYLISTS, MAX_PLAYLIST_TRACKS } from '../shared/playlists';
 import { defaultSettings, emptyLibrary, emptyPlaylists } from '../shared/types';
@@ -71,23 +76,113 @@ export function isPathInside(child: string, parent: string): boolean {
 // Library
 // ---------------------------------------------------------------------------
 
+const TRACK_SOURCES: readonly TrackSource[] = [
+  'local',
+  'cloud',
+  'spotify',
+  'telegram',
+  'archive',
+  'direct',
+  'torrent',
+  'catalog',
+  'import'
+];
+const SETTING_QUALITIES: readonly DownloadQuality[] = ['normal', 'high', 'very_high'];
+const EQUALIZER_PRESETS: readonly EqualizerPreset[] = ['flat', 'bass', 'rock', 'pop', 'vocal', 'electronic'];
+
+function cleanStringList(value: unknown, maxItems: number, maxLength: number): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const out: string[] = [];
+  for (const entry of value) {
+    const clean = cleanOptionalString(entry, maxLength);
+    if (clean && !out.includes(clean)) out.push(clean);
+    if (out.length >= maxItems) break;
+  }
+  return out;
+}
+const CLOUD_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+
+function cleanOptionalString(value: unknown, maxLength: number): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return null;
+  return trimmed.slice(0, maxLength);
+}
+
+function safeHttpUrl(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (trimmed.length === 0 || trimmed.length > 2048) return null;
+  try {
+    const url = new URL(trimmed);
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+    if (url.username || url.password) return null;
+    return trimmed;
+  } catch {
+    return null;
+  }
+}
+
+function sanitizeCloudLink(raw: unknown): CloudTrackLink | undefined {
+  if (!isRecord(raw)) return undefined;
+  if (typeof raw.trackId !== 'string' || !CLOUD_ID_RE.test(raw.trackId)) return undefined;
+  const idOrNull = (value: unknown): string | null =>
+    typeof value === 'string' && CLOUD_ID_RE.test(value) ? value : null;
+  let streamPath: string | null = null;
+  if (typeof raw.streamPath === 'string') {
+    const candidate = raw.streamPath.trim();
+    if (candidate.startsWith('/v1/') && candidate.length <= 2048 && !candidate.includes('..')) {
+      streamPath = candidate;
+    }
+  }
+  const audioAvailable = raw.audioAvailable === true;
+  const audioStatus =
+    cleanOptionalString(raw.audioStatus, 40) ?? (audioAvailable ? 'available' : 'none');
+  return {
+    trackId: raw.trackId,
+    artistId: idOrNull(raw.artistId),
+    albumId: idOrNull(raw.albumId),
+    streamPath,
+    audioAvailable,
+    audioStatus,
+    provider: cleanOptionalString(raw.provider, 60),
+    license: cleanOptionalString(raw.license, 200),
+    sourceUrl: safeHttpUrl(raw.sourceUrl),
+    updatedAt: nonNegativeInt(raw.updatedAt) ?? 0
+  };
+}
+
 export function sanitizeTrack(raw: unknown): Track | null {
   if (!isRecord(raw)) return null;
   if (!isValidTrackId(raw.id)) return null;
-  if (typeof raw.path !== 'string' || raw.path.length === 0 || raw.path.length > 4096) return null;
-  if (!path.isAbsolute(raw.path)) return null;
+  const source: TrackSource =
+    typeof raw.source === 'string' && (TRACK_SOURCES as readonly string[]).includes(raw.source)
+      ? (raw.source as TrackSource)
+      : 'local';
+  let trackPath = '';
+  if (source === 'local' || source === 'telegram') {
+    if (typeof raw.path !== 'string' || raw.path.length === 0 || raw.path.length > 4096) return null;
+    if (!path.isAbsolute(raw.path)) return null;
+    trackPath = path.normalize(raw.path);
+  } else {
+    if (typeof raw.path !== 'string' || raw.path.length > 4096) return null;
+    if (raw.path.length > 0) {
+      if (!path.isAbsolute(raw.path)) return null;
+      trackPath = path.normalize(raw.path);
+    }
+  }
   const now = Date.now();
   const coverId = isValidCoverId(raw.coverId) ? raw.coverId : null;
-  return {
+  const track: Track = {
     id: raw.id,
-    path: path.normalize(raw.path),
+    path: trackPath,
     title: stringOr(raw.title, 'Unknown Title'),
     artist: stringOr(raw.artist, 'Unknown Artist'),
     album: stringOr(raw.album, 'Unknown Album'),
     albumArtist: stringOr(raw.albumArtist, 'Unknown Artist'),
     trackNumber: positiveIntOrNull(raw.trackNumber),
     discNumber: positiveIntOrNull(raw.discNumber),
-    year: positiveIntOrNull(raw.year) ?? (positiveIntOrNull(raw.year) === null ? null : null),
+    year: positiveIntOrNull(raw.year),
     genre: typeof raw.genre === 'string' && raw.genre.trim().length > 0 ? raw.genre.trim().slice(0, 200) : null,
     durationMs: nonNegativeInt(raw.durationMs) ?? 0,
     coverId,
@@ -100,6 +195,40 @@ export function sanitizeTrack(raw: unknown): Track | null {
     addedAt: finiteNumber(raw.addedAt) ?? now,
     updatedAt: finiteNumber(raw.updatedAt) ?? now
   };
+  if (source !== 'local') track.source = source;
+  const cloud = sanitizeCloudLink(raw.cloud);
+  if (cloud) track.cloud = cloud;
+  if ('coverUrl' in raw) track.coverUrl = safeHttpUrl(raw.coverUrl);
+  if ('isrc' in raw) track.isrc = cleanOptionalString(raw.isrc, 40);
+  if (typeof raw.explicit === 'boolean') track.explicit = raw.explicit;
+  if ('spotifyUri' in raw) track.spotifyUri = cleanOptionalString(raw.spotifyUri, 300);
+  if ('spotifyId' in raw) track.spotifyId = cleanOptionalString(raw.spotifyId, 128);
+  if ('sourceUrl' in raw) track.sourceUrl = safeHttpUrl(raw.sourceUrl);
+  if ('attribution' in raw) track.attribution = cleanOptionalString(raw.attribution, 600);
+  if ('mbid' in raw) track.mbid = cleanOptionalString(raw.mbid, 80);
+  if ('genres' in raw) track.genres = cleanStringList(raw.genres, 12, 80);
+  if ('tags' in raw) track.tags = cleanStringList(raw.tags, 24, 80);
+  if ('label' in raw) track.label = cleanOptionalString(raw.label, 200);
+  if ('releaseDate' in raw) track.releaseDate = cleanOptionalString(raw.releaseDate, 40);
+  if ('albumType' in raw) track.albumType = cleanOptionalString(raw.albumType, 40);
+  if (typeof raw.enrichedAt === 'number' && Number.isFinite(raw.enrichedAt) && raw.enrichedAt >= 0) {
+    track.enrichedAt = Math.trunc(raw.enrichedAt);
+  }
+  if ('enrichmentSources' in raw) {
+    track.enrichmentSources = cleanStringList(raw.enrichmentSources, 12, 60) ?? [];
+  }
+  if (
+    typeof raw.enrichmentConfidence === 'number' &&
+    Number.isFinite(raw.enrichmentConfidence) &&
+    raw.enrichmentConfidence >= 0 &&
+    raw.enrichmentConfidence <= 1
+  ) {
+    track.enrichmentConfidence = raw.enrichmentConfidence;
+  }
+  if ('downloadUrl' in raw) track.downloadUrl = safeHttpUrl(raw.downloadUrl);
+  if ('license' in raw) track.license = cleanOptionalString(raw.license, 200);
+  if ('previewUrl' in raw) track.previewUrl = safeHttpUrl(raw.previewUrl);
+  return track;
 }
 
 export function sanitizeLibraryData(raw: unknown): LibraryData | null {
@@ -192,7 +321,10 @@ export function sanitizePlaylistsForSave(raw: unknown): PlaylistsData {
     const now = Date.now();
     const createdAt = finiteNumber(entry.createdAt) ?? now;
     const updatedAt = finiteNumber(entry.updatedAt) ?? createdAt;
-    return { id: entry.id, name, description, trackIds, createdAt, updatedAt };
+    const playlist: Playlist = { id: entry.id, name, description, trackIds, createdAt, updatedAt };
+    if (entry.pinned === true) playlist.pinned = true;
+    if (entry.system === true) playlist.system = true;
+    return playlist;
   });
   return {
     version: 1,
@@ -217,11 +349,40 @@ export function loadPlaylistsData(raw: unknown): PlaylistsData {
 export function sanitizeSettingsForLoad(raw: unknown): Settings | null {
   if (!isRecord(raw) || raw.version !== 1) return null;
   if (typeof raw.autoCheckUpdates !== 'boolean') return null;
+  const defaults = defaultSettings();
   const lastCheck =
     raw.lastUpdateCheckAt === null || raw.lastUpdateCheckAt === undefined
       ? null
       : finiteNumber(raw.lastUpdateCheckAt);
-  return { version: 1, autoCheckUpdates: raw.autoCheckUpdates, lastUpdateCheckAt: lastCheck };
+  const quality = SETTING_QUALITIES.includes(raw.downloadQuality as DownloadQuality)
+    ? (raw.downloadQuality as DownloadQuality)
+    : defaults.downloadQuality;
+  const preset = EQUALIZER_PRESETS.includes(raw.equalizerPreset as EqualizerPreset)
+    ? (raw.equalizerPreset as EqualizerPreset)
+    : defaults.equalizerPreset;
+  const crossfade =
+    typeof raw.crossfadeSeconds === 'number' && Number.isFinite(raw.crossfadeSeconds)
+      ? Math.max(0, Math.min(12, raw.crossfadeSeconds))
+      : defaults.crossfadeSeconds;
+  const speed =
+    typeof raw.playbackSpeed === 'number' && Number.isFinite(raw.playbackSpeed)
+      ? Math.max(0.5, Math.min(2, raw.playbackSpeed))
+      : defaults.playbackSpeed;
+  return {
+    version: 1,
+    autoCheckUpdates: raw.autoCheckUpdates,
+    lastUpdateCheckAt: lastCheck,
+    downloadQuality: quality,
+    includeRestrictedLicenses:
+      typeof raw.includeRestrictedLicenses === 'boolean' ? raw.includeRestrictedLicenses : defaults.includeRestrictedLicenses,
+    autoEnrichOnImport: typeof raw.autoEnrichOnImport === 'boolean' ? raw.autoEnrichOnImport : defaults.autoEnrichOnImport,
+    torrentsEnabled: typeof raw.torrentsEnabled === 'boolean' ? raw.torrentsEnabled : defaults.torrentsEnabled,
+    crossfadeSeconds: crossfade,
+    normalizeVolume: typeof raw.normalizeVolume === 'boolean' ? raw.normalizeVolume : defaults.normalizeVolume,
+    equalizerPreset: preset,
+    playbackSpeed: speed,
+    autoWatchFolders: typeof raw.autoWatchFolders === 'boolean' ? raw.autoWatchFolders : defaults.autoWatchFolders
+  };
 }
 
 export function loadSettingsData(raw: unknown): Settings {
@@ -229,10 +390,62 @@ export function loadSettingsData(raw: unknown): Settings {
 }
 
 export function sanitizeSettingsPatch(raw: unknown): SettingsPatch {
-  if (!isRecord(raw) || typeof raw.autoCheckUpdates !== 'boolean') {
+  if (!isRecord(raw)) {
     throw new ValidationError('autoCheckUpdates must be a boolean.');
   }
-  return { autoCheckUpdates: raw.autoCheckUpdates };
+  const patch: SettingsPatch = {};
+  let count = 0;
+  if (raw.autoCheckUpdates !== undefined) {
+    if (typeof raw.autoCheckUpdates !== 'boolean') throw new ValidationError('autoCheckUpdates must be a boolean.');
+    patch.autoCheckUpdates = raw.autoCheckUpdates;
+    count += 1;
+  }
+  if (raw.downloadQuality !== undefined) {
+    if (!SETTING_QUALITIES.includes(raw.downloadQuality as DownloadQuality)) {
+      throw new ValidationError('download quality must be normal, high or very_high.');
+    }
+    patch.downloadQuality = raw.downloadQuality as DownloadQuality;
+    count += 1;
+  }
+  for (const key of ['includeRestrictedLicenses', 'autoEnrichOnImport', 'torrentsEnabled', 'normalizeVolume', 'autoWatchFolders'] as const) {
+    if (raw[key] === undefined) continue;
+    if (typeof raw[key] !== 'boolean') throw new ValidationError(`${key} must be a boolean.`);
+    patch[key] = raw[key] as boolean;
+    count += 1;
+  }
+  if (raw.crossfadeSeconds !== undefined) {
+    if (
+      typeof raw.crossfadeSeconds !== 'number' ||
+      !Number.isFinite(raw.crossfadeSeconds) ||
+      raw.crossfadeSeconds < 0 ||
+      raw.crossfadeSeconds > 12
+    ) {
+      throw new ValidationError('crossfadeSeconds must be between 0 and 12.');
+    }
+    patch.crossfadeSeconds = raw.crossfadeSeconds;
+    count += 1;
+  }
+  if (raw.playbackSpeed !== undefined) {
+    if (
+      typeof raw.playbackSpeed !== 'number' ||
+      !Number.isFinite(raw.playbackSpeed) ||
+      raw.playbackSpeed < 0.5 ||
+      raw.playbackSpeed > 2
+    ) {
+      throw new ValidationError('playbackSpeed must be between 0.5 and 2.');
+    }
+    patch.playbackSpeed = raw.playbackSpeed;
+    count += 1;
+  }
+  if (raw.equalizerPreset !== undefined) {
+    if (!EQUALIZER_PRESETS.includes(raw.equalizerPreset as EqualizerPreset)) {
+      throw new ValidationError('equalizerPreset is not a supported equalizer preset.');
+    }
+    patch.equalizerPreset = raw.equalizerPreset as EqualizerPreset;
+    count += 1;
+  }
+  if (count === 0) throw new ValidationError('No setting to update was provided.');
+  return patch;
 }
 
 // ---------------------------------------------------------------------------
@@ -245,7 +458,7 @@ const RECENT_TYPES = new Set(['album', 'artist', 'playlist', 'liked', 'mix']);
 export function sanitizePlaybackState(raw: unknown): PersistedPlaybackState | null {
   if (!isRecord(raw)) return null;
   if (raw.version !== 1) return null;
-  if (!Array.isArray(raw.queue) || raw.queue.length > 20000) return null;
+  if (!Array.isArray(raw.queue) || raw.queue.length > 100000) return null;
   const queue: QueueEntry[] = [];
   const uids = new Set<string>();
   for (const item of raw.queue) {
@@ -316,4 +529,42 @@ export function isAllowedExternalUrl(raw: unknown): boolean {
   if (url.hostname.toLowerCase() !== 'github.com') return false;
   const pathname = url.pathname.toLowerCase().replace(/\/+$/, '');
   return pathname === '/muify/linux' || pathname.startsWith('/muify/linux/');
+}
+
+const WEB_SOURCE_HOSTS = [
+  'archive.org',
+  'wikipedia.org',
+  'wikimedia.org',
+  'creativecommons.org',
+  'musicbrainz.org',
+  'coverartarchive.org',
+  'deezer.com',
+  'music.apple.com',
+  'itunes.apple.com',
+  'lrclib.net',
+  'thepiratebay.org',
+  'knaben.org',
+  'torrents-csv.com',
+  'bt4gprx.com',
+  'bt4g.com',
+  't.me',
+  'telegram.org',
+  'github.com'
+];
+
+/** Allowlist for opening https source/licence/artist pages in the system browser. */
+export function isAllowedWebUrl(raw: unknown): boolean {
+  if (typeof raw !== 'string' || raw.length === 0 || raw.length > 2048) return false;
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== 'https:') return false;
+  if (url.username || url.password) return false;
+  if (url.port && url.port !== '443') return false;
+  const host = url.hostname.toLowerCase();
+  if (host === 'github.com') return isAllowedExternalUrl(raw);
+  return WEB_SOURCE_HOSTS.some((allowed) => host === allowed || host.endsWith(`.${allowed}`));
 }

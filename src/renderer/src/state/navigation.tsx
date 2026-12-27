@@ -50,6 +50,14 @@ function titleForRoute(route: Route): string | null {
       return 'Your Library • Muify';
     case 'liked':
       return 'Liked Songs • Muify';
+    case 'downloads':
+      return 'Downloads • Muify';
+    case 'archive':
+      return 'Internet Archive • Muify';
+    case 'archiveSearch':
+      return 'Internet Archive • Muify';
+    case 'collection':
+      return 'Artist collection • Muify';
     case 'settings':
       return 'Settings • Muify';
     default:

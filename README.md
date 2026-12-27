@@ -2,46 +2,117 @@
 
 Muify is a polished, local-first desktop music client for Linux. It brings the familiar
 four-zone desktop music layout — library sidebar, main content, Now Playing panel and a
-persistent playback bar — to the music you already own, without an account, ads, telemetry
-or a connection.
+persistent playback bar — to the music you already own, without an account, ads or telemetry.
+It works fully offline; metadata enrichment, Internet Archive discovery, container downloads
+(HTTP/direct/cloud), opt-in torrents, the cloud archive, Telegram bot inbox and backup imports
+are optional features you configure or invoke yourself. Implementation-neutral client specs
+live in [`docs/specs/`](docs/specs/README.md).
 
-Built with Electron, React, TypeScript and Vite. Version **1.0.0**.
+Built with Electron, React, TypeScript and Vite. Version **1.0.1**.
 
 ![Muify home screen with the sample library playing](docs/screenshots/home.png)
 
 ## Features
 
-- **Four-zone desktop shell** — sidebar with Home, Search, Your Library, playlists, Create
-  playlist and Add music; top bar with back/forward history, live search and Add music; a
-  toggleable Now Playing panel (Queue, Lyrics, Info); and an 88 px playback bar with
-  transport, seek, shuffle, repeat, volume/mute, queue, output info and Liked Songs.
-- **Screens** — Home (time-aware greeting, quick tiles, Jump back in, Made for you mixes,
-  your playlists and a polished first-run empty state), Search (live results across songs,
-  albums, artists and playlists, plus Browse categories), Your Library (Playlists, Artists
-  and Albums tabs), Playlist detail, Album detail, Artist detail, Liked Songs, generated
-  mixes and Settings (Music library, Software updates, About).
-- **Playback** — HTML5 Audio in the renderer serving local files through the `muify://`
-  protocol with HTTP Range support for reliable seeking. Play/pause, next/previous, seek,
-  shuffle, repeat off/all/one, volume/mute, play next, add to queue, queue reorder/remove,
-  Liked Songs, Space to toggle playback, hardware media keys (globalShortcut with a
-  `before-input-event` fallback) and graceful decode/play error handling with auto-skip.
-- **Formats** — MP3, FLAC, M4A, OGG, Opus, WAV and WebM through Chromium's audio stack.
+- **Four-zone desktop shell** — sidebar with Home, Search, Your Library, Downloads,
+  playlists, Create playlist and Add music; top bar with back/forward history, live search
+  and Add music; a toggleable Now Playing panel (Queue, synced Lyrics, Info, speed/sleep
+  timer); and an 88 px playback bar with transport, seek, shuffle, repeat, volume/mute,
+  queue, output info and Liked Songs.
+- **Screens** — Home (greeting, content chips, quick tiles, Jump back in, Recent plays,
+  Downloaded albums, Made for you mixes, playlists, Internet Archive discover card and a
+  polished first-run empty state), Search (local results, recent searches, filter chips,
+  catalogue and Internet Archive results), Your Library (Playlists, Artists, Albums and
+  Downloaded tabs with search, sort and grid/list views), Playlist detail, Album detail,
+  Artist detail + artist Liked/Downloaded collections, Internet Archive search and release
+  screens, Downloads, Liked Songs, generated mixes and Settings (Music sources, Playback &
+  downloads, Music library, Software updates, About).
+- **Playback** — dual-deck HTML5 Audio in the renderer served through the `muify://`
+  protocol with HTTP Range support for reliable seeking. Seamless gapless playback by
+  default, optional crossfade (1–12 s), playback speed (0.5–2×), equalizer presets,
+  optional volume normalisation, sleep timer (including end-of-track), play/pause,
+  next/previous, seek, shuffle, repeat off/all/one, volume/mute, play next, add to queue,
+  queue reorder/remove, Liked Songs, Space to toggle playback, hardware media keys
+  (globalShortcut with a `before-input-event` fallback), OS media-session metadata/actions,
+  recent-play recording, and graceful decode/play error handling with auto-skip.
+- **Lyrics** — embedded lyrics (synced LRC or plain) plus LRCLIB lookup with duration-aware
+  matching, synced line highlighting, tap-a-line-to-seek, plain fallback, instrumental
+  detection and an in-memory LRU cache; embedded lyrics work offline.
+- **Formats** — MP3, FLAC, M4A/AAC/M4B, OGG/Opus, WAV and WebM through Chromium's audio stack.
 - **Local library** — add folders with the native picker or drag and drop anywhere in the
   window. Muify scans recursively, reads title/artist/album/album artist/track/disc/year/
   genre/duration/bitrate/sample rate/embedded lyrics and embedded cover art with
   `music-metadata`, and falls back to folder art (`cover`/`folder`/`front`/`album`/
-  `artwork` images). Covers are cached by content hash in `userData/covers`.
+  `artwork` images). Covers are cached by content hash in `userData/covers`; remote covers
+  are lazily fetched over HTTPS and cached by URL-derived ID. Optional folder watching
+  rescans changes automatically with a 15-minute fallback poll, and **Verify files** checks
+  local tracks for missing/unreadable files.
 - **Incremental rescans** — unchanged files are skipped, new files are added, changed files
   are refreshed while keeping their original `addedAt`, and only missing files (or tracks
   from removed folders) are dropped. Tracks from an unavailable folder are kept. Playlists
   and library metadata are never wiped by a rescan.
-- **Playlists** — create, rename, describe, delete, add/remove tracks, four-cover mosaic
-  artwork, drag-free track picking with search, full context menus (right-click, ⋯ button
-  or Shift+F10) and Liked Songs.
+- **Playlists & history** — Liked Songs, user playlists with pinning (up to 4, pinned first),
+  sort modes (title/artist/album/recently added/duration), drag/arrow reorder, full context
+  menus and automatic system playlists: **Local Files**, **Recent Plays** (unique newest-
+  first, max 100), **Recently Downloaded**, **Cloud Archive** and **Telegram Files**.
+  Automatic playlists are read-only and update as you listen, download or sync. Recent
+  searches (max 12, debounced, deduplicated) appear on the empty Search screen.
+- **Metadata enrichment & complete albums/artists** — keyless MusicBrainz, Wikipedia,
+  Deezer, iTunes, Cover Art Archive and LRCLIB providers. Opening an album auto-completes
+  its full tracklist, adds metadata-only catalogue rows for missing songs, shows label,
+  genres, type, description and More by artist, and offers Download missing, Refresh
+  metadata and Download best matches. Artist pages auto-enrich with image, bio, members,
+  genres, source links, discography (up to 40), popular tracks, and Liked/Downloaded count
+  bars opening an artist collection screen. Enrichment never overwrites user tags, is
+  idempotent/fresh for ~7 days, prioritises liked tracks, auto-runs for up to 25 newly
+  imported tracks, and has progress/cancel/Enrich missing controls in Settings.
+- **Search & discovery** — instant offline search across songs, albums, artists, playlists
+  and mixes with fuzzy/diacritic-insensitive matching, top result, type filters and recent
+  searches; remote **From the catalogue** and **From the Internet Archive** sections are
+  separately debounced/cancelled with independent errors. Selecting an unplayable track
+  starts smart download instead of failing.
+- **Downloads & legal sources** — resumable HTTP Range download queue (2 workers, atomic
+  `.part` files, HTML/JSON/plain rejection, filename sanitising) with pause/resume/stop/
+  retry/remove, bulk queue controls, storage summary and a Downloads screen grouped by
+  active/paused/failed/completed. Direct HTTPS links require a rights confirmation.
+  Smart download resolves best direct/cloud/Internet Archive matches (and torrents only
+  when enabled) with strict match scoring and manual legal-source finder.
+- **Internet Archive** — keyless search over CC/public-domain netlabel audio (licence URL
+  required by default, opt-in broader filter), release screen with metadata/tracks/licence
+  and attribution, per-track and whole-release download with four row states
+  (Playable/Downloading/Failed/Remote).
+- **Torrents (opt-in, off by default)** — multi-index search (Torrents-CSV, BT4G, Knaben,
+  apibay) with quality/seed ranking and junk filtering; add `.torrent` file, magnet or URL;
+  audio-only file selection; persistent tasks with pause/resume/cancel/remove and bulk
+  controls; completed audio imports into Local Files. A confirmation screen explains legal
+  responsibility; all torrent entry points stay hidden until explicitly enabled.
+- **Desktop integration** — the app identity, Wayland `app_id`, X11 `WM_CLASS` and installed
+  desktop entry all use `com.muify.linux`; icons ship from 16–512 px plus SVG, the installer
+  always writes the desktop entry with a vector fallback, and startup migrates v1.0.0
+  `muify.desktop` entries so GNOME can show the icon and pin Muify to the Dash.
 - **Accessible** — real buttons, `aria-label`/`aria-pressed`/`aria-current` states, visible
   focus rings, semantic tables/tabs/menus, native `<dialog>` modals with focus trapping and
   Escape handling, keyboard-navigable context menus (Shift+F10 / ContextMenu key on track
   lists and cards), and reduced-motion support.
+- **Cloud archive (optional)** — Settings → Cloud archive connects to a Muify Cloud Provider
+  with a server URL and API token (stored only in the local data folder, never shown again).
+  Sync merges the archive manifests (`/v1/archive/{artists,albums,tracks}`) into the library
+  with cloud precedence on conflicts while keeping local-only tracks, folders and playlists.
+  Cloud-linked tracks stream through the `muify://` protocol with bearer auth and Range
+  support, can be downloaded locally, or requested through `POST /v1/requests`. A system
+  **Cloud Archive** playlist collects linked tracks, and syncs every 10 minutes while connected.
+- **Telegram bot inbox (optional)** — Settings → Telegram connects your own @BotFather bot
+  (token stored locally). The app polls the official Bot API or an optional self-hosted local
+  Bot API server, tracks chats the bot joined, dedupes by `file_unique_id`, and imports posted
+  audio into the library and a **Telegram Files** playlist. Files over 20 MB (cloud API) are
+  parked pending for a local Bot API server (up to 2 GB); syncs every 5 minutes.
+- **Spotify backup import** — Settings → Spotify backup import reads metadata only from
+  Spotify Account Data exports (`Playlist1.json`, `YourLibrary.json`,
+  `StreamingHistory_music_*.json`), Spotify Extended Streaming History exports
+  (`Streaming_History_Audio_*.json`), Muify's `muify-import-v1` bundles and Spotify Web API
+  `playlists.json` backups. `.zip` files, JSON files and folders are accepted; each backup gets
+  its own name, native history playlists, imported playlists and Liked Songs merge without
+  touching existing local music, and no network request is made.
 - **In-app updates** — public GitHub Releases of [`muify/linux`](https://github.com/muify/linux)
   with SemVer comparison, AppImage-over-deb asset selection, release notes, download
   progress, SHA-256 verification and self-replacing AppImage installs.
@@ -73,22 +144,30 @@ curl -fsSL https://raw.githubusercontent.com/muify/linux/main/install.sh | bash
 ```
 
 This downloads the latest GitHub Release AppImage, verifies its SHA-256 checksum, installs
-it as `~/.local/bin/muify`, and adds the Muify desktop entry and icon under
-`~/.local/share`. Re-run the same command to update. It never touches your library
-(`~/.config/Muify`). Pass `MUIFY_VERSION=v1.0.0` to pin a release, or
+it as `~/.local/bin/muify`, and adds the Muify desktop entry (`com.muify.linux.desktop`)
+and icons under `~/.local/share`. Re-run the same command to update. It never touches your
+library (`~/.config/Muify`). Pass `MUIFY_VERSION=v1.0.1` to pin a release, or
 `MUIFY_INSTALL_DIR=~/bin` to choose another location.
+
+The desktop entry identity matches Electron's Wayland app ID and X11 `WM_CLASS`
+(`com.muify.linux`), so Ubuntu/GNOME groups the running window with the launcher icon and
+lets you pin Muify to the Dash. v1.0.1 also ships raster icons from 16 to 512 px plus a
+vector fallback, and upgrades/removes the legacy v1.0.0 `muify.desktop` entry. If you
+installed v1.0.0, re-run the installer (or reinstall the 1.0.1 `.deb`) and refresh the
+desktop database with `update-desktop-database ~/.local/share/applications` if your
+launcher still shows the old entry.
 
 ### Manual AppImage
 
 ```bash
-chmod +x muify-linux-v1.0.0.AppImage
-./muify-linux-v1.0.0.AppImage
+chmod +x muify-linux-v1.0.1.AppImage
+./muify-linux-v1.0.1.AppImage
 ```
 
 ### Debian / Ubuntu (.deb)
 
 ```bash
-sudo apt install ./muify-linux-v1.0.0.deb
+sudo apt install ./muify-linux-v1.0.1.deb
 muify
 ```
 
@@ -96,7 +175,7 @@ Release checksums are published alongside every build as `sha256sums.txt` and pe
 `.sha256` files:
 
 ```bash
-sha256sum -c muify-linux-v1.0.0.AppImage.sha256
+sha256sum -c muify-linux-v1.0.1.AppImage.sha256
 ```
 
 ### From source
@@ -141,7 +220,7 @@ Seek and volume sliders support the usual arrow, Page Up/Down, Home and End keys
 ```bash
 npm run typecheck    # tsc for renderer (src/renderer, src/shared) and main/preload
 npm run build        # tsc main/preload -> dist, Vite renderer -> dist/renderer
-npm test             # Vitest unit suite (104 tests across 8 files)
+npm test             # Vitest unit suite (271 tests across 37 files)
 npm run dist         # build + electron-builder AppImage and .deb into release/
 npm run dist:dir     # unpacked Linux build only
 ```
@@ -152,12 +231,39 @@ npm run dist:dir     # unpacked Linux build only
   play-next, add-to-queue, remove/reorder/clear upcoming, pruning missing tracks.
 - `tests/search.test.ts` — multi-token, accent-insensitive search and ranking across songs,
   albums, artists, playlists and genres, top-result selection.
-- `tests/playlists.test.ts` — playlist validation, create/edit/delete, add/remove/reorder
-  tracks, Liked Songs toggles.
+- `tests/playlists.test.ts`, `tests/playlist-organization.test.ts` — playlist validation,
+  create/edit/delete, add/remove/reorder tracks, Liked Songs toggles, pin limits/ordering
+  and playlist sort modes.
 - `tests/library.test.ts` — formatting and album/artist/genre/mix/stats selectors.
+- `tests/history.test.ts`, `tests/history-service.test.ts` — recent plays/downloads,
+  recent-search dedupe/limits, system playlists (Local Files, Recent Plays, Recently
+  Downloaded) and serialized persistence.
+- `tests/enrichment.test.ts`, `tests/enrichment-service.test.ts`, `tests/catalog-client.test.ts` —
+  enrichment missing-only/idempotent merges, album tracklist completion with metadata-only
+  catalogue tracks, artist profiles/discography, provider parsing (MusicBrainz, Wikipedia,
+  Deezer, iTunes, Cover Art Archive, LRCLIB), album/artist/queue freshness and progress.
+- `tests/archive-client.test.ts`, `tests/download-core.test.ts`, `tests/download-service.test.ts`,
+  `tests/lyrics-service.test.ts` — Internet Archive search/item/licence/track rules, resumable
+  HTTP queue with pause/resume/stop/retry and safe URL validation, direct links, smart
+  download matching/fallbacks, archive downloads, storage summary, LRCLIB lyrics selection
+  and caching.
+- `tests/torrent.test.ts`, `tests/torrent-service.test.ts` — magnet/bencode inspection,
+  index parsing/ranking/junk filtering, opt-in gating, task lifecycle and audio-only import.
+- `tests/packaging.test.ts`, `tests/desktop-entry.test.ts` — release/desktop identity, icon
+  set completeness, installer fallback and legacy `muify.desktop` migration.
 - `tests/store-library.test.ts` — atomic JSON store + reload/corruption recovery, real
   scanning of the CC sample MP3s, deterministic IDs, cover caching/pruning, incremental
   rescans, unavailable folders, folder removal and external folder art.
+- `tests/cloud-client.test.ts`, `tests/cloud-service.test.ts`, `tests/cloud-merge.test.ts`,
+  `tests/covers.test.ts` — cloud API client pagination/auth/errors, sync/merge/playlist
+  behavior, cloud audio streaming/download/requests, state sanitizing and remote cover ids.
+- `tests/telegram.test.ts`, `tests/telegram-client.test.ts`, `tests/telegram-service.test.ts` —
+  token/server policy, update parsing/planning, Bot API errors, file downloads and limits,
+  Telegram Files imports and pending-large retries.
+- `tests/spotify-import.test.ts`, `tests/import-service.test.ts`, `tests/zip.test.ts`,
+  `tests/library-external.test.ts`, `tests/playlist-service.test.ts` — both Spotify backup
+  schemas, backup naming, metadata-only imports, ZIP reading limits, external track
+  preservation across rescans and serialized playlist writes.
 - `tests/validation.test.ts` — IPC payload validation, path containment, playback-state
   sanitisation and the `openExternal` allowlist.
 - `tests/update-core.test.ts` — SemVer parsing/precedence, release evaluation (drafts,
@@ -206,61 +312,82 @@ playback state and covers are never touched by an update check or install.
 
 ## Privacy and security
 
-- **Local-first**: no accounts, no telemetry, no analytics, no ads, no remote content and no
-  credentials. The only network request the app makes is the GitHub Releases API check for
-  updates (automatic checks can be disabled). External links open in the system browser
-  through `shell.openExternal` and are restricted to HTTPS pages under
-  `github.com/muify/linux`.
+- **Local-first**: no accounts, no telemetry, no ads and no developer-operated server.
+  Muify starts fully offline and only makes network requests for features you configure or
+  invoke explicitly: GitHub Releases update checks (automatic checks can be disabled),
+  metadata/catalogue enrichment, LRCLIB lyrics, Internet Archive search/downloads, direct
+  audio downloads, a configured cloud archive or Telegram bot, and opt-in torrent indexes.
+  External links open in the system browser
+  through `shell.openExternal` and are restricted to HTTPS pages under `github.com/muify/linux`;
+  source/licence pages use a separate `openWebUrl` check allowing only safe HTTPS hosts.
+  Optional online features (metadata providers, LRCLIB lyrics, Internet Archive, catalogue
+  search, updates, configured cloud/Telegram, opt-in torrents, direct downloads) make
+  requests only when configured or used; Spotify backup import never touches the network.
 - **Renderer isolation**: `contextIsolation: true`, `nodeIntegration: false`,
   `sandbox: true`, `webSecurity: true`, `webviewTag: false`, navigation and popups denied,
   permission requests denied. The renderer talks to the main process only through the
   typed `window.muify` bridge exposed by `src/preload/preload.ts`.
 - **Content Security Policy**: `default-src 'self'` with `connect-src 'none'`; media and
   artwork load only through the custom `muify://` protocol, which serves only IDs that
-  exist in the current library or cached covers after strict ID validation.
-- **Validated IPC**: playlists, settings, playback state, folder paths and update actions
-  are validated in `src/main/validation.ts`; asset names and update URLs are validated
-  against traversal and non-GitHub hosts. Atomic JSON writes use temp files, `fsync` and
+  exist in the current library/cached covers or remote cover URLs present in library/
+  enrichment profiles after strict ID validation and HTTPS/private-host filtering.
+- **Validated IPC**: playlists, settings, playback state, folder paths, direct URLs,
+  torrent options, archive matches and update actions are validated in
+  `src/main/validation.ts` and shared network helpers; asset names and update URLs are
+  validated against traversal and non-GitHub hosts. Zip import validates entry paths/sizes,
+  downloaded audio rejects HTML/plain/JSON responses, filenames are sanitised, and tokens
+  live only in mode-0600 local JSON files. Atomic JSON writes use temp files, `fsync` and
   rename.
 
 ## How it works
 
 ```
 ┌──────────────────────────── Electron main process ───────────────────────────┐
-│ main.ts        window, IPC, CSP/session hardening, media keys, relaunch       │
-│ library.ts     recursive scan, metadata + covers, incremental rescans         │
-│ store.ts       atomic JSON store (serialized writes, corrupt-file recovery)   │
-│ updates.ts     GitHub Releases check / download / verify / atomic install     │
-│ validation.ts  IPC schemas, path helpers, external URL allowlist              │
+│ main.ts        window, IPC, CSP/session hardening, media keys, protocol      │
+│ library.ts     recursive scan, metadata + covers, incremental rescans        │
+│ store.ts       atomic JSON store (serialized writes, corrupt-file recovery)  │
+│ history, enrichment/catalog, archive, downloads, torrents, cloud, telegram,  │
+│ imports, updates, validation, desktop-entry migration                        │
 └───────────────▲───────────────────────────────────────────────┬───────────────┘
         typed IPC (contextBridge, sandboxed preload)            │ muify:// protocol
 ┌───────────────┴──────────────── React renderer ───────────────▼───────────────┐
-│ AppShell       four-zone grid, Space/drag-drop, overlays                      │
-│ state/         library + playlists, player (reducer + audio), updates, nav, UI │
+│ AppShell       four-zone grid, Space/drag-drop, overlays                     │
+│ state/         library + playlists/history/enrichment/downloads, player,      │
+│                updates, navigation, UI                                       │
 │ components/    Sidebar, TopBar, NowPlayingPanel, PlaybackBar, TrackList, cards,│
-│                context menu, native-dialog modals, toasts, cover art           │
-│ screens/       Home, Search, Library, Playlist, Liked, Mix, Album, Artist,     │
-│                Settings                                                        │
-│ shared/        types, queue, search, playlists, library selectors, update-core │
+│                context menu, native-dialog modals, source settings, toasts   │
+│ screens/       Home, Search, Library, Playlist, Liked, Mix, Album, Artist,    │
+│                Artist collection, Archive search/release, Downloads, Settings │
+│ shared/        types, queue, search, playlists, library, history, enrichment, │
+│                downloads, torrent, archive, catalog, lyrics, cloud, telegram, │
+│                smart-match, covers, update-core                               │
 └───────────────────────────────────────────────────────────────────────────────┘
 ```
 
-- **Shared pure modules** (`src/shared`) hold all queue, search, playlist, selector and
-  update logic with no DOM or Node APIs, so the same code powers the UI and the tests.
-- **Playback**: `src/renderer/src/state/player.tsx` owns one hidden `HTMLAudioElement`.
-  Queue entries carry stable `uid`s so duplicates are allowed. Shuffle keeps the current
-  track first and randomizes what's next; repeat supports off/all/one; ended tracks advance
-  automatically; failures are reported via toast + player banner and skipped up to the queue
+- **Shared pure modules** (`src/shared`) hold queue, search, playlist, history,
+  enrichment/merge, download/torrent/archive/catalog/lyrics parsing, matching, validation
+  and update logic with no DOM or Node APIs, so the same code powers UI and tests and serves
+  as the portable contract documented in [`docs/specs/`](docs/specs/README.md).
+- **Playback**: `src/renderer/src/state/player.tsx` owns two hidden `HTMLAudioElement`
+  decks routed through a Web Audio chain (volume, crossfade gain, equalizer presets,
+  optional compressor normalisation). The standby deck preloads the next queue entry for
+  gapless transitions and optional crossfades; playback rate and media-session metadata/
+  actions are applied centrally. Queue entries carry stable `uid`s so duplicates are allowed.
+  Shuffle keeps the current track first and randomizes what's next; repeat supports
+  off/all/one; failures are reported via toast + player banner and skipped up to the queue
   length so a broken folder cannot loop forever. Queue, current entry, position, shuffle,
-  repeat, volume, mute and recently played are persisted to `state.json` (structural
-  changes immediately, position throttled to ~2.5 s, flushed on pause/unload).
+  repeat, volume, mute and recently played persist to `state.json` (structural changes
+  immediately, position throttled to ~2.5 s, flushed on pause/unload).
 - **Media protocol**: `muify://audio/<trackId>` and `muify://cover/<coverId>` are served by
-  `protocol.handle` with Range (206) support for audio seeking. Track paths are part of the
-  library data the renderer displays; media bytes and covers are read in the main process
-  and served only by validated ID through the custom protocol.
+  `protocol.handle` with Range (206) support for audio seeking, cloud bearer streaming and
+  lazy HTTPS remote-cover fetching/caching. Track paths are part of the library data the
+  renderer displays; media bytes and covers are read in the main process and served only by
+  validated ID through the custom protocol.
 - **Data directory** (`app.getPath('userData')`, typically `~/.config/Muify`):
-  `library.json`, `playlists.json`, `settings.json`, `state.json`, `covers/`, `updates/`.
-  Every write is atomic.
+  `library.json`, `playlists.json`, `settings.json`, `state.json`, `history.json`,
+  `enrichment.json`, `downloads.json`, `torrents.json`, `cloud.json`, `telegram.json`,
+  `imports.json`, plus `covers/`, `downloads/`, `torrents/`, `updates/`. Every write is
+  atomic and permission-restricted.
 
 ### Project layout
 
@@ -268,6 +395,7 @@ playback state and covers are never touched by an update check or install.
 build/                  branding: icons (16–512 px + SVG) and Figtree fonts
 samples/                CC-licensed demo library (see samples/ATTRIBUTION.md)
 docs/screenshots/       real screenshots captured from the Electron app
+docs/specs/             portable feature specs for any Muify client (start at README.md)
 src/main/               Electron main process modules
 src/preload/            sandboxed contextBridge preload (single file, only requires electron)
 src/renderer/           React UI (index.html, src/App.tsx, components, screens, state, styles)
@@ -278,14 +406,14 @@ tests/                  Vitest unit tests
 
 ## Releasing
 
-The version lives in `package.json` (`1.0.0`). Pushing a tag `v1.0.0` runs
+The version lives in `package.json` (`1.0.1`). Pushing a tag `v1.0.1` runs
 `.github/workflows/release.yml`, which:
 
 1. verifies the tag matches `package.json`,
 2. runs `npm test`,
 3. builds main + renderer,
 4. packages the AppImage and `.deb` with electron-builder,
-5. renames them to `muify-linux-v1.0.0.AppImage` and `muify-linux-v1.0.0.deb`, writes
+5. renames them to `muify-linux-v1.0.1.AppImage` and `muify-linux-v1.0.1.deb`, writes
    `sha256sums.txt` plus per-asset `.sha256` files,
 6. creates the GitHub Release with `gh release create` and uploads the artifacts.
 
@@ -294,12 +422,18 @@ asset is preferred, and its `.sha256` sibling is used for verification.
 
 ## Known limitations
 
-- Local folders only: there is no streaming provider, casting, remote device switching or
-  online metadata/lyrics lookup. The audio-output popover explains that playback uses the
-  system default output.
-- Lyrics appear only when embedded in file tags (shown unsynced).
-- In-app downloads cannot be resumed or cancelled once started; a failed download can be
-  retried from Settings.
+- Folder watching uses filesystem events plus a 15-minute fallback poll and **Verify files**
+  checks presence/readability; unlike Android SAF folder sync it does not keep an ownership
+  manifest or run per-file SHA-256 deep verification.
+- Volume normalisation uses a gentle Web Audio compressor rather than EBU R128 loudness
+  scanning; equalizer/crossfade processing needs Web Audio support (Chromium provides it).
+- Audio-output selection uses the system default device; the output popover explains how to
+  switch devices in system settings.
+- Complete album tracklists, artist profiles, remote search and LRCLIB lyrics need network
+  access on first view; embedded lyrics and cached profiles continue to work offline.
+- Internet Archive licences are uploader-supplied and should be verified on the source page.
+- Torrent archives inside RAR/7z are not extracted; only loose audio files are imported.
+  Torrent search is off by default and requires explicit confirmation.
 - Automatic AppImage replacement needs write permission in the AppImage's directory;
   otherwise Muify reports the error and suggests a writable location or the `.deb`.
 - Non-AppImage installs reveal the verified file and show the exact install command rather

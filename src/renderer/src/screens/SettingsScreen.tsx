@@ -16,12 +16,21 @@ import {
   ExternalLinkIcon,
   FolderIcon,
   FolderPlusIcon,
+  InboxIcon,
   InfoIcon,
+  MusicNoteIcon,
   RefreshIcon,
   ShieldIcon,
   TrashIcon
 } from '../components/Icons';
 import { useLibrary } from '../state/library';
+import { CloudArchiveCard, SpotifyImportCard, TelegramCard } from '../components/SourceSettings';
+import {
+  ArchiveDiscoverySettings,
+  EnrichmentPanel,
+  PlaybackDownloadsSettings,
+  TorrentSettingsCard
+} from '../components/SettingsExtras';
 import { useNavigation } from '../state/navigation';
 import { useToast } from '../state/toast';
 import { useUI } from '../state/ui';
@@ -94,7 +103,9 @@ export function SettingsScreen() {
     addFolders,
     rescan,
     settings,
-    setAutoCheckUpdates
+    setAutoCheckUpdates,
+    updateSettings,
+    verifyLibraryFiles
   } = useLibrary();
   const { updateState, installError, checkNow, downloadNow, installNow, clearInstallError } = useUpdates();
   const { route } = useNavigation();
@@ -117,14 +128,23 @@ export function SettingsScreen() {
   }, []);
 
   const libraryRef = useRef<HTMLElement>(null);
+  const downloadsRef = useRef<HTMLDivElement>(null);
+  const sourcesRef = useRef<HTMLDivElement>(null);
   const updatesRef = useRef<HTMLElement>(null);
   const aboutRef = useRef<HTMLElement>(null);
+  const [verifying, setVerifying] = useState(false);
 
   useEffect(() => {
     if (route.name !== 'settings' || !route.section) return;
-    const map = { library: libraryRef, updates: updatesRef, about: aboutRef } as const;
+    const map: Record<string, { current: Element | null } | undefined> = {
+      library: libraryRef,
+      downloads: downloadsRef,
+      sources: sourcesRef,
+      updates: updatesRef,
+      about: aboutRef
+    };
     const target = map[route.section];
-    const timer = window.setTimeout(() => target.current?.scrollIntoView({ block: 'start' }), 0);
+    const timer = window.setTimeout(() => target?.current?.scrollIntoView({ block: 'start' }), 0);
     return () => window.clearTimeout(timer);
   }, [route]);
 
@@ -140,8 +160,12 @@ export function SettingsScreen() {
     return counts;
   }, [library.folders, tracks]);
 
-  const scrollTo = (target: React.RefObject<HTMLElement | null>) => {
+  const scrollTo = (target: { current: Element | null }) => {
     target.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const scrollToId = (id: string) => {
+    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
   const scanPercent =
@@ -465,10 +489,16 @@ export function SettingsScreen() {
       <header className="settings-head">
         <p className="eyebrow">Preferences</p>
         <h1 className="page-title">Settings</h1>
-        <p className="page-sub">Manage your music folders, software updates and app details.</p>
+        <p className="page-sub">Manage your music sources, music folders, software updates and app details.</p>
       </header>
 
       <nav className="settings-nav" aria-label="Settings sections">
+        <button type="button" className="pill-tab" onClick={() => scrollTo(sourcesRef)}>
+          <ShieldIcon size={16} /> Music sources
+        </button>
+        <button type="button" className="pill-tab" onClick={() => scrollTo(downloadsRef)}>
+          <DownloadIcon size={16} /> Playback &amp; downloads
+        </button>
         <button type="button" className="pill-tab" onClick={() => scrollTo(libraryRef)}>
           <FolderIcon size={16} /> Music library
         </button>
@@ -479,6 +509,18 @@ export function SettingsScreen() {
           <InfoIcon size={16} /> About
         </button>
       </nav>
+
+      <div className="settings-group" id="settings-sources" ref={sourcesRef}>
+        <CloudArchiveCard />
+        <TelegramCard />
+        <SpotifyImportCard />
+        <ArchiveDiscoverySettings />
+        <TorrentSettingsCard />
+      </div>
+
+      <div ref={downloadsRef}>
+        <PlaybackDownloadsSettings />
+      </div>
 
       <section className="settings-card" id="settings-library" ref={libraryRef} aria-labelledby="settings-library-title">
         <header className="settings-card__head">
@@ -557,6 +599,19 @@ export function SettingsScreen() {
               <RefreshIcon size={18} className={isScanning ? 'spin' : undefined} />
               {isScanning ? 'Scanning…' : 'Rescan library'}
             </button>
+            <button
+              type="button"
+              className="btn btn--outline"
+              disabled={verifying || tracks.filter((track) => track.path).length === 0}
+              onClick={() => {
+                setVerifying(true);
+                void verifyLibraryFiles().finally(() => setVerifying(false));
+              }}
+              title="Check that local audio files are present and readable"
+            >
+              <CheckCircleIcon size={18} />
+              {verifying ? 'Verifying…' : 'Verify files'}
+            </button>
             <span className="settings-summary">
               {stats.trackCount > 0
                 ? `${songCountLabel(stats.trackCount)} • ${stats.albumCount} ${stats.albumCount === 1 ? 'album' : 'albums'} • ${stats.artistCount} ${stats.artistCount === 1 ? 'artist' : 'artists'}`
@@ -615,6 +670,38 @@ export function SettingsScreen() {
               {scan.warnings.length > 0 ? ` ${scan.warnings[0]}` : ''}
             </p>
           ) : null}
+
+          <label className="switch-row">
+            <span className="switch-row__text">
+              <strong>Watch music folders for changes</strong>
+              <span>Automatically rescan changed, added or removed files (with a periodic fallback check every 15 minutes).</span>
+            </span>
+            <input
+              type="checkbox"
+              role="switch"
+              className="switch"
+              checked={settings.autoWatchFolders}
+              onChange={(event) => void updateSettings({ autoWatchFolders: event.target.checked })}
+              aria-label="Watch music folders for changes"
+            />
+          </label>
+
+          <label className="switch-row">
+            <span className="switch-row__text">
+              <strong>Auto-enrich after import or download</strong>
+              <span>Fill missing years, genres, labels and artwork for up to 25 newly imported tracks using open metadata providers.</span>
+            </span>
+            <input
+              type="checkbox"
+              role="switch"
+              className="switch"
+              checked={settings.autoEnrichOnImport}
+              onChange={(event) => void updateSettings({ autoEnrichOnImport: event.target.checked })}
+              aria-label="Auto-enrich after import or download"
+            />
+          </label>
+
+          <EnrichmentPanel />
         </div>
       </section>
 
@@ -745,9 +832,11 @@ export function SettingsScreen() {
             <div>
               <strong>Private by default</strong>
               <p>
-                No account, no ads, no telemetry and no analytics. Your library, playlists, queue and listening history
-                stay in the data folder above. The only network request Muify makes is to GitHub’s public Releases API
-                to check for updates — and you can turn automatic checks off.
+                No account, no ads, no telemetry and no analytics. Your library, playlists, queue, history and enrichment
+                profiles stay in the data folder above. Muify contacts GitHub’s public Releases API for update checks (which
+                you can turn off). It only contacts a cloud archive, Telegram, metadata catalogues (MusicBrainz, Wikipedia,
+                Deezer, iTunes, Cover Art Archive, LRCLIB), Internet Archive, torrent indexes or a direct URL when you use
+                those features — tokens stay in the local data folder, and Spotify backup import makes no network requests.
               </p>
             </div>
           </div>

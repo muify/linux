@@ -3,17 +3,35 @@
  * the renderer and the unit tests. Keep this file free of Node or DOM APIs.
  */
 
-export const APP_VERSION = '1.0.0';
+export const APP_VERSION = '1.0.1';
 export const GITHUB_OWNER = 'muify';
 export const GITHUB_REPO = 'linux';
 export const GITHUB_RELEASES_API = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest`;
 export const PROJECT_URL = `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}`;
 
-export const AUDIO_EXTENSIONS = ['mp3', 'flac', 'm4a', 'ogg', 'oga', 'opus', 'wav', 'webm'] as const;
+export const AUDIO_EXTENSIONS = ['mp3', 'flac', 'm4a', 'm4b', 'aac', 'ogg', 'oga', 'opus', 'wav', 'webm'] as const;
+
+export type TrackSource = 'local' | 'cloud' | 'spotify' | 'telegram' | 'archive' | 'direct' | 'torrent' | 'catalog' | 'import';
+
+export interface CloudTrackLink {
+  /** Provider track id (`tr-…`). */
+  trackId: string;
+  artistId: string | null;
+  albumId: string | null;
+  /** Relative provider streaming path, e.g. `/v1/tracks/tr-…/audio`. */
+  streamPath: string | null;
+  audioAvailable: boolean;
+  audioStatus: string;
+  provider: string | null;
+  license: string | null;
+  sourceUrl: string | null;
+  updatedAt: number;
+}
 
 export interface Track {
-  /** Deterministic id derived from the absolute file path: `t_<16 hex>`. */
+  /** Deterministic id: `t_<16 hex>` (path-based for local files). */
   id: string;
+  /** Absolute path of the audio file, or `''` for metadata-only tracks. */
   path: string;
   title: string;
   artist: string;
@@ -34,6 +52,28 @@ export interface Track {
   mtimeMs: number;
   addedAt: number;
   updatedAt: number;
+  /** Omitted for local folder files; set for cloud, Spotify-import and Telegram tracks. */
+  source?: TrackSource;
+  cloud?: CloudTrackLink | null;
+  coverUrl?: string | null;
+  isrc?: string | null;
+  explicit?: boolean;
+  spotifyUri?: string | null;
+  spotifyId?: string | null;
+  sourceUrl?: string | null;
+  attribution?: string | null;
+  mbid?: string | null;
+  genres?: string[];
+  tags?: string[];
+  label?: string | null;
+  releaseDate?: string | null;
+  albumType?: string | null;
+  enrichedAt?: number;
+  enrichmentSources?: string[];
+  enrichmentConfidence?: number;
+  downloadUrl?: string | null;
+  license?: string | null;
+  previewUrl?: string | null;
 }
 
 export interface LibraryFolder {
@@ -56,6 +96,8 @@ export interface Playlist {
   trackIds: string[];
   createdAt: number;
   updatedAt: number;
+  pinned?: boolean;
+  system?: boolean;
 }
 
 export interface PlaylistsData {
@@ -65,10 +107,22 @@ export interface PlaylistsData {
   playlists: Playlist[];
 }
 
+export type DownloadQuality = 'normal' | 'high' | 'very_high';
+export type EqualizerPreset = 'flat' | 'bass' | 'rock' | 'pop' | 'vocal' | 'electronic';
+
 export interface Settings {
   version: 1;
   autoCheckUpdates: boolean;
   lastUpdateCheckAt: number | null;
+  downloadQuality: DownloadQuality;
+  includeRestrictedLicenses: boolean;
+  autoEnrichOnImport: boolean;
+  torrentsEnabled: boolean;
+  crossfadeSeconds: number;
+  normalizeVolume: boolean;
+  equalizerPreset: EqualizerPreset;
+  playbackSpeed: number;
+  autoWatchFolders: boolean;
 }
 
 export type RepeatMode = 'off' | 'all' | 'one';
@@ -101,8 +155,8 @@ export interface PersistedPlaybackState extends QueueSnapshot {
   recentlyPlayed: RecentItem[];
 }
 
-export type LibraryTab = 'playlists' | 'artists' | 'albums';
-export type SettingsSection = 'library' | 'updates' | 'about';
+export type LibraryTab = 'playlists' | 'artists' | 'albums' | 'downloaded';
+export type SettingsSection = 'library' | 'updates' | 'about' | 'downloads' | 'sources';
 
 export type Route =
   | { name: 'home' }
@@ -112,6 +166,10 @@ export type Route =
   | { name: 'liked' }
   | { name: 'album'; id: string }
   | { name: 'artist'; id: string }
+  | { name: 'collection'; artistId: string; kind: 'liked' | 'downloaded' }
+  | { name: 'archive'; identifier: string }
+  | { name: 'archiveSearch'; query?: string }
+  | { name: 'downloads' }
   | { name: 'mix'; id: string }
   | { name: 'settings'; section?: SettingsSection };
 
@@ -173,7 +231,16 @@ export type MixKind = 'genre' | 'liked' | 'library';
 export const DEFAULT_SETTINGS: Settings = {
   version: 1,
   autoCheckUpdates: true,
-  lastUpdateCheckAt: null
+  lastUpdateCheckAt: null,
+  downloadQuality: 'high',
+  includeRestrictedLicenses: false,
+  autoEnrichOnImport: true,
+  torrentsEnabled: false,
+  crossfadeSeconds: 0,
+  normalizeVolume: false,
+  equalizerPreset: 'flat',
+  playbackSpeed: 1,
+  autoWatchFolders: true
 };
 
 export const DEFAULT_PLAYLISTS: PlaylistsData = {

@@ -1,0 +1,80 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import { JsonStore } from '../src/main/store';
+import { PlaylistService } from '../src/main/playlists';
+import { sanitizePlaylistsForSave } from '../src/main/validation';
+import { makePlaylist, makePlaylists, makeTempDir, trackIdFor } from './helpers';
+import type { PlaylistsData } from '../src/shared/types';
+import { emptyPlaylists } from '../src/shared/types';
+
+const temps: string[] = [];
+afterEach(() => {
+  for (const dir of temps.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+});
+
+function createService() {
+  const root = makeTempDir('muify-playlists-');
+  temps.push(root);
+  const file = path.join(root, 'playlists.json');
+  const store = new JsonStore<PlaylistsData>(file, emptyPlaylists, (raw) => {
+    try {
+      return sanitizePlaylistsForSave(raw);
+    } catch {
+      return null;
+    }
+  });
+  const emitted: PlaylistsData[] = [];
+  const service = new PlaylistService(store, { onUpdated: (data) => emitted.push(data) });
+  return { root, file, store, service, emitted };
+}
+
+describe('PlaylistService', () => {
+  it('mutates playlists atomically, persists them and emits updates', async () => {
+    const { file, store, service, emitted } = createService();
+    await store.load();
+    const updated = await service.mutate((current) => ({
+      ...current,
+      playlists: [...current.playlists, makePlaylist({ id: 'pl_cloud_archive', name: 'Cloud Archive', trackIds: [trackIdFor(1)] })]
+    }));
+    expect(updated.playlists[0].name).toBe('Cloud Archive');
+    expect(service.get().playlists).toHaveLength(1);
+    expect(emitted).toHaveLength(1);
+    expect(JSON.parse(fs.readFileSync(file, 'utf8')).playlists[0].id).toBe('pl_cloud_archive');
+  });
+
+  it('returns the same data for no-op mutations without writing or emitting', async () => {
+    const { store, service, emitted } = createService();
+    await store.load();
+    const result = await service.mutate((current) => current);
+    expect(result).toBe(service.get());
+    expect(emitted).toHaveLength(0);
+  });
+
+  it('serializes concurrent main-process and renderer mutations in call order', async () => {
+    const { file, store, service } = createService();
+    await store.load();
+    const results = await Promise.all([
+      service.mutate((current) => ({
+        ...current,
+        playlists: [...current.playlists, makePlaylist({ id: 'pl_first_one', name: 'First' })]
+      })),
+      service.mutate((current) => ({
+        ...current,
+        playlists: [...current.playlists, makePlaylist({ id: 'pl_second_one', name: 'Second' })]
+      })),
+      service.saveFromRenderer(
+        makePlaylists({ playlists: [makePlaylist({ id: 'pl_renderer_one', name: 'Renderer', trackIds: [trackIdFor(2)] })] })
+      )
+    ]);
+    expect(results).toHaveLength(3);
+    const persisted = JSON.parse(fs.readFileSync(file, 'utf8')) as PlaylistsData;
+    expect(persisted.playlists.map((playlist) => playlist.id)).toEqual(['pl_renderer_one']);
+  });
+
+  it('rejects invalid renderer payloads', async () => {
+    const { store, service } = createService();
+    await store.load();
+    await expect(service.saveFromRenderer({ version: 1, playlists: [], likedTrackIds: ['bad'] })).rejects.toThrow();
+  });
+});

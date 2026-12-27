@@ -5,7 +5,7 @@ import { useNavigation } from '../state/navigation';
 import { useUI } from '../state/ui';
 import { cx } from '../utils';
 import { CoverArt } from './CoverArt';
-import { FolderPlusIcon, HomeIcon, LibraryIcon, MoreIcon, PlusIcon, SearchIcon } from './Icons';
+import { DownloadIcon, FolderPlusIcon, HomeIcon, LibraryIcon, MoreIcon, PinIcon, PlusIcon, SearchIcon } from './Icons';
 import { usePlaylistMenu } from './menus';
 
 const LIBRARY_TABS: Array<{ tab: LibraryTab; label: string }> = [
@@ -38,13 +38,21 @@ export function Sidebar() {
     isScanning,
     addFolders,
     isAddingFolder,
-    coverIdsForPlaylist
+    coverIdsForPlaylist,
+    downloads,
+    settings
   } = useLibrary();
   const { openModal } = useUI();
   const { openAt: openPlaylistMenuAt, openFromButton: openPlaylistMenuFromButton } = usePlaylistMenu();
 
   const libraryActive =
-    route.name === 'library' || route.name === 'playlist' || route.name === 'album' || route.name === 'artist' || route.name === 'liked';
+    route.name === 'library' ||
+    route.name === 'playlist' ||
+    route.name === 'album' ||
+    route.name === 'artist' ||
+    route.name === 'collection' ||
+    route.name === 'liked';
+  const activeDownloads = downloads.filter((task) => task.status === 'downloading' || task.status === 'queued').length;
 
   const scanPercent =
     scan && scan.phase === 'reading' && scan.total > 0
@@ -95,6 +103,17 @@ export function Sidebar() {
         >
           <LibraryIcon size={24} />
           <span className="side-label">Your Library</span>
+        </button>
+        <button
+          type="button"
+          className={cx('side-nav__item', route.name === 'downloads' && 'is-active')}
+          onClick={() => navigate({ name: 'downloads' })}
+          aria-current={route.name === 'downloads' ? 'page' : undefined}
+          title="Downloads"
+        >
+          <DownloadIcon size={24} />
+          <span className="side-label">{settings.torrentsEnabled ? 'Downloads & torrents' : 'Downloads'}</span>
+          {activeDownloads > 0 ? <span className="side-nav__badge">{activeDownloads}</span> : null}
         </button>
       </nav>
 
@@ -180,8 +199,13 @@ export function Sidebar() {
                     className="side-item__art"
                   />
                   <span className="side-item__text side-label">
-                    <span className="side-item__title">{playlist.name}</span>
-                    <span className="side-item__sub">Playlist • {songCountLabel(count)}</span>
+                    <span className="side-item__title">
+                      {playlist.name}
+                      {playlist.pinned ? <PinIcon size={12} className="side-item__pin" /> : null}
+                    </span>
+                    <span className="side-item__sub">
+                      {playlist.system ? 'Automatic' : 'Playlist'} • {songCountLabel(count)}
+                    </span>
                   </span>
                 </button>
                 <button

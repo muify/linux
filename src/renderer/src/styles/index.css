@@ -1,6 +1,7 @@
 @import './components.css';
 @import './layout.css';
 @import './screens.css';
+@import './features.css';
 
 @font-face {
   font-family: 'Figtree';

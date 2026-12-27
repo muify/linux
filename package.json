@@ -1,7 +1,8 @@
 {
   "name": "muify-linux",
   "productName": "Muify",
-  "version": "1.0.0",
+  "desktopName": "com.muify.linux.desktop",
+  "version": "1.0.1",
   "description": "A polished, local-first desktop music client for Linux.",
   "license": "MIT",
   "author": "Muify contributors <muify@users.noreply.github.com>",
@@ -27,7 +28,8 @@
     "dist:dir": "npm run build && electron-builder --linux dir --publish never"
   },
   "dependencies": {
-    "music-metadata": "7.14.0"
+    "music-metadata": "7.14.0",
+    "webtorrent": "^3.0.21"
   },
   "devDependencies": {
     "@types/node": "^24.19.5",
@@ -46,7 +48,7 @@
     "appId": "com.muify.linux",
     "productName": "Muify",
     "executableName": "muify",
-    "copyright": "Copyright \u00a9 2026 Muify contributors",
+    "copyright": "Copyright © 2026 Muify contributors",
     "asar": true,
     "directories": {
       "output": "release",
@@ -66,7 +68,13 @@
           "muify-icon-512.png",
           "muify-icon-256.png",
           "muify-icon-192.png",
-          "muify-icon-128.png"
+          "muify-icon-128.png",
+          "muify-icon-64.png",
+          "muify-icon-48.png",
+          "muify-icon-32.png",
+          "muify-icon-24.png",
+          "muify-icon-16.png",
+          "muify-icon.svg"
         ]
       }
     ],
@@ -88,6 +96,7 @@
       "icon": "build/icons",
       "category": "AudioVideo",
       "executableName": "muify",
+      "syncDesktopName": true,
       "synopsis": "Local-first desktop music player",
       "description": "Muify is a polished, local-first desktop music client for Linux. It indexes your own music folders, reads tags and cover art, and plays MP3, FLAC, M4A, OGG, Opus, WAV and WebM files without an account or a connection.",
       "desktop": {
@@ -97,7 +106,7 @@
           "Comment": "Play and organize your local music library",
           "Categories": "AudioVideo;Audio;Player;",
           "Keywords": "music;player;audio;local;offline;playlist;library;",
-          "StartupWMClass": "Muify",
+          "StartupWMClass": "com.muify.linux",
           "StartupNotify": "true",
           "Terminal": "false",
           "Type": "Application"

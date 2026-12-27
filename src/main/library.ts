@@ -2,7 +2,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { parseFile, selectCover } from 'music-metadata';
-import type { LibraryData, LibraryFolder, ScanProgress, Track } from '../shared/types';
+import type { LibraryData, LibraryFolder, ScanProgress, Track, TrackSource } from '../shared/types';
 import { AUDIO_EXTENSIONS } from '../shared/types';
 import type { JsonStore } from './store';
 import { isPathInside, isValidCoverId } from './validation';
@@ -292,7 +292,15 @@ async function readExternalCover(dirPath: string, dirCoverCache: Map<string, str
   }
 }
 
-interface BuildTrackOptions {
+export interface ExternalAudioOptions {
+  source?: TrackSource;
+  sourceUrl?: string | null;
+  attribution?: string | null;
+  fallbackAlbum?: string;
+  now?: number;
+}
+
+interface BuildTrackOptions extends ExternalAudioOptions {
   existing?: Track;
   coversDir: string;
   dirCoverCache: Map<string, string | null>;
@@ -358,7 +366,9 @@ async function buildTrack(filePath: string, stat: { size: number; mtimeMs: numbe
     coverId = null;
   }
 
-  return {
+  if (album === 'Unknown Album' && options.fallbackAlbum) album = options.fallbackAlbum;
+
+  const track: Track = {
     id: trackIdForPath(filePath),
     path: filePath,
     title,
@@ -380,6 +390,14 @@ async function buildTrack(filePath: string, stat: { size: number; mtimeMs: numbe
     addedAt: options.existing?.addedAt ?? options.now,
     updatedAt: options.now
   };
+  if (options.source && options.source !== 'local') track.source = options.source;
+  if (options.sourceUrl) track.sourceUrl = options.sourceUrl;
+  if (options.attribution) track.attribution = options.attribution;
+  return track;
+}
+
+function isExternalTrack(track: Track): boolean {
+  return track.source !== undefined && track.source !== 'local';
 }
 
 async function mapWithConcurrency<T>(items: readonly T[], limit: number, worker: (item: T, index: number) => Promise<void>): Promise<void> {
@@ -404,6 +422,7 @@ async function mapWithConcurrency<T>(items: readonly T[], limit: number, worker:
 export class LibraryService {
   private activePromise: Promise<void> | null = null;
   private rerunRequested = false;
+  private mutationChain: Promise<void> = Promise.resolve();
   private progress: ScanProgress | null = null;
   private readonly now: () => number;
 
@@ -425,6 +444,55 @@ export class LibraryService {
 
   getLibrary(): LibraryData {
     return this.store.get();
+  }
+
+  /**
+   * Serialize an external library mutation (cloud sync, imports, Telegram downloads)
+   * and emit the updated library. Returning the same object is a no-op.
+   */
+  async mutateLibrary(transform: (library: LibraryData) => LibraryData): Promise<LibraryData> {
+    let outcome: LibraryData | null = null;
+    const run = async (): Promise<void> => {
+      if (this.activePromise) {
+        try {
+          await this.activePromise;
+        } catch {
+          // A failed scan must not block external library updates.
+        }
+      }
+      const current = this.store.get();
+      const next = transform(current);
+      if (next === current) {
+        outcome = current;
+        return;
+      }
+      await this.store.save(next);
+      this.emitLibrary(next);
+      outcome = next;
+    };
+    const job = this.mutationChain.then(run, run);
+    this.mutationChain = job.then(
+      () => undefined,
+      () => undefined
+    );
+    await job;
+    return outcome as unknown as LibraryData;
+  }
+
+  /** Read tags/artwork from a downloaded external audio file without adding it to the library. */
+  async analyzeAudioFile(filePath: string, options: ExternalAudioOptions = {}): Promise<Track> {
+    const normalized = path.resolve(filePath);
+    const stat = await fs.stat(normalized);
+    if (!stat.isFile()) throw new Error('Not an audio file.');
+    return buildTrack(normalized, stat, {
+      coversDir: this.coversDir,
+      dirCoverCache: new Map(),
+      now: options.now ?? this.now(),
+      source: options.source,
+      sourceUrl: options.sourceUrl ?? null,
+      attribution: options.attribution ?? null,
+      fallbackAlbum: options.fallbackAlbum
+    });
   }
 
   private emitProgress(progress: ScanProgress): void {
@@ -623,8 +691,14 @@ export class LibraryService {
 
       const finalTracks: Record<string, Track> = { ...newTracks };
       const folderPaths = foldersSnapshot.map((folder) => folder.path);
-      for (const [id, track] of Object.entries(existingTracks)) {
+      const latestLibrary = this.store.get();
+      for (const [id, track] of Object.entries(latestLibrary.tracks)) {
         if (newTracks[id]) continue;
+        if (isExternalTrack(track)) {
+          // Cloud, Spotify and Telegram tracks are not owned by folder scans.
+          finalTracks[id] = track;
+          continue;
+        }
         const inUnavailable = unavailableFolders.some((folder) => isPathInside(track.path, folder));
         const inUnreadable = unreadablePaths.some((dir) => isPathInside(track.path, dir));
         if (inUnavailable || inUnreadable) {
@@ -645,7 +719,7 @@ export class LibraryService {
       const finishedNow = this.now();
       // Merge folder list from the latest store state: folders may have been
       // added or removed while this scan was reading files.
-      const latestFolders = this.store.get().folders;
+      const latestFolders = latestLibrary.folders;
       const mergedFolders: LibraryFolder[] = latestFolders.map((folder) =>
         scannedAvailablePaths.has(folder.path) ? { ...folder, lastScanAt: finishedNow } : folder
       );

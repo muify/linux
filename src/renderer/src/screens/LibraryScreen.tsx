@@ -1,9 +1,13 @@
-import { useRef } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { formatLongDuration, songCountLabel } from '../../../shared/library';
+import {
+  formatLongDuration,
+  normalizeText,
+  songCountLabel
+} from '../../../shared/library';
 import type { LibraryTab } from '../../../shared/types';
 import { EmptyState } from '../components/EmptyState';
-import { FolderPlusIcon, MicIcon, AlbumIcon, PlusIcon, LibraryIcon } from '../components/Icons';
+import { DownloadIcon, FilterIcon, FolderPlusIcon, MicIcon, AlbumIcon, PlusIcon, LibraryIcon, SearchIcon } from '../components/Icons';
 import { AlbumCard, ArtistCard, CreatePlaylistCard, LikedCard, PlaylistCard } from '../components/LibraryCards';
 import { useLibrary } from '../state/library';
 import { useNavigation } from '../state/navigation';
@@ -13,15 +17,31 @@ import { cx } from '../utils';
 const TABS: Array<{ id: LibraryTab; label: string }> = [
   { id: 'playlists', label: 'Playlists' },
   { id: 'artists', label: 'Artists' },
-  { id: 'albums', label: 'Albums' }
+  { id: 'albums', label: 'Albums' },
+  { id: 'downloaded', label: 'Downloaded' }
 ];
+
+type SortMode = 'name' | 'added' | 'year' | 'tracks';
 
 export function LibraryScreen() {
   const { route, navigate } = useNavigation();
-  const { playlists, albums, artists, stats, addFolders, isAddingFolder } = useLibrary();
+  const { playlists, albums, artists, stats, addFolders, isAddingFolder, tracksById } = useLibrary();
   const { openModal } = useUI();
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const [filter, setFilter] = useState('');
+  const [sort, setSort] = useState<SortMode>('name');
+  const [view, setView] = useState<'grid' | 'list'>('grid');
   const activeTab: LibraryTab = route.name === 'library' ? route.tab ?? 'playlists' : 'playlists';
+  const normalizedFilter = normalizeText(filter);
+
+  const downloadedAlbums = useMemo(
+    () => albums.filter((album) => album.trackIds.some((id) => Boolean(tracksById[id]?.path))),
+    [albums, tracksById]
+  );
+  const downloadedTrackCount = useMemo(
+    () => Object.values(tracksById).filter((track) => Boolean(track.path)).length,
+    [tracksById]
+  );
 
   const selectTab = (tab: LibraryTab) => {
     navigate({ name: 'library', tab });
@@ -43,8 +63,42 @@ export function LibraryScreen() {
   const counts: Record<LibraryTab, number> = {
     playlists: playlists.length + 1,
     artists: artists.length,
-    albums: albums.length
+    albums: albums.length,
+    downloaded: downloadedAlbums.length
   };
+
+  const filteredPlaylists = useMemo(() => {
+    const list = playlists.filter((playlist) =>
+      normalizedFilter.length === 0 ? true : normalizeText(`${playlist.name} ${playlist.description}`).includes(normalizedFilter)
+    );
+    const byPinned = (a: (typeof list)[number], b: (typeof list)[number]) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
+    if (sort === 'tracks') return list.slice().sort((a, b) => byPinned(a, b) || b.trackIds.length - a.trackIds.length);
+    if (sort === 'added') return list.slice().sort((a, b) => byPinned(a, b) || b.createdAt - a.createdAt);
+    return list
+      .slice()
+      .sort((a, b) => byPinned(a, b) || a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }));
+  }, [normalizedFilter, playlists, sort]);
+
+  const filteredArtists = useMemo(() => {
+    const list = artists.filter((artist) =>
+      normalizedFilter.length === 0 ? true : normalizeText(`${artist.name} ${artist.genre ?? ''}`).includes(normalizedFilter)
+    );
+    if (sort === 'tracks') return list.slice().sort((a, b) => b.trackIds.length - a.trackIds.length);
+    if (sort === 'added') return list.slice().sort((a, b) => b.addedAt - a.addedAt);
+    return list.slice().sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }));
+  }, [artists, normalizedFilter, sort]);
+
+  const filteredAlbums = useMemo(() => {
+    const list = (activeTab === 'downloaded' ? downloadedAlbums : albums).filter((album) =>
+      normalizedFilter.length === 0
+        ? true
+        : normalizeText(`${album.title} ${album.artist} ${album.albumArtist}`).includes(normalizedFilter)
+    );
+    if (sort === 'year') return list.slice().sort((a, b) => (b.year ?? 0) - (a.year ?? 0) || a.title.localeCompare(b.title));
+    if (sort === 'added') return list.slice().sort((a, b) => b.addedAt - a.addedAt);
+    if (sort === 'tracks') return list.slice().sort((a, b) => b.trackIds.length - a.trackIds.length);
+    return list.slice().sort((a, b) => a.title.localeCompare(b.title, 'en', { sensitivity: 'base' }));
+  }, [activeTab, albums, downloadedAlbums, normalizedFilter, sort]);
 
   const addMusicButton = (variant: 'primary' | 'outline' = 'outline') => (
     <button
@@ -59,6 +113,8 @@ export function LibraryScreen() {
       {isAddingFolder ? 'Opening…' : 'Add music'}
     </button>
   );
+
+  const isList = view === 'list';
 
   return (
     <div className="screen library-screen">
@@ -103,6 +159,39 @@ export function LibraryScreen() {
         ))}
       </div>
 
+      <div className="library-toolbar">
+        <div className="picker-search library-toolbar__search">
+          <SearchIcon size={18} className="picker-search__icon" />
+          <input
+            className="picker-search__input"
+            type="search"
+            value={filter}
+            onChange={(event) => setFilter(event.target.value)}
+            placeholder={`Search ${activeTab}`}
+            aria-label={`Search ${activeTab}`}
+            spellCheck={false}
+          />
+        </div>
+        <label className="library-toolbar__sort">
+          <FilterIcon size={16} />
+          <span>Sort</span>
+          <select className="input input--compact" value={sort} onChange={(event) => setSort(event.target.value as SortMode)} aria-label="Sort library">
+            <option value="name">Name</option>
+            <option value="added">Recently added</option>
+            <option value="year">Year</option>
+            <option value="tracks">Track count</option>
+          </select>
+        </label>
+        <div className="view-toggle" role="group" aria-label="Layout">
+          <button type="button" className={cx('btn btn--sm', view === 'grid' ? 'btn--primary' : 'btn--ghost')} onClick={() => setView('grid')} aria-pressed={view === 'grid'}>
+            Grid
+          </button>
+          <button type="button" className={cx('btn btn--sm', view === 'list' ? 'btn--primary' : 'btn--ghost')} onClick={() => setView('list')} aria-pressed={view === 'list'}>
+            List
+          </button>
+        </div>
+      </div>
+
       <div
         className="library-panel"
         id="library-tabpanel"
@@ -129,17 +218,21 @@ export function LibraryScreen() {
             }
           />
         ) : activeTab === 'playlists' ? (
-          <div className="card-grid">
-            <LikedCard />
-            {playlists.map((playlist) => (
-              <PlaylistCard key={playlist.id} playlist={playlist} />
-            ))}
-            <CreatePlaylistCard />
-          </div>
+          filteredPlaylists.length > 0 || normalizedFilter.length === 0 ? (
+            <div className={cx('card-grid', isList && 'card-grid--list')}>
+              <LikedCard />
+              {filteredPlaylists.map((playlist) => (
+                <PlaylistCard key={playlist.id} playlist={playlist} />
+              ))}
+              {normalizedFilter.length === 0 ? <CreatePlaylistCard /> : null}
+            </div>
+          ) : (
+            <EmptyState compact icon={<SearchIcon size={26} />} title="No playlists match" description={`No playlists match “${filter.trim()}”.`} />
+          )
         ) : activeTab === 'artists' ? (
-          artists.length > 0 ? (
-            <div className="card-grid">
-              {artists.map((artist) => (
+          filteredArtists.length > 0 ? (
+            <div className={cx('card-grid', isList && 'card-grid--list')}>
+              {filteredArtists.map((artist) => (
                 <ArtistCard key={artist.id} artist={artist} />
               ))}
             </div>
@@ -147,22 +240,38 @@ export function LibraryScreen() {
             <EmptyState
               compact
               icon={<MicIcon size={26} />}
-              title="No artists yet"
-              description="Artists appear here as soon as your music has artist tags."
+              title={normalizedFilter.length > 0 ? 'No artists match' : 'No artists yet'}
+              description={
+                normalizedFilter.length > 0
+                  ? `No artists match “${filter.trim()}”.`
+                  : 'Artists appear here as soon as your music has artist tags.'
+              }
             />
           )
-        ) : albums.length > 0 ? (
-          <div className="card-grid">
-            {albums.map((album) => (
+        ) : filteredAlbums.length > 0 ? (
+          <div className={cx('card-grid', isList && 'card-grid--list')}>
+            {filteredAlbums.map((album) => (
               <AlbumCard key={album.id} album={album} />
             ))}
           </div>
         ) : (
           <EmptyState
             compact
-            icon={<AlbumIcon size={26} />}
-            title="No albums yet"
-            description="Albums are grouped from the album tags in your music files."
+            icon={activeTab === 'downloaded' ? <DownloadIcon size={26} /> : <AlbumIcon size={26} />}
+            title={
+              normalizedFilter.length > 0
+                ? 'No albums match'
+                : activeTab === 'downloaded'
+                  ? 'Nothing downloaded yet'
+                  : 'No albums yet'
+            }
+            description={
+              normalizedFilter.length > 0
+                ? `No albums match “${filter.trim()}”.`
+                : activeTab === 'downloaded'
+                  ? `${downloadedTrackCount > 0 ? `${downloadedTrackCount} downloaded tracks are available. ` : ''}Download tracks or add a music folder and albums with local audio will appear here.`
+                  : 'Albums are grouped from the album tags in your music files.'
+            }
           />
         )}
       </div>

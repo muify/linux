@@ -35,7 +35,7 @@ export function PlaylistCard({ playlist }: { playlist: Playlist }) {
   return (
     <MediaCard
       title={playlist.name}
-      subtitle={`Playlist • ${songCountLabel(ids.length)}`}
+      subtitle={`${playlist.pinned ? 'Pinned • ' : ''}${playlist.system ? 'Automatic' : 'Playlist'} • ${songCountLabel(ids.length)}`}
       cover={
         <CoverArt
           kind="playlist"

@@ -498,3 +498,47 @@ export function InboxIcon(props: IconProps) {
     </StrokeIcon>
   );
 }
+
+export function PinIcon(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <path d="M9 4h6l-.8 5.2 2.8 2.8v1.5H7v-1.5l2.8-2.8L9 4Z" />
+      <path d="M12 13.5V20" />
+    </StrokeIcon>
+  );
+}
+
+export function StopIcon(props: IconProps) {
+  return (
+    <StrokeIcon {...props} filled>
+      <rect x="6" y="6" width="12" height="12" rx="2" stroke="none" />
+    </StrokeIcon>
+  );
+}
+
+export function LinkIcon(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <path d="M10.2 13.8a4 4 0 0 0 5.7 0l2.6-2.6a4 4 0 0 0-5.7-5.7l-1.5 1.5" />
+      <path d="M13.8 10.2a4 4 0 0 0-5.7 0l-2.6 2.6a4 4 0 0 0 5.7 5.7l1.5-1.5" />
+    </StrokeIcon>
+  );
+}
+
+export function CloudIcon(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <path d="M7 18.5a4.2 4.2 0 0 1-.6-8.4A6 6 0 0 1 18 9.4a4.6 4.6 0 0 1-.5 9.1H7Z" />
+    </StrokeIcon>
+  );
+}
+
+export function FilterIcon(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <path d="M4 6h16" />
+      <path d="M7 12h10" />
+      <path d="M10 18h4" />
+    </StrokeIcon>
+  );
+}

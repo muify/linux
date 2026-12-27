@@ -30,7 +30,11 @@ export type ModalState =
   | { type: 'deletePlaylist'; playlistId: string }
   | { type: 'addToPlaylist'; trackId: string }
   | { type: 'addTracks'; playlistId: string }
-  | { type: 'removeFolder'; folderPath: string };
+  | { type: 'removeFolder'; folderPath: string }
+  | { type: 'directUrl'; attachTrackId?: string; title?: string; artist?: string; album?: string }
+  | { type: 'legalSources'; trackId: string }
+  | { type: 'torrents'; query?: string }
+  | { type: 'trackInfo'; trackId: string };
 
 interface UIContextValue {
   contextMenu: ContextMenuState | null;

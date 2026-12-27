@@ -3,7 +3,7 @@ import { formatLongDuration, playlistDurationMs, resolveTracks, songCountLabel }
 import { DetailActions } from '../components/DetailActions';
 import { CoverArt } from '../components/CoverArt';
 import { EmptyState } from '../components/EmptyState';
-import { HeartIcon, SearchIcon } from '../components/Icons';
+import { DownloadIcon, HeartIcon, SearchIcon } from '../components/Icons';
 import { TrackList } from '../components/TrackList';
 import { useLibrary } from '../state/library';
 import { useNavigation } from '../state/navigation';
@@ -12,7 +12,7 @@ import { usePlayer } from '../state/player';
 const LIKED_RECENT = { type: 'liked' as const, id: 'liked' };
 
 export function LikedScreen() {
-  const { tracksById, playlistsData } = useLibrary();
+  const { tracksById, playlistsData, isTrackPlayable, smartDownloadTracks } = useLibrary();
   const { state, currentTrack, playContext, togglePlay, shufflePlay } = usePlayer();
   const { navigate } = useNavigation();
 
@@ -25,19 +25,24 @@ export function LikedScreen() {
     [playlistsData.likedTrackIds, tracksById]
   );
   const ids = tracks.map((track) => track.id);
+  const playableIds = tracks.filter((track) => isTrackPlayable(track)).map((track) => track.id);
+  const missingIds = tracks.filter((track) => !isTrackPlayable(track)).map((track) => track.id);
   const durationMs = playlistDurationMs(ids, tracksById);
   const recent = state.recentlyPlayed[0] ?? null;
-  const active = Boolean(recent && recent.type === 'liked' && currentTrack && ids.includes(currentTrack.id));
+  const active = Boolean(recent && recent.type === 'liked' && currentTrack && playableIds.includes(currentTrack.id));
   const playing = active && state.isPlaying;
 
   const handlePlay = () => {
-    if (ids.length === 0) return;
+    if (playableIds.length === 0) {
+      if (missingIds.length > 0) void smartDownloadTracks(missingIds, 25);
+      return;
+    }
     if (active) togglePlay();
-    else playContext(ids, { recent: LIKED_RECENT });
+    else playContext(playableIds, { recent: LIKED_RECENT });
   };
   const handleShuffle = () => {
-    if (ids.length === 0) return;
-    shufflePlay(ids, { recent: LIKED_RECENT });
+    if (playableIds.length === 0) return;
+    shufflePlay(playableIds, { recent: LIKED_RECENT });
   };
 
   return (
@@ -65,10 +70,21 @@ export function LikedScreen() {
       <DetailActions
         active={active}
         playing={playing}
-        canPlay={ids.length > 0}
+        canPlay={playableIds.length > 0}
         onPlay={handlePlay}
         onShuffle={handleShuffle}
-      />
+      >
+        {missingIds.length > 0 ? (
+          <button
+            type="button"
+            className="btn btn--outline detail-actions__add"
+            onClick={() => void smartDownloadTracks(missingIds, 25)}
+          >
+            <DownloadIcon size={18} />
+            Download missing ({missingIds.length})
+          </button>
+        ) : null}
+      </DetailActions>
 
       <div className="detail-body">
         {tracks.length > 0 ? (

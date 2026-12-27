@@ -65,6 +65,12 @@ export function safeExternalLink(url: string): void {
   void window.muify.openExternal(url).catch(() => undefined);
 }
 
+/** Open an external web page (source links, licences, documentation) through main's validator. */
+export function safeWebLink(url: string | null | undefined): void {
+  if (!url) return;
+  void window.muify.openWebUrl(url).catch(() => undefined);
+}
+
 export const PROJECT_URL = 'https://github.com/muify/linux';
 export const RELEASES_URL = 'https://github.com/muify/linux/releases';
 export const ISSUES_URL = 'https://github.com/muify/linux/issues';
