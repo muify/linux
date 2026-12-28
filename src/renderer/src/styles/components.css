@@ -625,22 +625,22 @@
    -------------------------------------------------------------------------- */
 
 .track-list {
-  --cols: 28px minmax(0, 1fr) 56px 36px;
+  --cols: 28px minmax(0, 1fr) 56px 68px;
   display: flex;
   flex-direction: column;
   min-width: 0;
 }
 
 .track-list--album {
-  --cols: 28px minmax(0, 2.2fr) minmax(0, 1.4fr) 56px 36px;
+  --cols: 28px minmax(0, 2.2fr) minmax(0, 1.4fr) 56px 68px;
 }
 
 .track-list--date {
-  --cols: 28px minmax(0, 2.2fr) 128px 56px 36px;
+  --cols: 28px minmax(0, 2.2fr) 128px 56px 68px;
 }
 
 .track-list--album.track-list--date {
-  --cols: 28px minmax(0, 2.1fr) minmax(0, 1.35fr) 122px 56px 36px;
+  --cols: 28px minmax(0, 2.1fr) minmax(0, 1.35fr) 122px 56px 68px;
 }
 
 .track-list__head,
@@ -683,7 +683,12 @@
 
 .track-list__cell--more {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
+}
+
+.track-row__actions {
+  gap: 2px;
 }
 
 .track-row {

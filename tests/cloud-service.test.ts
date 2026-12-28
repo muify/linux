@@ -12,7 +12,7 @@ import { emptyLibrary } from '../src/shared/types';
 import type { CloudState, CloudStatus } from '../src/shared/cloud';
 import type { CloudDownloadRequestResult, CloudTrackStatus } from '../src/main/cloud-client';
 import type { LibraryData, PlaylistsData } from '../src/shared/types';
-import { ACOUSTIC_DIR, ACOUSTIC_TRACKS, makeTempDir } from './helpers';
+import { ACOUSTIC_DIR, ACOUSTIC_TRACKS, makeTempDir, makeTrack } from './helpers';
 
 const temps: string[] = [];
 afterEach(() => {
@@ -592,6 +592,121 @@ describe('CloudService', () => {
     });
     const persisted = JSON.parse(fs.readFileSync(path.join(h.root, 'cloud.json'), 'utf8')) as CloudState;
     expect(persisted.pendingStatusTrackIds).toEqual([TRACK_ID, 'tr-cccccccccccccccc']);
+  });
+
+  it('queues an unlinked catalog track by metadata, links the returned cloud id and auto-downloads once available', async () => {
+    const h = createHarness({
+      audioAvailable: false,
+      requestResult: {
+        trackId: TRACK_ID,
+        artistId: 'ar-1111111111111111',
+        albumId: 'al-2222222222222222',
+        trackIds: [TRACK_ID]
+      }
+    });
+    await Promise.all([h.libraryStore.load(), h.playlistStore.load(), h.cloudStore.load()]);
+    await h.cloudService.configure({ baseUrl: 'https://muify.example.test', token: TOKEN });
+    const localId = 't_catalog_tightly';
+    await h.libraryService.mutateLibrary((library) => ({
+      ...library,
+      tracks: {
+        ...library.tracks,
+        [localId]: makeTrack({
+          id: localId,
+          title: 'Shoot First',
+          artist: 'The Pineapple Thief',
+          album: 'Tightly Unwound',
+          albumArtist: 'The Pineapple Thief',
+          path: ''
+        })
+      }
+    }));
+    expect(h.libraryService.getLibrary().tracks[localId].cloud).toBeUndefined();
+
+    expect((await h.cloudService.requestOfflineDownload(localId)).status).toBe('queued');
+    const requestCall = h.calls.find((call) => call.url.endsWith('/v1/requests'))!;
+    expect(JSON.parse(requestCall.body!)).toEqual({
+      kind: 'track',
+      artist: 'The Pineapple Thief',
+      album: 'Tightly Unwound',
+      title: 'Shoot First'
+    });
+    expect(h.libraryService.getLibrary().tracks[localId].cloud).toMatchObject({
+      trackId: TRACK_ID,
+      artistId: 'ar-1111111111111111',
+      albumId: 'al-2222222222222222',
+      audioStatus: 'queued',
+      audioAvailable: false,
+      streamPath: null
+    });
+    expect(h.cloudService.pendingStatusIds()).toEqual([TRACK_ID]);
+    expect(h.cloudService.pendingOfflineIds()).toEqual([localId]);
+    expect(h.cloudService.pollingStatusIds()).toEqual([TRACK_ID]);
+    expect(h.cloudService.status().offlineDownloads[localId]).toEqual({ phase: 'queued', progress: null });
+
+    const applied = await h.cloudService.applyStatusResults([
+      trackStatus(TRACK_ID, {
+        audioStatus: 'available',
+        audioAvailable: true,
+        streamUrl: `/v1/tracks/${TRACK_ID}/audio`,
+        updatedAt: 9100000
+      })
+    ]);
+    expect(applied.availableCloudIds).toEqual([TRACK_ID]);
+    expect(applied.updatedTrackIds).toEqual([localId]);
+    expect(h.libraryService.getLibrary().tracks[localId].cloud).toMatchObject({
+      trackId: TRACK_ID,
+      audioStatus: 'available',
+      audioAvailable: true,
+      streamPath: `/v1/tracks/${TRACK_ID}/audio`
+    });
+    await h.cloudService.autoDownloadPendingOffline(applied.availableCloudIds);
+    const track = h.libraryService.getLibrary().tracks[localId];
+    expect(track.path).toContain(path.join('cloud-audio'));
+    expect(fs.existsSync(track.path)).toBe(true);
+    expect(h.cloudService.pendingOfflineIds()).toEqual([]);
+    expect(h.cloudService.pendingStatusIds()).toEqual([]);
+    expect(h.cloudService.status().offlineDownloads).toEqual({});
+  });
+
+  it('links an unlinked catalog track when queued for cloud streaming', async () => {
+    const h = createHarness({
+      requestResult: {
+        trackId: TRACK_ID,
+        artistId: 'ar-1111111111111111',
+        albumId: 'al-2222222222222222',
+        trackIds: [TRACK_ID]
+      }
+    });
+    await Promise.all([h.libraryStore.load(), h.playlistStore.load(), h.cloudStore.load()]);
+    await h.cloudService.configure({ baseUrl: 'https://muify.example.test', token: TOKEN });
+    const localId = 't_catalog_stream';
+    await h.libraryService.mutateLibrary((library) => ({
+      ...library,
+      tracks: {
+        ...library.tracks,
+        [localId]: makeTrack({
+          id: localId,
+          title: 'Sinners',
+          artist: 'The Pineapple Thief',
+          album: 'Tightly Unwound',
+          albumArtist: 'The Pineapple Thief',
+          path: ''
+        })
+      }
+    }));
+
+    await h.cloudService.requestTrack(localId);
+    expect(h.libraryService.getLibrary().tracks[localId].cloud).toMatchObject({
+      trackId: TRACK_ID,
+      artistId: 'ar-1111111111111111',
+      albumId: 'al-2222222222222222',
+      audioStatus: 'queued',
+      audioAvailable: false
+    });
+    expect(h.cloudService.pendingStatusIds()).toEqual([TRACK_ID]);
+    expect(h.cloudService.pendingOfflineIds()).toEqual([]);
+    expect(h.cloudService.status().offlineDownloads).toEqual({});
   });
 
   it('applies status results to linked tracks, clears pending ids and counts real changes', async () => {

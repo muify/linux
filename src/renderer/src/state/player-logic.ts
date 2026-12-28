@@ -131,7 +131,7 @@ export function resolveTrackActivation(input: TrackActivationInput): TrackActiva
   if (rowState === 'offline-queued') return 'offline-queued';
   if (rowState === 'cloud-acquiring') return 'cloud-acquiring';
   if (rowState === 'cloud-queued') return 'cloud-queued';
-  if (cloud.enabled && cloud.hasToken && track.cloud?.trackId) return 'queue-cloud';
+  if (cloud.enabled && cloud.hasToken) return 'queue-cloud';
   return 'use-download';
 }
 

@@ -203,13 +203,19 @@ describe('resolveTrackActivation', () => {
     ).toBe('queue-cloud');
   });
 
-  it('queues cloud-linked unavailable/failed tracks and otherwise points to Download', () => {
+  it('queues any missing track when cloud is connected and otherwise points to Download', () => {
     const failed = remoteTrack({ cloud: cloudLink({ audioStatus: 'failed' }) });
     expect(resolveTrackActivation({ ...baseInput, track: failed })).toBe('queue-cloud');
     const unavailableLinked = remoteTrack({ cloud: cloudLink({ audioStatus: 'none' }) });
     expect(resolveTrackActivation({ ...baseInput, track: unavailableLinked })).toBe('queue-cloud');
     const plain = remoteTrack();
-    expect(resolveTrackActivation({ ...baseInput, track: plain })).toBe('use-download');
+    expect(resolveTrackActivation({ ...baseInput, track: plain })).toBe('queue-cloud');
+    expect(
+      resolveTrackActivation({ ...baseInput, track: plain, cloud: cloudStatus({ enabled: false }) })
+    ).toBe('use-download');
+    expect(
+      resolveTrackActivation({ ...baseInput, track: plain, cloud: cloudStatus({ hasToken: false }) })
+    ).toBe('use-download');
     const linked = remoteTrack({ cloud: cloudLink({ audioStatus: 'queued' }) });
     expect(
       resolveTrackActivation({ ...baseInput, track: linked, cloud: cloudStatus({ hasToken: false }) })
@@ -332,7 +338,7 @@ describe('performTrackActivation', () => {
 });
 
 describe('planMissingDownloads', () => {
-  it('routes cloud-linked missing tracks to cloud downloads and the rest to smart downloads', () => {
+  it('routes every missing track through the cloud archive when connected, including unlinked tracks', () => {
     const cloudReady = remoteTrack({ id: 't_cloud_ready', cloud: cloudLink({ audioAvailable: true, audioStatus: 'available' }) });
     const cloudQueued = remoteTrack({ id: 't_cloud_queued', cloud: cloudLink({ audioStatus: 'queued' }) });
     const plain = remoteTrack({ id: 't_plain' });
@@ -343,8 +349,8 @@ describe('planMissingDownloads', () => {
     });
     const plan = planMissingDownloads([cloudReady, local, cloudQueued, plain, null], cloudStatus());
     expect(plan).toEqual({
-      cloudTrackIds: ['t_cloud_ready', 't_cloud_queued'],
-      smartTrackIds: ['t_plain']
+      cloudTrackIds: ['t_cloud_ready', 't_cloud_queued', 't_plain'],
+      smartTrackIds: []
     });
   });
 

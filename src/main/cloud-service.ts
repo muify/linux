@@ -860,11 +860,17 @@ export class CloudService {
 
   private async markQueuedAndPending(
     result: CloudDownloadRequestResult,
-    targets: string[] = []
+    targets: string[] = [],
+    linkTarget?: { trackId: string; cloudTrackId: string; artistId: string | null; albumId: string | null }
   ): Promise<CloudDownloadRequestResult> {
-    const resultIds = Array.isArray(result.trackIds)
-      ? result.trackIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
-      : [];
+    const rawIds: string[] = [];
+    if (typeof result.trackId === 'string' && result.trackId.length > 0) rawIds.push(result.trackId);
+    if (Array.isArray(result.trackIds)) {
+      for (const id of result.trackIds) {
+        if (typeof id === 'string' && id.length > 0) rawIds.push(id);
+      }
+    }
+    const resultIds = [...new Set(rawIds)];
     const resultIdSet = new Set(resultIds);
     const targetSet = new Set(targets);
     const pendingAdd: string[] = [];
@@ -878,7 +884,34 @@ export class CloudService {
       let nextTracks: Record<string, Track> | null = null;
       for (const track of Object.values(library.tracks)) {
         const existing = track.cloud;
-        if (!existing?.trackId) continue;
+        if (!existing?.trackId) {
+          if (!linkTarget || linkTarget.trackId !== track.id) continue;
+          if (!pendingSeen.has(linkTarget.cloudTrackId)) {
+            pendingSeen.add(linkTarget.cloudTrackId);
+            pendingAdd.push(linkTarget.cloudTrackId);
+          }
+          if (!nextTracks) nextTracks = { ...library.tracks };
+          nextTracks[track.id] = {
+            ...track,
+            cloud: {
+              trackId: linkTarget.cloudTrackId,
+              artistId: linkTarget.artistId,
+              albumId: linkTarget.albumId,
+              streamPath: null,
+              audioAvailable: false,
+              audioStatus: 'queued',
+              sha256: null,
+              sizeBytes: 0,
+              downloadedAt: null,
+              contentType: null,
+              provider: null,
+              license: null,
+              sourceUrl: null,
+              updatedAt: this.now()
+            }
+          };
+          continue;
+        }
         if (!resultIdSet.has(existing.trackId) && !targetSet.has(track.id)) continue;
         if (!pendingSeen.has(existing.trackId)) {
           pendingSeen.add(existing.trackId);
@@ -980,7 +1013,20 @@ export class CloudService {
     if (track.cloud?.albumId) body.albumId = track.cloud.albumId;
     if (track.cloud?.trackId) body.trackId = track.cloud.trackId;
     const result = await this.submitRequest(body);
-    return this.markQueuedAndPending(result, [trackId]);
+    const cloudTrackId =
+      (typeof result.trackId === 'string' && result.trackId.length > 0 ? result.trackId : undefined) ??
+      (Array.isArray(result.trackIds)
+        ? result.trackIds.find((id): id is string => typeof id === 'string' && id.length > 0)
+        : undefined);
+    const linkTarget = cloudTrackId
+      ? {
+          trackId,
+          cloudTrackId,
+          artistId: typeof result.artistId === 'string' && result.artistId.length > 0 ? result.artistId : null,
+          albumId: typeof result.albumId === 'string' && result.albumId.length > 0 ? result.albumId : null
+        }
+      : undefined;
+    return this.markQueuedAndPending(result, [trackId], linkTarget);
   }
 
   async requestAlbum(albumId: string): Promise<CloudDownloadRequestResult> {

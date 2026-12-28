@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { resolveCloudRowState } from '../../../shared/cloud';
+import type { CloudRowState } from '../../../shared/cloud';
 import { albumIdFor, artistIdFor, formatDate, formatDuration } from '../../../shared/library';
 import type { Track } from '../../../shared/types';
 import { useActivity } from '../state/activity';
@@ -49,7 +50,7 @@ export function TrackList({
   onReorder
 }: TrackListProps) {
   const { currentEntry, state, playContext, togglePlay } = usePlayer();
-  const { cloud, hasLocalFile, requestCloudTrack } = useLibrary();
+  const { cloud, hasLocalFile, downloadMissingTracks, requestCloudTrack } = useLibrary();
   const { downloadTaskFor, smartStateFor } = useActivity();
   const { navigate } = useNavigation();
   const { toast } = useToast();
@@ -110,7 +111,7 @@ export function TrackList({
     kind: 'downloading' | 'queued' | 'paused' | 'failed' | 'remote' | 'cloud';
   };
 
-  const statusFor = (track: Track): RowStatus | null => {
+  const statusFor = (track: Track, rowState: CloudRowState): RowStatus | null => {
     const task = downloadTaskFor(track.id);
     if (task) {
       if (task.status === 'downloading') return { label: task.totalBytes > 0 ? `Downloading ${Math.round((task.bytesDownloaded / task.totalBytes) * 100)}%` : 'Downloading…', kind: 'downloading' };
@@ -125,7 +126,7 @@ export function TrackList({
       if (smart.phase === 'paused') return { label: smart.message || 'Download paused', kind: 'paused' };
       if (smart.phase === 'failed') return { label: smart.message || 'Download failed', kind: 'failed' };
     }
-    switch (resolveCloudRowState(track, cloud, hasLocalFile(track))) {
+    switch (rowState) {
       case 'local':
         return null;
       case 'offline-downloading':
@@ -141,7 +142,7 @@ export function TrackList({
       case 'cloud-failed':
         return { label: 'Unavailable in Cloud archive', kind: 'failed' };
       default:
-        if (cloud.enabled && cloud.hasToken && track.cloud?.trackId) {
+        if (cloud.enabled && cloud.hasToken) {
           return { label: 'Not in Cloud archive yet — activate to request', kind: 'remote' };
         }
         return { label: 'Not on this computer — activate to download', kind: 'remote' };
@@ -179,27 +180,30 @@ export function TrackList({
         {visibleTracks.map((track, index) => {
           const isCurrent = currentTrackId === track.id;
           const isPlayingThis = isCurrent && state.isPlaying;
-          const status = statusFor(track);
-          const cloudLinked = Boolean(track.cloud?.trackId && cloud.enabled && cloud.hasToken);
+          const rowState = resolveCloudRowState(track, cloud, hasLocalFile(track));
+          const status = statusFor(track, rowState);
+          const cloudConfigured = Boolean(cloud.enabled && cloud.hasToken);
+          const showDownloadButton =
+            !hasLocalFile(track) && rowState !== 'offline-queued' && rowState !== 'offline-downloading';
           const displayNumber = numberMode === 'track' && track.trackNumber ? track.trackNumber : index + 1;
           const statusTitle = status?.label;
           const handlePlay = () => activateTrack(track);
           const buttonLabel = isPlayingThis
             ? `Pause ${track.title}`
             : status?.kind === 'remote'
-              ? cloudLinked
+              ? cloudConfigured
                 ? `Queue ${track.title} in Cloud archive`
                 : `Play ${track.title}`
-              : status?.kind === 'failed' && cloudLinked
+              : status?.kind === 'failed' && cloudConfigured
                 ? `Retry ${track.title} in Cloud archive`
                 : `Play ${track.title}`;
           const buttonTitle = isPlayingThis
             ? 'Pause'
             : status?.kind === 'remote'
-              ? cloudLinked
+              ? cloudConfigured
                 ? 'Queue in Cloud archive'
                 : 'Use Download to save this track'
-              : status?.kind === 'failed' && cloudLinked
+              : status?.kind === 'failed' && cloudConfigured
                 ? 'Retry in Cloud archive'
                 : 'Play';
           return (
@@ -275,7 +279,7 @@ export function TrackList({
                   ) : status && (status.kind === 'downloading' || status.kind === 'queued' || status.kind === 'paused') ? (
                     <DownloadIcon size={16} />
                   ) : status?.kind === 'remote' ? (
-                    cloudLinked ? (
+                    cloudConfigured ? (
                       <CloudIcon size={16} />
                     ) : (
                       <DownloadIcon size={16} />
@@ -325,7 +329,7 @@ export function TrackList({
                         {status.kind === 'failed' ? (
                           <AlertIcon size={12} />
                         ) : status.kind === 'remote' ? (
-                          cloudLinked ? (
+                          cloudConfigured ? (
                             <CloudIcon size={12} />
                           ) : (
                             <DownloadIcon size={12} />
@@ -368,7 +372,21 @@ export function TrackList({
                 {formatDuration(track.durationMs)}
               </div>
 
-              <div className="track-list__cell track-list__cell--more" role="cell">
+              <div className="track-list__cell track-list__cell--more track-row__actions" role="cell">
+                {showDownloadButton ? (
+                  <button
+                    type="button"
+                    className="icon-btn icon-btn--small track-row__download"
+                    aria-label={`Download ${track.title} to this computer`}
+                    title="Download to this computer"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      void downloadMissingTracks([track.id]);
+                    }}
+                  >
+                    <DownloadIcon size={15} />
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   className="icon-btn track-row__more"

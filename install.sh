@@ -4,7 +4,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/muify/linux/main/install.sh | bash
 #
 # Options (environment variables):
-#   MUIFY_VERSION=v1.1.0        Install a specific release tag (default: latest)
+#   MUIFY_VERSION=v1.1.1        Install a specific release tag (default: latest)
 #   MUIFY_INSTALL_DIR=~/.local/bin   Where to put the `muify` executable
 #   MUIFY_NO_DESKTOP=1          Skip the .desktop entry and icon
 #

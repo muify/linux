@@ -111,16 +111,16 @@ export function resolveCloudRowState(track: Track, cloud: CloudStatus, hasLocalF
 }
 
 export interface MissingDownloadPlan {
-  /** Cloud-linked tracks missing locally: download (or queue) into the cloud offline path. */
+  /** Missing-local tracks to download (or queue-then-auto-download) through the cloud archive. */
   cloudTrackIds: string[];
-  /** Remaining missing-local tracks: explicit smart download search. */
+  /** Missing-local tracks when the cloud is not usable: explicit smart download search. */
   smartTrackIds: string[];
 }
 
 /**
- * Routes an explicit "Download missing" request: cloud-linked tracks go through the
- * cloud archive (queue-then-auto-download when audio is not ready); everything else
- * missing on this computer uses the smart source search.
+ * Routes an explicit "Download missing" request: when the cloud archive is connected every
+ * missing track goes through it, including unlinked catalog tracks queued by metadata; otherwise
+ * missing tracks use the smart source search.
  */
 export function planMissingDownloads(
   tracks: Array<Track | null | undefined>,
@@ -131,7 +131,7 @@ export function planMissingDownloads(
   const cloudReady = cloud.enabled && cloud.hasToken;
   for (const track of tracks) {
     if (!track || track.path) continue;
-    if (cloudReady && track.cloud?.trackId) cloudTrackIds.push(track.id);
+    if (cloudReady) cloudTrackIds.push(track.id);
     else smartTrackIds.push(track.id);
   }
   return { cloudTrackIds, smartTrackIds };
