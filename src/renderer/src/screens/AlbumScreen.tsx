@@ -22,8 +22,9 @@ export function AlbumScreen({ albumId }: { albumId: string }) {
     tracksById,
     enrichment,
     isTrackPlayable,
+    hasLocalFile,
     ensureAlbumTracklist,
-    smartDownloadTracks
+    downloadMissingTracks
   } = useLibrary();
   const { enrichmentProgress } = useActivity();
   const { state, currentTrack, playContext, togglePlay, shufflePlay } = usePlayer();
@@ -69,7 +70,7 @@ export function AlbumScreen({ albumId }: { albumId: string }) {
 
   const ids = tracks.map((track) => track.id);
   const playableIds = tracks.filter((track) => isTrackPlayable(track)).map((track) => track.id);
-  const missingIds = tracks.filter((track) => !isTrackPlayable(track)).map((track) => track.id);
+  const missingIds = tracks.filter((track) => !hasLocalFile(track)).map((track) => track.id);
   const recentInput = { type: 'album' as const, id: album.id };
   const recent = state.recentlyPlayed[0] ?? null;
   const active = Boolean(recent && recent.type === 'album' && recent.id === album.id && currentTrack && playableIds.includes(currentTrack.id));
@@ -80,10 +81,7 @@ export function AlbumScreen({ albumId }: { albumId: string }) {
   const genres = profile?.genres && profile.genres.length > 0 ? profile.genres : album.genre ? [album.genre] : [];
 
   const handlePlay = () => {
-    if (playableIds.length === 0) {
-      if (missingIds.length > 0) void smartDownloadTracks(missingIds, 25);
-      return;
-    }
+    if (playableIds.length === 0) return;
     if (active) togglePlay();
     else playContext(playableIds, { recent: recentInput });
   };
@@ -183,7 +181,7 @@ export function AlbumScreen({ albumId }: { albumId: string }) {
       <DetailActions
         active={active}
         playing={playing}
-        canPlay={playableIds.length > 0 || missingIds.length > 0}
+        canPlay={playableIds.length > 0}
         onPlay={handlePlay}
         onShuffle={handleShuffle}
         onMore={(button) => albumMenu.openFromButton(button, album)}
@@ -193,7 +191,7 @@ export function AlbumScreen({ albumId }: { albumId: string }) {
           <button
             type="button"
             className="btn btn--outline detail-actions__add"
-            onClick={() => void smartDownloadTracks(missingIds, 25)}
+            onClick={() => void downloadMissingTracks(missingIds)}
           >
             <DownloadIcon size={18} />
             Download missing ({missingIds.length})

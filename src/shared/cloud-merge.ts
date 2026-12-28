@@ -26,7 +26,9 @@ export interface CloudAlbumDoc {
 export interface CloudAudioDoc {
   status?: string;
   provider?: string | null;
+  sha256?: string | null;
   sizeBytes?: number;
+  downloadedAt?: number | null;
   contentType?: string | null;
   bitrateKbps?: number | null;
   available?: boolean;
@@ -125,6 +127,14 @@ function cleanUrl(value: unknown): string | null {
   }
 }
 
+function cleanSha256(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim().toLowerCase();
+  if (trimmed.length === 0 || trimmed.length > 128) return null;
+  if (/[\s\u0000-\u001f\u007f]/.test(trimmed)) return null;
+  return trimmed;
+}
+
 function artistKey(value: string): string {
   return normalizeText(value);
 }
@@ -203,6 +213,7 @@ function prepareTrack(
   const updatedAt =
     typeof doc.updatedAt === 'number' && Number.isFinite(doc.updatedAt) && doc.updatedAt > 0 ? Math.trunc(doc.updatedAt) : now;
   const isrc = cleanText(doc.isrc, 40) || null;
+  const sizeBytes = nonNegativeInt(audio.sizeBytes) ?? 0;
 
   const link: CloudTrackLink = {
     trackId: cloudId,
@@ -211,6 +222,10 @@ function prepareTrack(
     streamPath,
     audioAvailable,
     audioStatus,
+    sha256: cleanSha256(audio.sha256),
+    sizeBytes,
+    downloadedAt: positiveInt(audio.downloadedAt),
+    contentType: cleanText(audio.contentType, 120) || null,
     provider: cleanText(audio.provider, 60) || null,
     license: cleanText(doc.license, 200) || null,
     sourceUrl: cleanUrl(doc.sourceUrl),
@@ -238,7 +253,7 @@ function prepareTrack(
     audio,
     audioAvailable,
     streamPath,
-    sizeBytes: nonNegativeInt(audio.sizeBytes) ?? 0,
+    sizeBytes,
     bitrate: bitrateKbps ? bitrateKbps * 1000 : null,
     provider: link.provider,
     license: link.license,

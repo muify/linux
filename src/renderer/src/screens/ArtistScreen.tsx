@@ -32,7 +32,8 @@ export function ArtistScreen({ artistId }: { artistId: string }) {
     enrichArtist,
     isLiked,
     isTrackPlayable,
-    smartDownloadTracks,
+    hasLocalFile,
+    downloadMissingTracks,
     history
   } = useLibrary();
   const { enrichmentProgress } = useActivity();
@@ -77,9 +78,9 @@ export function ArtistScreen({ artistId }: { artistId: string }) {
   }
 
   const playableIds = tracks.filter((track) => isTrackPlayable(track)).map((track) => track.id);
-  const missingIds = tracks.filter((track) => !isTrackPlayable(track)).map((track) => track.id);
+  const missingIds = tracks.filter((track) => !hasLocalFile(track)).map((track) => track.id);
   const likedTracks = tracks.filter((track) => isLiked(track.id));
-  const downloadedTracks = tracks.filter((track) => Boolean(track.path));
+  const downloadedTracks = tracks.filter((track) => hasLocalFile(track));
   const recentInput = { type: 'artist' as const, id: artist.id };
   const recent = state.recentlyPlayed[0] ?? null;
   const active = Boolean(recent && recent.type === 'artist' && recent.id === artist.id && currentTrack && playableIds.includes(currentTrack.id));
@@ -115,10 +116,7 @@ export function ArtistScreen({ artistId }: { artistId: string }) {
   }, [profile?.discography]);
 
   const handlePlay = () => {
-    if (playableIds.length === 0) {
-      if (missingIds.length > 0) void smartDownloadTracks(missingIds, 25);
-      return;
-    }
+    if (playableIds.length === 0) return;
     if (active) togglePlay();
     else playContext(playableIds, { recent: recentInput });
   };
@@ -203,7 +201,7 @@ export function ArtistScreen({ artistId }: { artistId: string }) {
       <DetailActions
         active={active}
         playing={playing}
-        canPlay={playableIds.length > 0 || missingIds.length > 0}
+        canPlay={playableIds.length > 0}
         onPlay={handlePlay}
         onShuffle={handleShuffle}
         onMore={(button) => artistMenu.openFromButton(button, artist)}
@@ -213,7 +211,7 @@ export function ArtistScreen({ artistId }: { artistId: string }) {
           type="button"
           className="btn btn--outline detail-actions__add"
           disabled={missingIds.length === 0}
-          onClick={() => void smartDownloadTracks(missingIds.length > 0 ? missingIds : tracks.map((track) => track.id), 25)}
+          onClick={() => void downloadMissingTracks(missingIds.length > 0 ? missingIds : tracks.map((track) => track.id))}
         >
           <DownloadIcon size={18} />
           {missingIds.length > 0 ? `Download best matches (${missingIds.length})` : 'Download best matches'}

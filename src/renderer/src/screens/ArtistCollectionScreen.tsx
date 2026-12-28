@@ -16,7 +16,7 @@ export function ArtistCollectionScreen({
   artistId: string;
   kind: 'liked' | 'downloaded';
 }) {
-  const { artists, tracksById, isLiked, isTrackPlayable, smartDownloadTracks } = useLibrary();
+  const { artists, tracksById, isLiked, hasLocalFile, downloadMissingTracks } = useLibrary();
   const { state, currentTrack, playContext, togglePlay, shufflePlay } = usePlayer();
   const { navigate } = useNavigation();
   const artist = artists.find((item) => item.id === artistId);
@@ -32,10 +32,10 @@ export function ArtistCollectionScreen({
       .filter((track): track is Track => {
         if (!track) return false;
         if (kind === 'liked') return isLiked(track.id);
-        return Boolean(track.path);
+        return hasLocalFile(track);
       })
       .map((track, index) => ({ track, index }));
-  }, [artist, isLiked, kind, tracksById]);
+  }, [artist, hasLocalFile, isLiked, kind, tracksById]);
 
   if (!artist) {
     return (
@@ -48,7 +48,7 @@ export function ArtistCollectionScreen({
 
   const resolved = tracks.map((entry) => entry.track);
   const ids = resolved.map((track) => track.id);
-  const missing = resolved.filter((track) => !isTrackPlayable(track));
+  const missing = resolved.filter((track) => !hasLocalFile(track));
   const recentInput = { type: 'artist' as const, id: artist.id };
   const recent = state.recentlyPlayed[0] ?? null;
   const active = Boolean(recent && recent.type === 'artist' && recent.id === artist.id && currentTrack && ids.includes(currentTrack.id));
@@ -86,7 +86,7 @@ export function ArtistCollectionScreen({
             Shuffle
           </button>
           {kind === 'liked' && missing.length > 0 ? (
-            <button type="button" className="btn btn--outline" onClick={() => void smartDownloadTracks(missing.map((track) => track.id), 25)}>
+            <button type="button" className="btn btn--outline" onClick={() => void downloadMissingTracks(missing.map((track) => track.id))}>
               <DownloadIcon size={18} />
               Download missing ({missing.length})
             </button>

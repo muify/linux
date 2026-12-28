@@ -9,7 +9,7 @@ import type {
   Track
 } from './types';
 import type { DownloadInfo, UpdateUiState } from './update-core';
-import type { CloudDownloadResult, CloudRequestResult, CloudStatus, CloudSyncResult } from './cloud';
+import type { CloudOfflineDownloadResult, CloudRequestResult, CloudStatus, CloudSyncResult, StreamCacheStatus } from './cloud';
 import type { TelegramStatus, TelegramSyncResult } from './telegram';
 import type { ImportResult, ImportStatus } from './spotify-import';
 import type { HistoryState } from './history';
@@ -27,7 +27,6 @@ export type MediaKey = 'playpause' | 'next' | 'prev' | 'stop';
 export interface CloudConfigureInput {
   baseUrl: string;
   token?: string;
-  useForDownloads?: boolean;
 }
 
 export interface DirectUrlInput {
@@ -113,15 +112,16 @@ export interface MuifyApi {
   installUpdate(): Promise<UpdateUiState>;
 
   cloudConfigure(input: CloudConfigureInput): Promise<CloudStatus>;
-  cloudSetUseForDownloads(value: boolean): Promise<CloudStatus>;
   cloudSetIncludeUnavailableTracks(value: boolean): Promise<CloudStatus>;
   cloudDisconnect(): Promise<CloudStatus>;
   cloudSync(): Promise<CloudSyncResult>;
   cloudCancelSync(): Promise<boolean>;
-  cloudDownloadTrack(trackId: string): Promise<CloudDownloadResult>;
+  cloudDownloadTrack(trackId: string): Promise<CloudOfflineDownloadResult>;
   cloudRequestTrack(trackId: string): Promise<CloudRequestResult>;
   cloudRequestAlbum(albumId: string): Promise<CloudRequestResult>;
   cloudRequestArtist(artistId: string): Promise<CloudRequestResult>;
+  cloudStreamCacheStatus(): Promise<StreamCacheStatus>;
+  cloudClearStreamCache(): Promise<boolean>;
 
   telegramConnect(token: string): Promise<TelegramStatus>;
   telegramSetServerUrl(url: string): Promise<TelegramStatus>;
@@ -227,7 +227,6 @@ export const IPC = {
   updateProgress: 'updates:progress',
   mediaKey: 'media:key',
   cloudConfigure: 'cloud:configure',
-  cloudSetUseForDownloads: 'cloud:set-use-for-downloads',
   cloudSetIncludeUnavailableTracks: 'cloud:set-include-unavailable-tracks',
   cloudDisconnect: 'cloud:disconnect',
   cloudSync: 'cloud:sync',
@@ -236,6 +235,8 @@ export const IPC = {
   cloudRequestTrack: 'cloud:request-track',
   cloudRequestAlbum: 'cloud:request-album',
   cloudRequestArtist: 'cloud:request-artist',
+  cloudStreamCacheStatus: 'cloud:stream-cache-status',
+  cloudClearStreamCache: 'cloud:stream-cache-clear',
   cloudState: 'cloud:state',
   telegramConnect: 'telegram:connect',
   telegramSetServerUrl: 'telegram:set-server-url',

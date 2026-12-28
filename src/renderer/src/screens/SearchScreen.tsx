@@ -26,9 +26,11 @@ import {
 import { AlbumCard, ArtistCard, CreatePlaylistCard, LikedCard, PlaylistCard } from '../components/LibraryCards';
 import { useAlbumMenu, useArtistMenu, usePlaylistMenu, useTrackMenu } from '../components/menus';
 import { TrackList } from '../components/TrackList';
+import { useActivity } from '../state/activity';
 import { useLibrary } from '../state/library';
 import { useNavigation, useSearch } from '../state/navigation';
 import { usePlayer } from '../state/player';
+import { performTrackActivation } from '../state/player-logic';
 import { useToast } from '../state/toast';
 import { useUI } from '../state/ui';
 import { cleanErrorMessage, cx, safeWebLink } from '../utils';
@@ -106,12 +108,15 @@ export function SearchScreen() {
     removeRecentSearch,
     clearRecentSearches,
     isTrackPlayable,
-    smartDownload,
+    hasLocalFile,
+    cloud,
+    requestCloudTrack,
     materializeCatalogTrack,
     ensureCatalogAlbum,
     ensureCatalogArtist
   } = useLibrary();
   const { state, currentTrack, playTrack, playContext, togglePlay } = usePlayer();
+  const { downloadTaskFor, smartStateFor } = useActivity();
   const { openContextMenuAtElement } = useUI();
   const { toast } = useToast();
   const trackMenu = useTrackMenu();
@@ -213,12 +218,27 @@ export function SearchScreen() {
 
   const activeBrowse = query.length === 0 ? browse : null;
   const activateTrack = (track: Track, listIds: string[]) => {
-    if (currentTrack?.id === track.id) {
-      togglePlay();
-      return;
-    }
-    if (isTrackPlayable(track)) playTrack(track.id, { listIds });
-    else void smartDownload(track.id);
+    const task = downloadTaskFor(track.id);
+    const smart = smartStateFor(track.id);
+    performTrackActivation(
+      {
+        track,
+        cloud,
+        hasLocalFile: hasLocalFile(track),
+        downloadStatus: task?.status ?? null,
+        smartPhase: smart?.phase ?? null,
+        smartMessage: smart?.message,
+        isCurrentTrack: currentTrack?.id === track.id
+      },
+      {
+        play: () => playTrack(track.id, { listIds }),
+        togglePlay,
+        requestCloudTrack: () => {
+          void requestCloudTrack(track.id);
+        },
+        info: (message) => toast(message, 'info')
+      }
+    );
   };
 
   const renderTopResult = () => {
@@ -326,7 +346,17 @@ export function SearchScreen() {
             className="top-card__art-btn"
             onClick={onOpen}
             tabIndex={-1}
-            aria-label={top.type === 'track' ? `${isTrackPlayable((top as { track: Track }).track) ? 'Play' : 'Download'} ${title}` : `Open ${title}`}
+            aria-label={
+              top.type === 'track'
+                ? (() => {
+                    const topTrack = (top as { track: Track }).track;
+                    const playable =
+                      isTrackPlayable(topTrack) ||
+                      Boolean(cloud.enabled && cloud.hasToken && topTrack.cloud?.trackId);
+                    return `${playable ? 'Play' : 'Open'} ${title}`;
+                  })()
+                : `Open ${title}`
+            }
           >
             {cover}
           </button>

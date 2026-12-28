@@ -21,6 +21,10 @@ describe('external track validation', () => {
         streamPath: '/v1/tracks/tr-aaaaaaaaaaaaaaaa/audio',
         audioAvailable: true,
         audioStatus: 'available',
+        sha256: 'a'.repeat(64),
+        sizeBytes: 1234567,
+        downloadedAt: 1700000000123,
+        contentType: 'audio/mpeg',
         provider: 'upload',
         license: 'CC-BY-4.0',
         sourceUrl: 'https://archive.org/details/example',
@@ -35,8 +39,63 @@ describe('external track validation', () => {
       coverUrl: track.coverUrl,
       coverId: track.coverId,
       isrc: 'GBAAA0400123',
-      explicit: false,
-      cloud: track.cloud
+      explicit: false
+    });
+    expect(clean.cloud).toEqual(track.cloud);
+  });
+
+  it('defaults missing cloud audio revision fields and drops malformed ones', () => {
+    const track = makeTrack({
+      id: trackIdFor(11),
+      title: 'Legacy Cloud',
+      path: '',
+      source: 'cloud',
+      cloud: {
+        trackId: 'tr-aaaaaaaaaaaaaaaa',
+        artistId: null,
+        albumId: null,
+        streamPath: null,
+        audioAvailable: false,
+        audioStatus: 'none',
+        provider: null,
+        license: null,
+        sourceUrl: null,
+        updatedAt: 1
+      } as never
+    });
+    expect(sanitizeTrack(track)!.cloud).toMatchObject({
+      sha256: null,
+      sizeBytes: 0,
+      downloadedAt: null,
+      contentType: null
+    });
+    const malformed = makeTrack({
+      id: trackIdFor(12),
+      title: 'Malformed Cloud',
+      path: '',
+      source: 'cloud',
+      cloud: {
+        trackId: 'tr-bbbbbbbbbbbbbbbb',
+        artistId: null,
+        albumId: null,
+        streamPath: null,
+        audioAvailable: true,
+        audioStatus: 'available',
+        sha256: 'x'.repeat(200),
+        sizeBytes: -5,
+        downloadedAt: 'yesterday',
+        contentType: 7,
+        provider: null,
+        license: null,
+        sourceUrl: null,
+        updatedAt: 2
+      } as never
+    });
+    expect(sanitizeTrack(malformed)!.cloud).toMatchObject({
+      sha256: null,
+      sizeBytes: 0,
+      downloadedAt: null,
+      contentType: null
     });
   });
 

@@ -151,6 +151,11 @@
   background: rgba(229, 72, 77, 0.14);
 }
 
+.track-row__status--cloud {
+  color: var(--blue);
+  background: rgba(90, 167, 255, 0.12);
+}
+
 .track-row__explicit {
   display: inline-grid;
   place-items: center;

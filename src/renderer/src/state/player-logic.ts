@@ -9,7 +9,10 @@ import {
   snapshotOf,
   withShuffle
 } from '../../../shared/queue';
-import type { PersistedPlaybackState, QueueSnapshot, RecentItem, RecentItemType, RepeatMode, Track } from '../../../shared/types';
+import type { PersistedPlaybackState, QueueEntry, QueueSnapshot, RecentItem, RecentItemType, RepeatMode, Track } from '../../../shared/types';
+import { resolveCloudRowState } from '../../../shared/cloud';
+import type { CloudStatus } from '../../../shared/cloud';
+import type { DownloadStatus, SmartDownloadState } from '../../../shared/downloads';
 
 /** Reducer state + action definitions for playback (kept UI-free so it is easy to reason about). */
 
@@ -26,6 +29,224 @@ export interface PlayerState extends QueueSnapshot {
 export interface RecentInput {
   type: RecentItemType;
   id: string;
+}
+
+export type PlaybackEngineKind = 'local' | 'stream';
+
+export interface PlaybackCloudAvailability {
+  enabled: boolean;
+  hasToken: boolean;
+}
+
+/**
+ * Picks which playback engine handles a track: local files use the decoded
+ * seamless engine; cloud-ready metadata-only tracks stream progressively;
+ * anything else is not playable right now.
+ */
+export function playbackEngineKind(
+  track: Track | null | undefined,
+  cloud: PlaybackCloudAvailability
+): PlaybackEngineKind | null {
+  if (!track) return null;
+  if (track.path) return 'local';
+  if (track.cloud?.audioAvailable && cloud.enabled && cloud.hasToken) return 'stream';
+  return null;
+}
+
+export interface PlaybackTrackPlan {
+  engineKind: PlaybackEngineKind | null;
+  /** True when playback is requested for a track neither engine can play. */
+  reportUnplayable: boolean;
+  message: string | null;
+}
+
+export function unplayablePlaybackMessage(track: Track, cloud: PlaybackCloudAvailability): string {
+  if (!track.path && track.cloud?.audioAvailable) {
+    return `Couldn’t play “${track.title}”. Connect to the cloud archive to stream this track, or download it to this computer.`;
+  }
+  if (!track.path && track.cloud) {
+    return `Couldn’t play “${track.title}”. This track has no audio in the cloud archive yet. Request it from the cloud archive or attach a file.`;
+  }
+  return `Couldn’t play “${track.title}”. This song is metadata-only right now. Add audio from a file, the cloud archive, or Telegram.`;
+}
+
+/**
+ * Decides how the player sync effect handles the current entry. An unplayable
+ * track while playback is requested is surfaced through onPlaybackError (toast,
+ * fail-streak skip or paused error state) instead of silently stalling.
+ */
+export function planPlaybackTrack(
+  track: Track | null | undefined,
+  cloud: PlaybackCloudAvailability,
+  isPlaying: boolean
+): PlaybackTrackPlan {
+  if (!track) return { engineKind: null, reportUnplayable: false, message: null };
+  const engineKind = playbackEngineKind(track, cloud);
+  if (engineKind) return { engineKind, reportUnplayable: false, message: null };
+  if (!isPlaying) return { engineKind: null, reportUnplayable: false, message: null };
+  return {
+    engineKind: null,
+    reportUnplayable: true,
+    message: unplayablePlaybackMessage(track, cloud)
+  };
+}
+
+export type TrackActivationAction =
+  | 'play'
+  | 'download-in-progress'
+  | 'smart-in-progress'
+  | 'offline-downloading'
+  | 'offline-queued'
+  | 'cloud-acquiring'
+  | 'cloud-queued'
+  | 'queue-cloud'
+  | 'use-download';
+
+export interface TrackActivationInput {
+  track: Track;
+  cloud: CloudStatus;
+  hasLocalFile: boolean;
+  downloadStatus: DownloadStatus | null;
+  smartPhase: SmartDownloadState['phase'] | null;
+}
+
+/**
+ * Decides what activating (click / double-click) a track row does.
+ * Already-running device downloads, smart searches and cloud offline/acquire
+ * states win over issuing a new cloud request, so a second click only shows
+ * the existing progress instead of re-queuing the track.
+ */
+export function resolveTrackActivation(input: TrackActivationInput): TrackActivationAction {
+  const { track, cloud, hasLocalFile, downloadStatus, smartPhase } = input;
+  const playable = hasLocalFile || Boolean(track.cloud?.audioAvailable && cloud.enabled && cloud.hasToken);
+  if (playable) return 'play';
+  if (downloadStatus === 'queued' || downloadStatus === 'downloading' || downloadStatus === 'paused') {
+    return 'download-in-progress';
+  }
+  if (smartPhase === 'queued' || smartPhase === 'searching' || smartPhase === 'downloading') {
+    return 'smart-in-progress';
+  }
+  const rowState = resolveCloudRowState(track, cloud, hasLocalFile);
+  if (rowState === 'offline-downloading') return 'offline-downloading';
+  if (rowState === 'offline-queued') return 'offline-queued';
+  if (rowState === 'cloud-acquiring') return 'cloud-acquiring';
+  if (rowState === 'cloud-queued') return 'cloud-queued';
+  if (cloud.enabled && cloud.hasToken && track.cloud?.trackId) return 'queue-cloud';
+  return 'use-download';
+}
+
+export interface TrackActivationExecutionInput extends TrackActivationInput {
+  isCurrentTrack: boolean;
+  smartMessage?: string | null;
+}
+
+export interface TrackActivationHandlers {
+  play: () => void;
+  togglePlay: () => void;
+  requestCloudTrack: () => void;
+  info: (message: string) => void;
+}
+
+/**
+ * Shared click/activation behavior for track rows and the search top-result card.
+ * Resolves the action through `resolveTrackActivation` first so click sites can
+ * never bypass in-progress guards and re-issue duplicate cloud requests.
+ */
+export function performTrackActivation(
+  input: TrackActivationExecutionInput,
+  handlers: TrackActivationHandlers
+): TrackActivationAction {
+  const action = resolveTrackActivation(input);
+  switch (action) {
+    case 'play':
+      if (input.isCurrentTrack) handlers.togglePlay();
+      else handlers.play();
+      return action;
+    case 'download-in-progress':
+      handlers.info(
+        input.downloadStatus === 'paused'
+          ? `“${input.track.title}” is paused in Downloads. Resume it there to continue.`
+          : `“${input.track.title}” is ${input.downloadStatus === 'queued' ? 'waiting' : 'downloading'} in Downloads.`
+      );
+      return action;
+    case 'smart-in-progress':
+      handlers.info(input.smartMessage || 'Looking for a licensed source…');
+      return action;
+    case 'offline-downloading':
+      handlers.info(`“${input.track.title}” is downloading for offline use.`);
+      return action;
+    case 'offline-queued':
+      handlers.info(`“${input.track.title}” is queued for download.`);
+      return action;
+    case 'cloud-acquiring':
+      handlers.info(`“${input.track.title}” is being acquired in the Cloud archive.`);
+      return action;
+    case 'cloud-queued':
+      handlers.info(`“${input.track.title}” is already queued in the Cloud archive.`);
+      return action;
+    case 'queue-cloud':
+      handlers.requestCloudTrack();
+      return action;
+    default:
+      handlers.info('Use Download to save this track to this computer.');
+      return action;
+  }
+}
+
+export interface NextPreloadTarget {
+  entry: QueueEntry;
+  track: Track;
+}
+
+export interface NextPreloadSelection {
+  streamNext: NextPreloadTarget | null;
+  seamlessNext: NextPreloadTarget | null;
+}
+
+export interface NextPreloadInput {
+  isPlaying: boolean;
+  currentKind: PlaybackEngineKind | null;
+  nextEntry: QueueEntry | null | undefined;
+  nextTrack: Track | null | undefined;
+  cloud: PlaybackCloudAvailability;
+}
+
+/**
+ * Decides which engine (if any) should prefetch the next queued track.
+ * - Streamable next tracks are preloaded by the streaming engine regardless of the
+ *   current engine (local→stream included), so cross-engine turns start buffered.
+ * - Local next tracks are only handed to the seamless engine when it is already the
+ *   active engine; cross-engine transitions advance through onEnded → JUMP.
+ * - Nothing is preloaded while paused/stopped (no network or audio work while idle).
+ */
+export function planNextPreload(input: NextPreloadInput): NextPreloadSelection {
+  const none: NextPreloadSelection = { streamNext: null, seamlessNext: null };
+  if (!input.isPlaying || input.currentKind === null) return none;
+  if (!input.nextEntry || !input.nextTrack) return none;
+  const nextKind = playbackEngineKind(input.nextTrack, input.cloud);
+  if (nextKind === 'stream') {
+    return {
+      streamNext: { entry: input.nextEntry, track: input.nextTrack },
+      seamlessNext: null
+    };
+  }
+  if (nextKind === 'local' && input.currentKind === 'local') {
+    return {
+      streamNext: null,
+      seamlessNext: { entry: input.nextEntry, track: input.nextTrack }
+    };
+  }
+  return none;
+}
+
+/**
+ * Whether the engine that no longer matches the current track should be stopped.
+ * An engine with no active playback (activeUid === null) may still hold a preloaded
+ * next track; stopping it would abort that preload and force a duplicate fetch when
+ * the sync pass immediately calls setNext for the same target again.
+ */
+export function shouldStopInactiveEngine(otherActiveUid: string | null): boolean {
+  return otherActiveUid !== null;
 }
 
 export type PlayerAction =

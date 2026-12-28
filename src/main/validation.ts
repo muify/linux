@@ -123,6 +123,21 @@ function safeHttpUrl(value: unknown): string | null {
   }
 }
 
+function cleanCloudSha256(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim().toLowerCase();
+  if (trimmed.length === 0 || trimmed.length > 128) return null;
+  if (/[\s\u0000-\u001f\u007f]/.test(trimmed)) return null;
+  return trimmed;
+}
+
+function cleanCloudContentType(value: unknown): string | null {
+  const cleaned = cleanOptionalString(value, 120);
+  if (!cleaned) return null;
+  const safe = cleaned.replace(/[\u0000-\u001f\u007f]/g, ' ').trim();
+  return safe || null;
+}
+
 function sanitizeCloudLink(raw: unknown): CloudTrackLink | undefined {
   if (!isRecord(raw)) return undefined;
   if (typeof raw.trackId !== 'string' || !CLOUD_ID_RE.test(raw.trackId)) return undefined;
@@ -145,6 +160,10 @@ function sanitizeCloudLink(raw: unknown): CloudTrackLink | undefined {
     streamPath,
     audioAvailable,
     audioStatus,
+    sha256: cleanCloudSha256(raw.sha256),
+    sizeBytes: nonNegativeInt(raw.sizeBytes) ?? 0,
+    downloadedAt: positiveIntOrNull(raw.downloadedAt),
+    contentType: cleanCloudContentType(raw.contentType),
     provider: cleanOptionalString(raw.provider, 60),
     license: cleanOptionalString(raw.license, 200),
     sourceUrl: safeHttpUrl(raw.sourceUrl),

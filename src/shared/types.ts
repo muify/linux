@@ -3,7 +3,7 @@
  * the renderer and the unit tests. Keep this file free of Node or DOM APIs.
  */
 
-export const APP_VERSION = '1.0.5';
+export const APP_VERSION = '1.1.0';
 export const GITHUB_OWNER = 'muify';
 export const GITHUB_REPO = 'linux';
 export const GITHUB_RELEASES_API = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest`;
@@ -22,6 +22,14 @@ export interface CloudTrackLink {
   streamPath: string | null;
   audioAvailable: boolean;
   audioStatus: string;
+  /** Audio-scoped SHA-256 content hash from the cloud audio doc, when present. */
+  sha256: string | null;
+  /** Audio byte size reported by the cloud audio doc (0 when unknown). */
+  sizeBytes: number;
+  /** Epoch ms when the cloud acquired the audio file, when known. */
+  downloadedAt: number | null;
+  /** MIME type of the cloud audio file, e.g. `audio/mpeg`. */
+  contentType: string | null;
   provider: string | null;
   license: string | null;
   sourceUrl: string | null;

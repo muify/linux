@@ -6,18 +6,26 @@ import type { Track } from './types';
 
 export type { CloudStats };
 
+/** Maximum persisted pending cloud track ids per set. */
+export const MAX_PENDING_CLOUD_IDS = 500;
+/** Maximum length of a single pending cloud track id. */
+export const MAX_PENDING_CLOUD_ID_LENGTH = 128;
+
 export interface CloudState {
   version: 1;
   enabled: boolean;
   baseUrl: string;
   /** Bearer token. Stored only in app-private cloud.json and never returned to the renderer. */
   token: string;
-  useForDownloads: boolean;
   includeUnavailableTracks: boolean;
   lastSyncAt: number | null;
   lastSummary: string;
   lastError: string;
   stats: CloudStats | null;
+  /** Cloud track ids whose audio status is being polled until terminal. */
+  pendingStatusTrackIds: string[];
+  /** Local track ids explicitly marked for download once cloud audio is ready. */
+  pendingOfflineDownloadIds: string[];
 }
 
 export interface CloudSyncProgress {
@@ -30,11 +38,17 @@ export interface CloudSyncProgress {
   downloaded: number;
 }
 
+export type CloudOfflineDownloadPhase = 'queued' | 'downloading' | 'failed';
+
+export interface CloudOfflineDownload {
+  phase: CloudOfflineDownloadPhase;
+  progress: number | null;
+}
+
 export interface CloudStatus {
   enabled: boolean;
   hasToken: boolean;
   baseUrl: string;
-  useForDownloads: boolean;
   includeUnavailableTracks: boolean;
   lastSyncAt: number | null;
   lastSummary: string;
@@ -43,6 +57,8 @@ export interface CloudStatus {
   linkedTrackCount: number;
   syncing: boolean;
   progress: CloudSyncProgress;
+  /** Explicit offline downloads in progress or failed, keyed by local track id. */
+  offlineDownloads: Record<string, CloudOfflineDownload>;
 }
 
 export interface CloudSyncResult {
@@ -60,6 +76,67 @@ export interface CloudDownloadResult {
   alreadyDownloaded: boolean;
 }
 
+export interface CloudOfflineDownloadResult {
+  status: 'already' | 'downloaded' | 'queued';
+  track?: Track;
+}
+
+export type CloudRowState =
+  | 'local'
+  | 'offline-downloading'
+  | 'offline-queued'
+  | 'cloud-ready'
+  | 'cloud-acquiring'
+  | 'cloud-queued'
+  | 'cloud-failed'
+  | 'unavailable';
+
+/**
+ * Derives the single inline row state for a track. Precedence:
+ * local file > explicit offline download (downloading then queued) >
+ * cloud stream ready > acquiring > queued > failed > unavailable.
+ */
+export function resolveCloudRowState(track: Track, cloud: CloudStatus, hasLocalFile: boolean): CloudRowState {
+  if (hasLocalFile) return 'local';
+  const offline = cloud.offlineDownloads[track.id];
+  if (offline?.phase === 'downloading') return 'offline-downloading';
+  if (offline?.phase === 'queued') return 'offline-queued';
+  if (!cloud.enabled || !cloud.hasToken) return 'unavailable';
+  const link = track.cloud;
+  if (link?.audioAvailable) return 'cloud-ready';
+  if (link?.audioStatus === 'downloading') return 'cloud-acquiring';
+  if (link?.audioStatus === 'queued') return 'cloud-queued';
+  if (link?.audioStatus === 'failed' || link?.audioStatus === 'needs_source') return 'cloud-failed';
+  return 'unavailable';
+}
+
+export interface MissingDownloadPlan {
+  /** Cloud-linked tracks missing locally: download (or queue) into the cloud offline path. */
+  cloudTrackIds: string[];
+  /** Remaining missing-local tracks: explicit smart download search. */
+  smartTrackIds: string[];
+}
+
+/**
+ * Routes an explicit "Download missing" request: cloud-linked tracks go through the
+ * cloud archive (queue-then-auto-download when audio is not ready); everything else
+ * missing on this computer uses the smart source search.
+ */
+export function planMissingDownloads(
+  tracks: Array<Track | null | undefined>,
+  cloud: Pick<CloudStatus, 'enabled' | 'hasToken'>
+): MissingDownloadPlan {
+  const cloudTrackIds: string[] = [];
+  const smartTrackIds: string[] = [];
+  const cloudReady = cloud.enabled && cloud.hasToken;
+  for (const track of tracks) {
+    if (!track || track.path) continue;
+    if (cloudReady && track.cloud?.trackId) cloudTrackIds.push(track.id);
+    else smartTrackIds.push(track.id);
+  }
+  return { cloudTrackIds, smartTrackIds };
+}
+
 export interface CloudRequestResult {
   requestId: string;
   kind: string;
@@ -67,6 +144,12 @@ export interface CloudRequestResult {
   alreadyQueued: number;
   alreadyAvailable: number;
   trackIds?: string[];
+}
+
+export interface StreamCacheStatus {
+  bytes: number;
+  maxBytes: number;
+  entries: number;
 }
 
 export function idleCloudProgress(): CloudSyncProgress {
@@ -79,12 +162,13 @@ export function defaultCloudState(): CloudState {
     enabled: false,
     baseUrl: '',
     token: '',
-    useForDownloads: true,
     includeUnavailableTracks: false,
     lastSyncAt: null,
     lastSummary: '',
     lastError: '',
-    stats: null
+    stats: null,
+    pendingStatusTrackIds: [],
+    pendingOfflineDownloadIds: []
   };
 }
 
@@ -120,11 +204,29 @@ function optionString(value: unknown, max: number): string {
   return value.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max);
 }
 
+function pendingIdList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of value) {
+    if (typeof entry !== 'string') continue;
+    const trimmed = entry.trim();
+    if (trimmed.length === 0 || trimmed.length > MAX_PENDING_CLOUD_ID_LENGTH) continue;
+    if (/[\s\u0000-\u001f\u007f]/.test(trimmed)) continue;
+    if (seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+    if (out.length >= MAX_PENDING_CLOUD_IDS) break;
+  }
+  return out;
+}
+
 export function sanitizeCloudState(raw: unknown): CloudState | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const value = raw as Record<string, unknown>;
   if (value.version !== 1) return null;
-  if (typeof value.enabled !== 'boolean' || typeof value.useForDownloads !== 'boolean') return null;
+  // Legacy cloud.json files may still carry `useForDownloads`; it is ignored.
+  if (typeof value.enabled !== 'boolean') return null;
   const baseUrl = value.baseUrl === '' ? '' : normalizeCloudBaseUrl(value.baseUrl);
   if (baseUrl === null) return null;
   const token = typeof value.token === 'string' ? value.token : '';
@@ -140,21 +242,27 @@ export function sanitizeCloudState(raw: unknown): CloudState | null {
     enabled: value.enabled,
     baseUrl,
     token,
-    useForDownloads: value.useForDownloads,
     includeUnavailableTracks: value.includeUnavailableTracks === true,
     lastSyncAt,
     lastSummary: optionString(value.lastSummary, 500),
     lastError: optionString(value.lastError, 600),
-    stats: sanitizeCloudStats(value.stats)
+    stats: sanitizeCloudStats(value.stats),
+    pendingStatusTrackIds: pendingIdList(value.pendingStatusTrackIds),
+    pendingOfflineDownloadIds: pendingIdList(value.pendingOfflineDownloadIds)
   };
 }
 
-export function cloudStatusFromState(state: CloudState, linkedTrackCount: number, syncing = false, progress = idleCloudProgress()): CloudStatus {
+export function cloudStatusFromState(
+  state: CloudState,
+  linkedTrackCount: number,
+  syncing = false,
+  progress = idleCloudProgress(),
+  offlineDownloads: Record<string, CloudOfflineDownload> = {}
+): CloudStatus {
   return {
     enabled: state.enabled,
     hasToken: state.token.length > 0,
     baseUrl: state.baseUrl,
-    useForDownloads: state.useForDownloads,
     includeUnavailableTracks: state.includeUnavailableTracks,
     lastSyncAt: state.lastSyncAt,
     lastSummary: state.lastSummary,
@@ -162,6 +270,7 @@ export function cloudStatusFromState(state: CloudState, linkedTrackCount: number
     stats: state.stats,
     linkedTrackCount,
     syncing,
-    progress
+    progress,
+    offlineDownloads: { ...offlineDownloads }
   };
 }

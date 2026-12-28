@@ -5,6 +5,8 @@ import {
   mixToStereo
 } from '../../../shared/seamless-audio';
 import type { EqualizerPreset, QueueEntry, Track } from '../../../shared/types';
+import { createAudioChain } from './audio-chain';
+import type { AudioChain } from './audio-chain';
 
 /**
  * Gapless Web Audio engine mirroring the Android playback pipeline:
@@ -21,34 +23,6 @@ export interface SeamlessEngineCallbacks {
   onEnded(): void;
   onPlaybackError(entry: QueueEntry, track: Track, message: string): void;
 }
-
-const EQ_PRESETS: Record<EqualizerPreset, Array<{ type: BiquadFilterType; frequency: number; gain: number; q?: number }>> = {
-  flat: [],
-  bass: [
-    { type: 'lowshelf', frequency: 110, gain: 6 },
-    { type: 'peaking', frequency: 250, gain: 2, q: 0.9 }
-  ],
-  rock: [
-    { type: 'lowshelf', frequency: 120, gain: 3 },
-    { type: 'peaking', frequency: 1200, gain: -1.5, q: 1 },
-    { type: 'highshelf', frequency: 3800, gain: 4 }
-  ],
-  pop: [
-    { type: 'lowshelf', frequency: 120, gain: 2 },
-    { type: 'peaking', frequency: 1000, gain: 3, q: 1 },
-    { type: 'highshelf', frequency: 5000, gain: 3 }
-  ],
-  vocal: [
-    { type: 'lowshelf', frequency: 120, gain: -2 },
-    { type: 'peaking', frequency: 1800, gain: 4, q: 1 },
-    { type: 'highshelf', frequency: 4500, gain: 2 }
-  ],
-  electronic: [
-    { type: 'lowshelf', frequency: 90, gain: 5 },
-    { type: 'peaking', frequency: 900, gain: -2, q: 1 },
-    { type: 'highshelf', frequency: 6000, gain: 4 }
-  ]
-};
 
 const START_LEAD_SEC = 0.04;
 const TICK_MS = 250;
@@ -113,9 +87,7 @@ function errorMessage(error: unknown, fallback: string): string {
 
 export class SeamlessAudioEngine {
   private ctx: AudioContext | null = null;
-  private bus: GainNode | null = null;
-  private master: GainNode | null = null;
-  private chainNodes: AudioNode[] = [];
+  private chain: AudioChain | null = null;
   private active: ActiveState | null = null;
   private nextPlan: NextState | null = null;
   private tokenCounter = 0;
@@ -142,8 +114,8 @@ export class SeamlessAudioEngine {
   setVolume(volume: number, muted: boolean): void {
     this.volume = Math.max(0, Math.min(1, Number.isFinite(volume) ? volume : 0.8));
     this.muted = muted;
-    if (this.master && this.ctx) {
-      this.master.gain.setValueAtTime(this.muted ? 0 : this.volume, this.ctx.currentTime);
+    if (this.chain) {
+      this.chain.setVolume(this.volume, this.muted);
     }
   }
 
@@ -151,7 +123,7 @@ export class SeamlessAudioEngine {
     if (this.equalizerPreset === equalizerPreset && this.normalizeVolume === normalizeVolume) return;
     this.equalizerPreset = equalizerPreset;
     this.normalizeVolume = normalizeVolume;
-    if (this.ctx) this.rebuildChain();
+    if (this.chain) this.chain.setAudioChain(this.equalizerPreset, this.normalizeVolume);
   }
 
   setStopAtTrackEnd(stop: boolean): void {
@@ -381,10 +353,16 @@ export class SeamlessAudioEngine {
     this.cancelNextPlan();
     this.stopTicker();
     const ctx = this.ctx;
+    const chain = this.chain;
     this.ctx = null;
-    this.bus = null;
-    this.master = null;
-    this.chainNodes = [];
+    this.chain = null;
+    if (chain) {
+      try {
+        chain.dispose();
+      } catch {
+        // ignore
+      }
+    }
     if (ctx) void ctx.close().catch(() => undefined);
   }
 
@@ -401,63 +379,17 @@ export class SeamlessAudioEngine {
       } catch {
         ctx = new AudioCtor();
       }
+      const chain = createAudioChain(ctx);
+      chain.setVolume(this.volume, this.muted);
+      chain.setAudioChain(this.equalizerPreset, this.normalizeVolume);
       this.ctx = ctx;
-      this.bus = ctx.createGain();
-      this.master = ctx.createGain();
-      this.master.gain.value = this.muted ? 0 : this.volume;
-      this.master.connect(ctx.destination);
-      this.rebuildChain();
+      this.chain = chain;
       return ctx;
     } catch {
       this.ctx = null;
-      this.bus = null;
-      this.master = null;
+      this.chain = null;
       return null;
     }
-  }
-
-  private rebuildChain(): void {
-    const ctx = this.ctx;
-    const bus = this.bus;
-    const master = this.master;
-    if (!ctx || !bus || !master) return;
-    try {
-      bus.disconnect();
-    } catch {
-      // ignore
-    }
-    for (const node of this.chainNodes) {
-      try {
-        node.disconnect();
-      } catch {
-        // ignore
-      }
-    }
-    this.chainNodes = [];
-    let node: AudioNode = bus;
-    for (const band of EQ_PRESETS[this.equalizerPreset] ?? []) {
-      if (!band.gain) continue;
-      const filter = ctx.createBiquadFilter();
-      filter.type = band.type;
-      filter.frequency.value = band.frequency;
-      filter.gain.value = band.gain;
-      if (band.q !== undefined) filter.Q.value = band.q;
-      node.connect(filter);
-      node = filter;
-      this.chainNodes.push(filter);
-    }
-    if (this.normalizeVolume) {
-      const compressor = ctx.createDynamicsCompressor();
-      compressor.threshold.value = -18;
-      compressor.knee.value = 12;
-      compressor.ratio.value = 4;
-      compressor.attack.value = 0.01;
-      compressor.release.value = 0.25;
-      node.connect(compressor);
-      node = compressor;
-      this.chainNodes.push(compressor);
-    }
-    node.connect(master);
   }
 
   private async decodeTrack(ctx: AudioContext, track: Track, signal: AbortSignal): Promise<DecodedTrack> {
@@ -506,7 +438,7 @@ export class SeamlessAudioEngine {
     when: number
   ): ScheduledTrack | null {
     const ctx = this.ctx;
-    const bus = this.bus;
+    const bus = this.chain?.input;
     if (!ctx || !bus) return null;
     const requestedSec = Math.max(0, positionMs / 1000);
     let sourceOffset: number;

@@ -11,7 +11,7 @@ import type {
 } from '../shared/api';
 import type { LibraryData, PersistedPlaybackState, PlaylistsData, ScanProgress, Settings } from '../shared/types';
 import type { DownloadInfo, UpdateUiState } from '../shared/update-core';
-import type { CloudDownloadResult, CloudRequestResult, CloudStatus, CloudSyncResult } from '../shared/cloud';
+import type { CloudOfflineDownloadResult, CloudRequestResult, CloudStatus, CloudSyncResult, StreamCacheStatus } from '../shared/cloud';
 import type { TelegramStatus, TelegramSyncResult } from '../shared/telegram';
 import type { ImportResult, ImportStatus } from '../shared/spotify-import';
 import type { HistoryState } from '../shared/history';
@@ -50,7 +50,6 @@ const CHANNELS = {
   updateProgress: 'updates:progress',
   mediaKey: 'media:key',
   cloudConfigure: 'cloud:configure',
-  cloudSetUseForDownloads: 'cloud:set-use-for-downloads',
   cloudSetIncludeUnavailableTracks: 'cloud:set-include-unavailable-tracks',
   cloudDisconnect: 'cloud:disconnect',
   cloudSync: 'cloud:sync',
@@ -59,6 +58,8 @@ const CHANNELS = {
   cloudRequestTrack: 'cloud:request-track',
   cloudRequestAlbum: 'cloud:request-album',
   cloudRequestArtist: 'cloud:request-artist',
+  cloudStreamCacheStatus: 'cloud:stream-cache-status',
+  cloudClearStreamCache: 'cloud:stream-cache-clear',
   cloudState: 'cloud:state',
   telegramConnect: 'telegram:connect',
   telegramSetServerUrl: 'telegram:set-server-url',
@@ -169,14 +170,12 @@ const api: MuifyApi = {
   installUpdate: (): Promise<UpdateUiState> => ipcRenderer.invoke(CHANNELS.installUpdate),
 
   cloudConfigure: (input: CloudConfigureInput): Promise<CloudStatus> => ipcRenderer.invoke(CHANNELS.cloudConfigure, input),
-  cloudSetUseForDownloads: (value: boolean): Promise<CloudStatus> =>
-    ipcRenderer.invoke(CHANNELS.cloudSetUseForDownloads, value),
   cloudSetIncludeUnavailableTracks: (value: boolean): Promise<CloudStatus> =>
     ipcRenderer.invoke(CHANNELS.cloudSetIncludeUnavailableTracks, value),
   cloudDisconnect: (): Promise<CloudStatus> => ipcRenderer.invoke(CHANNELS.cloudDisconnect),
   cloudSync: (): Promise<CloudSyncResult> => ipcRenderer.invoke(CHANNELS.cloudSync),
   cloudCancelSync: (): Promise<boolean> => ipcRenderer.invoke(CHANNELS.cloudCancelSync),
-  cloudDownloadTrack: (trackId: string): Promise<CloudDownloadResult> =>
+  cloudDownloadTrack: (trackId: string): Promise<CloudOfflineDownloadResult> =>
     ipcRenderer.invoke(CHANNELS.cloudDownloadTrack, trackId),
   cloudRequestTrack: (trackId: string): Promise<CloudRequestResult> =>
     ipcRenderer.invoke(CHANNELS.cloudRequestTrack, trackId),
@@ -184,6 +183,8 @@ const api: MuifyApi = {
     ipcRenderer.invoke(CHANNELS.cloudRequestAlbum, albumId),
   cloudRequestArtist: (artistId: string): Promise<CloudRequestResult> =>
     ipcRenderer.invoke(CHANNELS.cloudRequestArtist, artistId),
+  cloudStreamCacheStatus: (): Promise<StreamCacheStatus> => ipcRenderer.invoke(CHANNELS.cloudStreamCacheStatus),
+  cloudClearStreamCache: (): Promise<boolean> => ipcRenderer.invoke(CHANNELS.cloudClearStreamCache),
 
   telegramConnect: (token: string): Promise<TelegramStatus> => ipcRenderer.invoke(CHANNELS.telegramConnect, token),
   telegramSetServerUrl: (url: string): Promise<TelegramStatus> =>

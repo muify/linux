@@ -1,4 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { formatBytes } from '../../../shared/library';
+import type { StreamCacheStatus } from '../../../shared/cloud';
 import type { DownloadQuality, EqualizerPreset } from '../../../shared/types';
 import { useActivity } from '../state/activity';
 import { useLibrary } from '../state/library';
@@ -30,7 +32,41 @@ const QUALITY_OPTIONS: Array<{ value: DownloadQuality; label: string }> = [
 ];
 
 export function PlaybackDownloadsSettings() {
-  const { settings, updateSettings } = useLibrary();
+  const { settings, updateSettings, streamCacheStatus, clearStreamCache } = useLibrary();
+  const [cache, setCache] = useState<StreamCacheStatus | null>(null);
+  const [loadingCache, setLoadingCache] = useState(true);
+  const [clearingCache, setClearingCache] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    void streamCacheStatus().then((status) => {
+      if (!alive) return;
+      if (status) setCache(status);
+      setLoadingCache(false);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [streamCacheStatus]);
+
+  const refreshCache = async () => {
+    const status = await streamCacheStatus();
+    if (status) setCache(status);
+  };
+
+  const handleClearCache = async () => {
+    if (clearingCache) return;
+    setClearingCache(true);
+    const cleared = await clearStreamCache();
+    if (cleared) await refreshCache();
+    setClearingCache(false);
+  };
+
+  const cacheSummary = cache
+    ? `${formatBytes(cache.bytes)} of ${formatBytes(cache.maxBytes)} · ${cache.entries} ${cache.entries === 1 ? 'entry' : 'entries'}`
+    : loadingCache
+      ? 'Checking…'
+      : 'Unavailable';
 
   return (
     <section className="settings-card" id="settings-downloads" aria-labelledby="settings-downloads-title">
@@ -116,6 +152,27 @@ export function PlaybackDownloadsSettings() {
             </select>
             <span className="field__hint field__hint--left">Used when a source offers several encodings.</span>
           </label>
+        </div>
+
+        <div className="switch-row">
+          <span className="switch-row__text">
+            <strong>Stream cache</strong>
+            <span>
+              Cloud tracks you stream are buffered on disk so replays and the next queued song start instantly. Clearing it
+              only removes cached stream data — downloaded files are never touched.
+            </span>
+          </span>
+          <div className="source-actions">
+            <span className="settings-summary">{cacheSummary}</span>
+            <button
+              type="button"
+              className="btn btn--outline btn--sm"
+              onClick={() => void handleClearCache()}
+              disabled={clearingCache || loadingCache || !cache || cache.bytes <= 0}
+            >
+              {clearingCache ? 'Clearing…' : 'Clear stream cache'}
+            </button>
+          </div>
         </div>
       </div>
     </section>

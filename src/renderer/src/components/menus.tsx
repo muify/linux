@@ -45,8 +45,8 @@ export function useTrackMenu() {
     playlists,
     cloud,
     downloadCloudTrack,
-    requestCloudTrack,
     isTrackPlayable,
+    hasLocalFile,
     smartDownload,
     enqueueTrackDownload,
     enrichTrack,
@@ -142,30 +142,12 @@ export function useTrackMenu() {
           onSelect: () => openModal({ type: 'addToPlaylist', trackId: track.id })
         }
       );
-      if (cloud.enabled && cloud.hasToken && !track.path) {
-        if (track.cloud?.audioAvailable) {
-          items.push({
-            label: 'Download from cloud archive',
-            icon: <DownloadIcon size={18} />,
-            onSelect: () => {
-              void downloadCloudTrack(track.id);
-            }
-          });
-        } else {
-          items.push({
-            label: 'Request from cloud archive',
-            icon: <DownloadIcon size={18} />,
-            onSelect: () => {
-              void requestCloudTrack(track.id);
-            }
-          });
-        }
-      } else if (cloud.enabled && cloud.hasToken && track.cloud && !track.cloud.audioAvailable) {
+      if (cloud.enabled && cloud.hasToken && track.cloud?.trackId && !hasLocalFile(track)) {
         items.push({
-          label: 'Request from cloud archive',
+          label: 'Download',
           icon: <DownloadIcon size={18} />,
           onSelect: () => {
-            void requestCloudTrack(track.id);
+            void downloadCloudTrack(track.id);
           }
         });
       }
@@ -234,6 +216,7 @@ export function useTrackMenu() {
       downloadCloudTrack,
       enqueueTrackDownload,
       enrichTrack,
+      hasLocalFile,
       isLiked,
       isTrackPlayable,
       navigate,
@@ -243,7 +226,6 @@ export function useTrackMenu() {
       playNext,
       playlists,
       removeTrackFromPlaylist,
-      requestCloudTrack,
       settings.torrentsEnabled,
       smartDownload,
       toast,
@@ -293,7 +275,7 @@ function useQueueInsertActions() {
 }
 
 export function usePlaylistMenu() {
-  const { playlists, tracksById, isTrackPlayable, pinPlaylist, smartDownloadTracks } = useLibrary();
+  const { playlists, tracksById, isTrackPlayable, hasLocalFile, pinPlaylist, downloadMissingTracks } = useLibrary();
   const { playContext } = usePlayer();
   const { openContextMenu, openContextMenuAtElement, openModal } = useUI();
   const { toast } = useToast();
@@ -307,7 +289,7 @@ export function usePlaylistMenu() {
       });
       const missing = playlist.trackIds.filter((id) => {
         const track = tracksById[id];
-        return Boolean(track && !isTrackPlayable(track));
+        return Boolean(track && !hasLocalFile(track));
       });
       const label = `“${playlist.name}”`;
       const items: MenuItem[] = [
@@ -335,7 +317,7 @@ export function usePlaylistMenu() {
           icon: <DownloadIcon size={18} />,
           disabled: missing.length === 0,
           onSelect: () => {
-            void smartDownloadTracks(missing, 25);
+            void downloadMissingTracks(missing);
           }
         },
         {
@@ -375,7 +357,7 @@ export function usePlaylistMenu() {
       }
       return items;
     },
-    [insertNext, isTrackPlayable, openModal, pinPlaylist, playContext, queueAll, smartDownloadTracks, toast, tracksById]
+    [downloadMissingTracks, hasLocalFile, insertNext, isTrackPlayable, openModal, pinPlaylist, playContext, queueAll, toast, tracksById]
   );
 
   const openAt = useCallback(
@@ -404,7 +386,8 @@ export function useAlbumMenu() {
     cloud,
     requestCloudAlbum,
     isTrackPlayable,
-    smartDownloadTracks,
+    hasLocalFile,
+    downloadMissingTracks,
     ensureAlbumTracklist
   } = useLibrary();
   const { playContext } = usePlayer();
@@ -421,7 +404,7 @@ export function useAlbumMenu() {
       });
       const missing = album.trackIds.filter((id) => {
         const track = tracksById[id];
-        return Boolean(track && !isTrackPlayable(track));
+        return Boolean(track && !hasLocalFile(track));
       });
       const label = `“${album.title}”`;
       const items: MenuItem[] = [
@@ -449,7 +432,7 @@ export function useAlbumMenu() {
           icon: <DownloadIcon size={18} />,
           disabled: missing.length === 0,
           onSelect: () => {
-            void smartDownloadTracks(missing, 25);
+            void downloadMissingTracks(missing);
           }
         },
         {
@@ -482,14 +465,15 @@ export function useAlbumMenu() {
     [
       cloud.enabled,
       cloud.hasToken,
+      downloadMissingTracks,
       ensureAlbumTracklist,
+      hasLocalFile,
       insertNext,
       isTrackPlayable,
       navigate,
       playContext,
       queueAll,
       requestCloudAlbum,
-      smartDownloadTracks,
       toast,
       tracksById
     ]
@@ -513,7 +497,7 @@ export function useAlbumMenu() {
 }
 
 export function useArtistMenu() {
-  const { cloud, requestCloudArtist, isTrackPlayable, smartDownloadTracks, enrichArtist, tracksById } = useLibrary();
+  const { cloud, requestCloudArtist, isTrackPlayable, hasLocalFile, downloadMissingTracks, enrichArtist, tracksById } = useLibrary();
   const { playContext } = usePlayer();
   const { openContextMenu, openContextMenuAtElement } = useUI();
   const { toast } = useToast();
@@ -527,7 +511,7 @@ export function useArtistMenu() {
       });
       const missing = artist.trackIds.filter((id) => {
         const track = tracksById[id];
-        return Boolean(track && !isTrackPlayable(track));
+        return Boolean(track && !hasLocalFile(track));
       });
       const label = artist.name;
       const items: MenuItem[] = [
@@ -555,7 +539,7 @@ export function useArtistMenu() {
           icon: <DownloadIcon size={18} />,
           disabled: missing.length === 0,
           onSelect: () => {
-            void smartDownloadTracks(missing.length > 0 ? missing : artist.trackIds, 25);
+            void downloadMissingTracks(missing.length > 0 ? missing : artist.trackIds);
           }
         },
         {
@@ -582,13 +566,14 @@ export function useArtistMenu() {
     [
       cloud.enabled,
       cloud.hasToken,
+      downloadMissingTracks,
       enrichArtist,
+      hasLocalFile,
       insertNext,
       isTrackPlayable,
       playContext,
       queueAll,
       requestCloudArtist,
-      smartDownloadTracks,
       toast,
       tracksById
     ]

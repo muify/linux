@@ -1,0 +1,189 @@
+import { describe, expect, it } from 'vitest';
+import { computeNext, createQueue, withShuffle } from '../src/shared/queue';
+import type { CloudTrackLink, QueueSnapshot, QueueEntry, Track } from '../src/shared/types';
+import { planNextPreload, shouldStopInactiveEngine } from '../src/renderer/src/state/player-logic';
+import type { PlaybackEngineKind } from '../src/renderer/src/state/player-logic';
+import { makeTrack } from './helpers';
+
+const cloudOn = { enabled: true, hasToken: true };
+const cloudOff = { enabled: false, hasToken: false };
+
+function cloudLink(overrides: Partial<CloudTrackLink> = {}): CloudTrackLink {
+  return {
+    trackId: 'tr-1',
+    artistId: null,
+    albumId: null,
+    streamPath: '/v1/tracks/tr-1/audio',
+    audioAvailable: true,
+    audioStatus: 'available',
+    sha256: null,
+    sizeBytes: 0,
+    downloadedAt: null,
+    contentType: 'audio/mpeg',
+    provider: null,
+    license: null,
+    sourceUrl: null,
+    updatedAt: 1,
+    ...overrides
+  };
+}
+
+function streamTrack(id: string, title = 'Stream Track', overrides: Partial<Track> = {}): Track {
+  return makeTrack({
+    id,
+    title,
+    path: '',
+    durationMs: 100000,
+    source: 'cloud',
+    cloud: cloudLink({ trackId: id }),
+    ...overrides
+  });
+}
+
+function localTrack(id: string, title = 'Local Track'): Track {
+  return makeTrack({ id, title });
+}
+
+function selectNext(
+  snapshot: QueueSnapshot,
+  tracksById: Record<string, Track>,
+  cloud: { enabled: boolean; hasToken: boolean },
+  currentKind: PlaybackEngineKind | null,
+  isPlaying = true
+): ReturnType<typeof planNextPreload> {
+  const nextIndex = computeNext(snapshot, { automatic: true });
+  const nextEntry: QueueEntry | null = nextIndex !== null ? snapshot.queue[nextIndex] ?? null : null;
+  const nextTrack = nextEntry ? tracksById[nextEntry.trackId] : undefined;
+  return planNextPreload({ isPlaying, currentKind, nextEntry, nextTrack, cloud });
+}
+
+describe('planNextPreload', () => {
+  it('prefetches a stream next track when the current track is local', () => {
+    const local = localTrack('t-local');
+    const stream = streamTrack('t-stream');
+    const tracks = { [local.id]: local, [stream.id]: stream };
+    const snapshot = createQueue([local.id, stream.id], 0);
+    const plan = selectNext(snapshot, tracks, cloudOn, 'local');
+    expect(plan).toEqual({
+      streamNext: { entry: snapshot.queue[1], track: stream },
+      seamlessNext: null
+    });
+  });
+
+  it('prefetches a stream next track when the current track is streaming', () => {
+    const first = streamTrack('t-stream-1');
+    const second = streamTrack('t-stream-2');
+    const tracks = { [first.id]: first, [second.id]: second };
+    const snapshot = createQueue([first.id, second.id], 0);
+    const plan = selectNext(snapshot, tracks, cloudOn, 'stream');
+    expect(plan).toEqual({
+      streamNext: { entry: snapshot.queue[1], track: second },
+      seamlessNext: null
+    });
+  });
+
+  it('preloads a local next track in seamless only for local→local', () => {
+    const first = localTrack('t-local-1');
+    const second = localTrack('t-local-2');
+    const tracks = { [first.id]: first, [second.id]: second };
+    const snapshot = createQueue([first.id, second.id], 0);
+    expect(selectNext(snapshot, tracks, cloudOn, 'local')).toEqual({
+      streamNext: null,
+      seamlessNext: { entry: snapshot.queue[1], track: second }
+    });
+    // Seamless never schedules a local next while the stream engine is active;
+    // cross-engine transitions advance through onEnded → JUMP instead.
+    expect(selectNext(snapshot, tracks, cloudOn, 'stream')).toEqual({
+      streamNext: null,
+      seamlessNext: null
+    });
+  });
+
+  it('clears every preload while paused or stopped', () => {
+    const local = localTrack('t-local');
+    const stream = streamTrack('t-stream');
+    const tracks = { [local.id]: local, [stream.id]: stream };
+    const snapshot = createQueue([local.id, stream.id], 0);
+    expect(selectNext(snapshot, tracks, cloudOn, 'local', false)).toEqual({
+      streamNext: null,
+      seamlessNext: null
+    });
+  });
+
+  it('clears preloads when the next track cannot be played', () => {
+    const local = localTrack('t-local');
+    const unavailable = streamTrack('t-unavailable', 'Unavailable', {
+      cloud: cloudLink({ audioAvailable: false })
+    });
+    const tracks = { [local.id]: local, [unavailable.id]: unavailable };
+    const snapshot = createQueue([local.id, unavailable.id], 0);
+    expect(selectNext(snapshot, tracks, cloudOn, 'local')).toEqual({
+      streamNext: null,
+      seamlessNext: null
+    });
+
+    const stream = streamTrack('t-stream');
+    const streamTracks = { [stream.id]: stream };
+    const streamQueue = createQueue([stream.id], 0, { repeat: 'all' });
+    // Cloud disabled means no streamable next → clear the stream preload.
+    expect(selectNext(streamQueue, streamTracks, cloudOff, 'stream')).toEqual({
+      streamNext: null,
+      seamlessNext: null
+    });
+  });
+
+  it('clears preloads when there is no next entry at the end of the queue', () => {
+    const local = localTrack('t-local');
+    const tracks = { [local.id]: local };
+    const snapshot = createQueue([local.id], 0);
+    expect(selectNext(snapshot, tracks, cloudOn, 'local')).toEqual({
+      streamNext: null,
+      seamlessNext: null
+    });
+  });
+
+  it('replaces the selection when queue order or shuffle changes the next entry', () => {
+    const local = localTrack('t-local');
+    const a = streamTrack('t-stream-a');
+    const b = streamTrack('t-stream-b');
+    const tracks = { [local.id]: local, [a.id]: a, [b.id]: b };
+    const ordered = createQueue([local.id, a.id, b.id], 0);
+    const orderedPlan = selectNext(ordered, tracks, cloudOn, 'local');
+    expect(orderedPlan.streamNext?.entry).toEqual(ordered.queue[1]);
+    expect(orderedPlan.streamNext?.track).toBe(a);
+
+    const shuffled = withShuffle(ordered, true, () => 0);
+    expect(shuffled.queue[1]?.trackId).toBe(b.id);
+    const shuffledPlan = selectNext(shuffled, tracks, cloudOn, 'local');
+    expect(shuffledPlan.streamNext?.entry).toEqual(shuffled.queue[1]);
+    expect(shuffledPlan.streamNext?.track).toBe(b);
+  });
+
+  it('follows repeat-one and repeat-all next resolution', () => {
+    const stream = streamTrack('t-stream');
+    const local = localTrack('t-local');
+    const tracks = { [stream.id]: stream, [local.id]: local };
+    const repeatOne = createQueue([stream.id, local.id], 0, { repeat: 'one' });
+    expect(selectNext(repeatOne, tracks, cloudOn, 'stream')).toEqual({
+      streamNext: { entry: repeatOne.queue[0], track: stream },
+      seamlessNext: null
+    });
+
+    const repeatAll = createQueue([stream.id, local.id], 1, { repeat: 'all' });
+    // Current entry is local; repeat-all wraps to the stream entry at index 0.
+    expect(selectNext(repeatAll, tracks, cloudOn, 'local')).toEqual({
+      streamNext: { entry: repeatAll.queue[0], track: stream },
+      seamlessNext: null
+    });
+  });
+});
+
+describe('shouldStopInactiveEngine', () => {
+  it('preserves a preload-only engine so its next-target setNext stays a no-op', () => {
+    expect(shouldStopInactiveEngine(null)).toBe(false);
+  });
+
+  it('stops an engine that has active playback', () => {
+    expect(shouldStopInactiveEngine('entry-active')).toBe(true);
+  });
+});

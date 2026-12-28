@@ -26,7 +26,8 @@ export function PlaylistScreen({ playlistId }: { playlistId: string }) {
     playlists,
     tracksById,
     isTrackPlayable,
-    smartDownloadTracks,
+    hasLocalFile,
+    downloadMissingTracks,
     sortPlaylist,
     movePlaylistTrack
   } = useLibrary();
@@ -58,7 +59,7 @@ export function PlaylistScreen({ playlistId }: { playlistId: string }) {
   }
 
   const playableIds = tracks.filter((track) => isTrackPlayable(track)).map((track) => track.id);
-  const missingIds = tracks.filter((track) => !isTrackPlayable(track)).map((track) => track.id);
+  const missingIds = tracks.filter((track) => !hasLocalFile(track)).map((track) => track.id);
   const durationMs = playlistDurationMs(playlist.trackIds, tracksById);
   const recent = state.recentlyPlayed[0] ?? null;
   const active = Boolean(recent && recent.type === 'playlist' && recent.id === playlist.id && currentTrack && playableIds.includes(currentTrack.id));
@@ -68,10 +69,7 @@ export function PlaylistScreen({ playlistId }: { playlistId: string }) {
   const editable = !playlist.system;
 
   const handlePlay = () => {
-    if (playableIds.length === 0) {
-      if (missingIds.length > 0) void smartDownloadTracks(missingIds, 25);
-      return;
-    }
+    if (playableIds.length === 0) return;
     if (active) togglePlay();
     else playContext(playableIds, { recent: recentInput });
   };
@@ -133,7 +131,7 @@ export function PlaylistScreen({ playlistId }: { playlistId: string }) {
       <DetailActions
         active={active}
         playing={playing}
-        canPlay={playableIds.length > 0 || missingIds.length > 0}
+        canPlay={playableIds.length > 0}
         onPlay={handlePlay}
         onShuffle={handleShuffle}
         onMore={(button) => playlistMenu.openFromButton(button, playlist.id)}
@@ -143,7 +141,7 @@ export function PlaylistScreen({ playlistId }: { playlistId: string }) {
           <button
             type="button"
             className="btn btn--outline detail-actions__add"
-            onClick={() => void smartDownloadTracks(missingIds, 25)}
+            onClick={() => void downloadMissingTracks(missingIds)}
           >
             <DownloadIcon size={18} />
             Download missing ({missingIds.length})

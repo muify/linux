@@ -1,0 +1,148 @@
+import { describe, expect, it } from 'vitest';
+import {
+  cloudStatusFromState,
+  defaultCloudState,
+  idleCloudProgress,
+  sanitizeCloudState
+} from '../src/shared/cloud';
+import { MAX_PENDING_CLOUD_IDS, MAX_PENDING_CLOUD_ID_LENGTH } from '../src/shared/cloud';
+
+const PENDING_CAP = 500;
+const PENDING_ID_MAX = 128;
+
+function legacyState(overrides: Record<string, unknown> = {}) {
+  return {
+    version: 1,
+    enabled: true,
+    baseUrl: 'https://muify.example.test',
+    token: 'mfy_secret_token_for_tests_987654321',
+    includeUnavailableTracks: false,
+    lastSyncAt: 1234,
+    lastSummary: 'ok',
+    lastError: '',
+    stats: null,
+    ...overrides
+  };
+}
+
+describe('cloud state model', () => {
+  it('exposes exported pending-set limits matching the documented caps', () => {
+    expect(MAX_PENDING_CLOUD_IDS).toBe(PENDING_CAP);
+    expect(MAX_PENDING_CLOUD_ID_LENGTH).toBe(PENDING_ID_MAX);
+  });
+
+  it('defaults pending sets to empty arrays and drops useForDownloads', () => {
+    const initial = defaultCloudState();
+    expect(initial).toEqual({
+      version: 1,
+      enabled: false,
+      baseUrl: '',
+      token: '',
+      includeUnavailableTracks: false,
+      lastSyncAt: null,
+      lastSummary: '',
+      lastError: '',
+      stats: null,
+      pendingStatusTrackIds: [],
+      pendingOfflineDownloadIds: []
+    });
+    expect('useForDownloads' in initial).toBe(false);
+    expect(sanitizeCloudState(initial)).toEqual(initial);
+  });
+
+  it('decodes legacy cloud.json files with useForDownloads and without pending keys', () => {
+    const legacy = legacyState({ useForDownloads: true });
+    const clean = sanitizeCloudState(legacy)!;
+    expect(clean).toEqual({ ...legacyState(), pendingStatusTrackIds: [], pendingOfflineDownloadIds: [] });
+    expect('useForDownloads' in clean).toBe(false);
+    expect(clean.pendingStatusTrackIds).toEqual([]);
+    expect(clean.pendingOfflineDownloadIds).toEqual([]);
+  });
+
+  it('ignores the legacy useForDownloads key regardless of its value or absence', () => {
+    for (const value of [true, false, 'yes', null]) {
+      const clean = sanitizeCloudState(legacyState({ useForDownloads: value }))!;
+      expect(clean).not.toBeNull();
+      expect('useForDownloads' in clean).toBe(false);
+    }
+    const withoutKey = legacyState();
+    const clean = sanitizeCloudState(withoutKey)!;
+    expect(clean).toEqual({ ...legacyState(), pendingStatusTrackIds: [], pendingOfflineDownloadIds: [] });
+  });
+
+  it('accepts, trims and dedupes pending track id arrays', () => {
+    const clean = sanitizeCloudState(
+      legacyState({
+        pendingStatusTrackIds: ['tr-aaaaaaaaaaaaaaaa', '  tr-bbbbbbbbbbbbbbbb  ', 'tr-aaaaaaaaaaaaaaaa', 'tr-cccccccccccccccc'],
+        pendingOfflineDownloadIds: ['tr-bbbbbbbbbbbbbbbb', 'tr-bbbbbbbbbbbbbbbb']
+      })
+    )!;
+    expect(clean.pendingStatusTrackIds).toEqual(['tr-aaaaaaaaaaaaaaaa', 'tr-bbbbbbbbbbbbbbbb', 'tr-cccccccccccccccc']);
+    expect(clean.pendingOfflineDownloadIds).toEqual(['tr-bbbbbbbbbbbbbbbb']);
+  });
+
+  it('drops invalid pending entries and caps count and entry length', () => {
+    const maxLengthId = 'i'.repeat(PENDING_ID_MAX);
+    const tooLongId = 'i'.repeat(PENDING_ID_MAX + 1);
+    const dirty = [
+      42,
+      null,
+      '',
+      '   ',
+      'has space',
+      'line\nbreak',
+      'nul\u0000byte',
+      tooLongId,
+      'tr-ok',
+      'tr-ok',
+      maxLengthId,
+      { id: 'tr-object' }
+    ];
+    const clean = sanitizeCloudState(
+      legacyState({ pendingStatusTrackIds: dirty, pendingOfflineDownloadIds: dirty })
+    )!;
+    expect(clean.pendingStatusTrackIds).toEqual(['tr-ok', maxLengthId]);
+    expect(clean.pendingOfflineDownloadIds).toEqual(['tr-ok', maxLengthId]);
+
+    const many = Array.from({ length: PENDING_CAP + 150 }, (_, index) => `tr-${index}`);
+    const capped = sanitizeCloudState(legacyState({ pendingStatusTrackIds: many }))!;
+    expect(capped.pendingStatusTrackIds).toHaveLength(PENDING_CAP);
+    expect(capped.pendingStatusTrackIds[0]).toBe('tr-0');
+    expect(capped.pendingStatusTrackIds[PENDING_CAP - 1]).toBe(`tr-${PENDING_CAP - 1}`);
+  });
+
+  it('falls back to empty arrays when pending fields are not arrays', () => {
+    for (const value of ['tr-a', null, { 0: 'tr-a' }, 7, true]) {
+      const clean = sanitizeCloudState(
+        legacyState({ pendingStatusTrackIds: value, pendingOfflineDownloadIds: value })
+      )!;
+      expect(clean.pendingStatusTrackIds).toEqual([]);
+      expect(clean.pendingOfflineDownloadIds).toEqual([]);
+    }
+  });
+
+  it('still rejects structurally invalid cloud state files', () => {
+    expect(sanitizeCloudState(null)).toBeNull();
+    expect(sanitizeCloudState('nope')).toBeNull();
+    expect(sanitizeCloudState(legacyState({ version: 2 }))).toBeNull();
+    expect(sanitizeCloudState(legacyState({ enabled: 'yes' }))).toBeNull();
+    expect(sanitizeCloudState(legacyState({ baseUrl: 'ftp://bad' }))).toBeNull();
+  });
+
+  it('builds status without useForDownloads', () => {
+    const state = sanitizeCloudState(
+      legacyState({ pendingStatusTrackIds: ['tr-a'], pendingOfflineDownloadIds: ['tr-b'] })
+    )!;
+    const status = cloudStatusFromState(state, 4, true, idleCloudProgress());
+    expect(status).toMatchObject({
+      enabled: true,
+      hasToken: true,
+      baseUrl: 'https://muify.example.test',
+      includeUnavailableTracks: false,
+      linkedTrackCount: 4,
+      syncing: true
+    });
+    expect('useForDownloads' in status).toBe(false);
+    expect(JSON.stringify(status)).not.toContain(state.token);
+  });
+});

@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterEach, describe, expect, it } from 'vitest';
 import { CloudClient, CloudClientError } from '../src/main/cloud-client';
 import { cleanCloudToken, defaultCloudState, normalizeCloudBaseUrl, sanitizeCloudState } from '../src/shared/cloud';
 
@@ -43,26 +45,31 @@ describe('cloud state helpers', () => {
     expect(initial).toMatchObject({
       enabled: false,
       token: '',
-      useForDownloads: true,
       includeUnavailableTracks: false,
-      baseUrl: ''
+      baseUrl: '',
+      pendingStatusTrackIds: [],
+      pendingOfflineDownloadIds: []
     });
+    expect(initial).not.toHaveProperty('useForDownloads');
     const state = {
       ...initial,
       enabled: true,
       token: TOKEN,
-      useForDownloads: true,
       includeUnavailableTracks: true,
       lastSyncAt: 999,
       lastSummary: 'ok',
       lastError: '',
-      stats: statsJson()
+      stats: statsJson(),
+      pendingStatusTrackIds: ['tr-aaaaaaaaaaaaaaaa'],
+      pendingOfflineDownloadIds: ['tr-bbbbbbbbbbbbbbbb']
     };
     expect(sanitizeCloudState(state)).toEqual(state);
     expect(sanitizeCloudState({ ...state, baseUrl: 'https://Cloud.Example.test/' })).toMatchObject({ baseUrl: 'https://cloud.example.test' });
-    const legacy = { ...state } as Record<string, unknown>;
+    const legacy = { ...state, useForDownloads: true } as Record<string, unknown>;
     delete legacy.includeUnavailableTracks;
-    expect(sanitizeCloudState(legacy)).toMatchObject({ includeUnavailableTracks: false });
+    const cleanedLegacy = sanitizeCloudState(legacy)!;
+    expect(cleanedLegacy).toMatchObject({ includeUnavailableTracks: false });
+    expect(cleanedLegacy).not.toHaveProperty('useForDownloads');
     expect(sanitizeCloudState({ ...state, includeUnavailableTracks: 'yes' })).toMatchObject({ includeUnavailableTracks: false });
     expect(sanitizeCloudState({ ...state, version: 2 })).toBeNull();
     expect(sanitizeCloudState({ ...state, baseUrl: 'ftp://bad' })).toBeNull();
@@ -220,5 +227,332 @@ describe('CloudClient', () => {
     const headers = seenInit?.headers as Record<string, string>;
     expect(headers['Content-Type']).toBe('application/json');
     expect(headers.Authorization).toBe(`Bearer ${TOKEN}`);
+  });
+});
+
+const openServers: http.Server[] = [];
+
+function startServer(handler: http.RequestListener, host = '127.0.0.1'): Promise<{ server: http.Server; url: string; port: number }> {
+  return new Promise((resolve, reject) => {
+    const server = http.createServer(handler);
+    server.on('error', reject);
+    server.listen(0, host, () => {
+      openServers.push(server);
+      const address = server.address() as AddressInfo;
+      resolve({ server, url: `http://${host}:${address.port}`, port: address.port });
+    });
+  });
+}
+
+afterEach(async () => {
+  await Promise.all(
+    openServers.splice(0).map(
+      (server) =>
+        new Promise<void>((resolve) => {
+          server.closeAllConnections();
+          server.close(() => resolve());
+        })
+    )
+  );
+});
+
+describe('CloudClient track statuses', () => {
+  it('posts a batch status request and parses revision fields', async () => {
+    const seen: Array<{ method?: string; url?: string; headers: http.IncomingHttpHeaders; body: string }> = [];
+    const srv = await startServer((req, res) => {
+      let body = '';
+      req.setEncoding('utf8');
+      req.on('data', (chunk) => {
+        body += chunk;
+      });
+      req.on('end', () => {
+        seen.push({ method: req.method, url: req.url, headers: req.headers, body });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            items: [
+              {
+                id: 'tr-1',
+                found: true,
+                audioStatus: 'available',
+                audioAvailable: true,
+                streamUrl: '/v1/tracks/tr-1/audio',
+                audioSha256: 'abc123',
+                audioSizeBytes: 2048,
+                audioContentType: 'audio/flac',
+                audioDownloadedAt: 1700000000000,
+                updatedAt: 1700000001000
+              },
+              { id: 'tr-2', found: false }
+            ],
+            serverTime: 1700000002000
+          })
+        );
+      });
+    });
+    const client = new CloudClient(srv.url, TOKEN);
+    const statuses = await client.fetchTrackStatuses(['tr-1', 'tr-2']);
+    expect(seen).toHaveLength(1);
+    expect(seen[0].method).toBe('POST');
+    expect(seen[0].url).toBe('/v1/tracks/status');
+    expect(seen[0].headers.authorization).toBe(`Bearer ${TOKEN}`);
+    expect(String(seen[0].headers['content-type'])).toContain('application/json');
+    expect(JSON.parse(seen[0].body)).toEqual({ ids: ['tr-1', 'tr-2'] });
+    expect(statuses).toEqual([
+      {
+        id: 'tr-1',
+        found: true,
+        audioStatus: 'available',
+        audioAvailable: true,
+        streamUrl: '/v1/tracks/tr-1/audio',
+        audioSha256: 'abc123',
+        audioSizeBytes: 2048,
+        audioContentType: 'audio/flac',
+        audioDownloadedAt: 1700000000000,
+        updatedAt: 1700000001000
+      },
+      {
+        id: 'tr-2',
+        found: false,
+        audioStatus: '',
+        audioAvailable: false,
+        streamUrl: null,
+        audioSha256: null,
+        audioSizeBytes: 0,
+        audioContentType: null,
+        audioDownloadedAt: null,
+        updatedAt: 0
+      }
+    ]);
+  });
+
+  it('maps status endpoint 401 responses to a friendly auth error without leaking the token', async () => {
+    const srv = await startServer((_req, res) => {
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: { code: 'unauthorized', message: 'Missing or invalid bearer token' } }));
+    });
+    const client = new CloudClient(srv.url, TOKEN);
+    await expect(client.fetchTrackStatuses(['tr-1'])).rejects.toMatchObject({ status: 401 });
+    try {
+      await client.fetchTrackStatuses(['tr-1']);
+    } catch (error) {
+      expect(error).toBeInstanceOf(CloudClientError);
+      expect((error as Error).message).toMatch(/token/i);
+      expect((error as Error).message).not.toContain(TOKEN);
+    }
+  });
+
+  it('rejects malformed status payloads with an invalid_response error', async () => {
+    const srv = await startServer((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ items: 'not-an-array' }));
+    });
+    const client = new CloudClient(srv.url, TOKEN);
+    await expect(client.fetchTrackStatuses(['tr-1'])).rejects.toMatchObject({ code: 'invalid_response' });
+  });
+
+  it('coerces status items, keeping found:false entries with safe defaults', async () => {
+    const fakeFetch = (async () =>
+      new Response(
+        JSON.stringify({
+          items: [
+            { id: ' tr-1 ', found: true, audioStatus: 'queued', audioAvailable: false, streamUrl: null, audioSha256: '', audioSizeBytes: 'big', audioContentType: null, audioDownloadedAt: null, updatedAt: 123 },
+            { id: 'tr-2', found: false },
+            { id: 'tr-unsafe', found: true, audioStatus: 'available', audioAvailable: true, streamUrl: '//evil.example/steal', audioSizeBytes: 10, updatedAt: 5 },
+            { found: true },
+            'garbage'
+          ]
+        }),
+        { status: 200 }
+      )) as typeof fetch;
+    const statuses = await new CloudClient(BASE, TOKEN, fakeFetch).fetchTrackStatuses(['tr-1']);
+    expect(statuses).toHaveLength(3);
+    expect(statuses[0]).toEqual({
+      id: 'tr-1',
+      found: true,
+      audioStatus: 'queued',
+      audioAvailable: false,
+      streamUrl: null,
+      audioSha256: null,
+      audioSizeBytes: 0,
+      audioContentType: null,
+      audioDownloadedAt: null,
+      updatedAt: 123
+    });
+    expect(statuses[1].found).toBe(false);
+    expect(statuses[2].streamUrl).toBeNull();
+  });
+});
+
+describe('CloudClient redirect-safe audio streaming', () => {
+  it('follows cross-origin redirects without Authorization and preserves Range and method', async () => {
+    const payload = Buffer.from('0123456789ABCDEFGHIJ');
+    const bRequests: Array<{ method?: string; url?: string; headers: http.IncomingHttpHeaders }> = [];
+    const serverB = await startServer((req, res) => {
+      bRequests.push({ method: req.method, url: req.url, headers: req.headers });
+      const match = /^bytes=(\d+)-(\d+)$/.exec(String(req.headers.range ?? ''));
+      if (!match) {
+        res.writeHead(400);
+        res.end('bad range');
+        return;
+      }
+      const start = Number(match[1]);
+      const end = Number(match[2]);
+      const slice = payload.subarray(start, end + 1);
+      res.writeHead(206, {
+        'Content-Type': 'audio/mpeg',
+        'Content-Range': `bytes ${start}-${end}/${payload.length}`,
+        'Content-Length': String(slice.length)
+      });
+      res.end(slice);
+    }, 'localhost');
+    const aRequests: Array<{ method?: string; url?: string; headers: http.IncomingHttpHeaders }> = [];
+    const serverA = await startServer((req, res) => {
+      aRequests.push({ method: req.method, url: req.url, headers: req.headers });
+      res.writeHead(307, {
+        Location: `${serverB.url}/bucket/obj?sig=abc`,
+        'Cache-Control': 'no-store'
+      });
+      res.end();
+    });
+    const client = new CloudClient(serverA.url, TOKEN);
+    const response = await client.fetchAudioPath('/v1/tracks/tr-xyz/audio', { range: 'bytes=10-19' });
+    expect(response.status).toBe(206);
+    expect(response.headers.get('content-range')).toBe('bytes 10-19/20');
+    const body = Buffer.from(await response.arrayBuffer()).toString();
+    expect(body).toBe('ABCDEFGHIJ');
+    expect(aRequests).toHaveLength(1);
+    expect(aRequests[0].method).toBe('GET');
+    expect(aRequests[0].headers.authorization).toBe(`Bearer ${TOKEN}`);
+    expect(aRequests[0].headers.range).toBe('bytes=10-19');
+    expect(bRequests).toHaveLength(1);
+    expect(bRequests[0].method).toBe('GET');
+    expect(bRequests[0].url).toBe('/bucket/obj?sig=abc');
+    expect(bRequests[0].headers.authorization).toBeUndefined();
+    expect(bRequests[0].headers.range).toBe('bytes=10-19');
+  });
+
+  it('keeps Authorization on same-origin redirects', async () => {
+    const seen: Array<{ url?: string; headers: http.IncomingHttpHeaders }> = [];
+    const srv = await startServer((req, res) => {
+      seen.push({ url: req.url, headers: req.headers });
+      if (req.url === '/v1/tracks/tr-same/audio') {
+        res.writeHead(302, { Location: '/v1/tracks/tr-same/audio?hop=1' });
+        res.end();
+        return;
+      }
+      res.writeHead(206, {
+        'Content-Type': 'audio/mpeg',
+        'Content-Range': 'bytes 0-2/3',
+        'Content-Length': '3'
+      });
+      res.end(Buffer.from('xyz'));
+    });
+    const client = new CloudClient(srv.url, TOKEN);
+    const response = await client.fetchAudioPath('/v1/tracks/tr-same/audio');
+    expect(response.status).toBe(206);
+    expect(Buffer.from(await response.arrayBuffer()).toString()).toBe('xyz');
+    expect(seen).toHaveLength(2);
+    expect(seen[0].headers.authorization).toBe(`Bearer ${TOKEN}`);
+    expect(seen[1].url).toBe('/v1/tracks/tr-same/audio?hop=1');
+    expect(seen[1].headers.authorization).toBe(`Bearer ${TOKEN}`);
+  });
+
+  it('errors after more than five redirects', async () => {
+    let count = 0;
+    const srv = await startServer((req, res) => {
+      count += 1;
+      res.writeHead(307, { Location: `/v1/tracks/tr-loop/audio?hop=${count}` });
+      res.end();
+    });
+    const client = new CloudClient(srv.url, TOKEN);
+    await expect(client.fetchAudioPath('/v1/tracks/tr-loop/audio')).rejects.toMatchObject({
+      code: 'too_many_redirects'
+    });
+    expect(count).toBe(6);
+  });
+
+  it('follows stub 3xx responses manually and drops Authorization on cross-origin hops', async () => {
+    const calls: Array<{ url: string; init: RequestInit | undefined }> = [];
+    const fakeFetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      const href = String(url);
+      calls.push({ url: href, init });
+      if (calls.length === 1) {
+        return new Response(null, { status: 307, headers: { Location: 'https://s3.example.test/obj?sig=1' } });
+      }
+      return new Response(new Uint8Array([9, 8, 7]), { status: 206 });
+    }) as typeof fetch;
+    const client = new CloudClient(BASE, TOKEN, fakeFetch);
+    const response = await client.fetchAudioPath('/v1/tracks/tr-stub/audio', { range: 'bytes=4-6', method: 'HEAD' });
+    expect(response.status).toBe(206);
+    expect(calls).toHaveLength(2);
+    expect(calls[0].init?.redirect).toBe('manual');
+    expect(calls[0].init?.method).toBe('HEAD');
+    expect((calls[0].init?.headers as Record<string, string>).Authorization).toBe(`Bearer ${TOKEN}`);
+    expect((calls[0].init?.headers as Record<string, string>).Range).toBe('bytes=4-6');
+    expect(calls[1].url).toBe('https://s3.example.test/obj?sig=1');
+    expect(calls[1].init?.redirect).toBe('manual');
+    expect(calls[1].init?.method).toBe('HEAD');
+    const secondHeaders = calls[1].init?.headers as Record<string, string>;
+    expect(secondHeaders.Authorization).toBeUndefined();
+    expect(secondHeaders.Range).toBe('bytes=4-6');
+  });
+
+  it('aborts an in-flight header fetch when a per-call signal aborts', async () => {
+    let seenSignal: AbortSignal | null | undefined;
+    const fakeFetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+      seenSignal = init?.signal;
+      return await new Promise<Response>((_resolve, reject) => {
+        if (init?.signal?.aborted) {
+          reject(new DOMException('Aborted', 'AbortError'));
+          return;
+        }
+        init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), {
+          once: true
+        });
+      });
+    }) as typeof fetch;
+    const controller = new AbortController();
+    const client = new CloudClient(BASE, TOKEN, fakeFetch);
+    const pending = client.fetchAudioPath('/v1/tracks/tr-hang/audio', { signal: controller.signal });
+    controller.abort();
+    const timeout = new Promise<never>((_resolve, reject) => setTimeout(() => reject(new Error('timed out')), 1000));
+    await expect(Promise.race([pending, timeout])).rejects.toMatchObject({ code: 'aborted', status: null });
+    expect(seenSignal?.aborted).toBe(true);
+
+    // A per-call signal that is already aborted rejects before any response is returned.
+    const already = new AbortController();
+    already.abort();
+    await expect(
+      new CloudClient(BASE, TOKEN, fakeFetch).fetchAudioPath('/v1/tracks/tr-hang/audio', { signal: already.signal })
+    ).rejects.toMatchObject({ code: 'aborted', status: null });
+  });
+
+  it('aborts an in-flight streaming body when the caller signal aborts', async () => {
+    const srv = await startServer((_req, res) => {
+      res.writeHead(206, {
+        'Content-Type': 'audio/mpeg',
+        'Content-Range': 'bytes 0-199/200'
+      });
+      res.write(Buffer.from('abc'));
+      // Keep the response body open; abort must cancel it.
+    });
+    const controller = new AbortController();
+    const client = new CloudClient(srv.url, TOKEN, fetch, controller.signal);
+    const response = await client.fetchAudioPath('/v1/tracks/tr-slow/audio');
+    expect(response.status).toBe(206);
+    const reader = response.body!.getReader();
+    const first = await reader.read();
+    expect(first.done).toBe(false);
+    expect(Buffer.from(first.value!).toString()).toContain('abc');
+    controller.abort();
+    const outcome = await Promise.race([
+      reader.read().then(
+        (chunk) => (chunk.done ? 'closed' : 'read'),
+        () => 'rejected'
+      ),
+      new Promise<string>((resolve) => setTimeout(() => resolve('still-open'), 1000))
+    ]);
+    expect(outcome === 'rejected' || outcome === 'closed').toBe(true);
   });
 });

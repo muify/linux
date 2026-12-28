@@ -12,7 +12,7 @@ import { usePlayer } from '../state/player';
 const LIKED_RECENT = { type: 'liked' as const, id: 'liked' };
 
 export function LikedScreen() {
-  const { tracksById, playlistsData, isTrackPlayable, smartDownloadTracks } = useLibrary();
+  const { tracksById, playlistsData, isTrackPlayable, hasLocalFile, downloadMissingTracks } = useLibrary();
   const { state, currentTrack, playContext, togglePlay, shufflePlay } = usePlayer();
   const { navigate } = useNavigation();
 
@@ -26,17 +26,14 @@ export function LikedScreen() {
   );
   const ids = tracks.map((track) => track.id);
   const playableIds = tracks.filter((track) => isTrackPlayable(track)).map((track) => track.id);
-  const missingIds = tracks.filter((track) => !isTrackPlayable(track)).map((track) => track.id);
+  const missingIds = tracks.filter((track) => !hasLocalFile(track)).map((track) => track.id);
   const durationMs = playlistDurationMs(ids, tracksById);
   const recent = state.recentlyPlayed[0] ?? null;
   const active = Boolean(recent && recent.type === 'liked' && currentTrack && playableIds.includes(currentTrack.id));
   const playing = active && state.isPlaying;
 
   const handlePlay = () => {
-    if (playableIds.length === 0) {
-      if (missingIds.length > 0) void smartDownloadTracks(missingIds, 25);
-      return;
-    }
+    if (playableIds.length === 0) return;
     if (active) togglePlay();
     else playContext(playableIds, { recent: LIKED_RECENT });
   };
@@ -78,7 +75,7 @@ export function LikedScreen() {
           <button
             type="button"
             className="btn btn--outline detail-actions__add"
-            onClick={() => void smartDownloadTracks(missingIds, 25)}
+            onClick={() => void downloadMissingTracks(missingIds)}
           >
             <DownloadIcon size={18} />
             Download missing ({missingIds.length})

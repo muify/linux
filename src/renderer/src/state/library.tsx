@@ -1,7 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { BootstrapData, CloudConfigureInput, DirectUrlInput, SettingsPatch } from '../../../shared/api';
-import type { CloudStatus } from '../../../shared/cloud';
+import { planMissingDownloads } from '../../../shared/cloud';
+import type { CloudStatus, StreamCacheStatus } from '../../../shared/cloud';
 import type { TelegramStatus } from '../../../shared/telegram';
 import type { ImportResult, ImportStatus } from '../../../shared/spotify-import';
 import type { HistoryState } from '../../../shared/history';
@@ -86,6 +87,7 @@ interface LibraryContextValue {
   history: HistoryState;
   enrichment: EnrichmentState;
   isTrackPlayable: (track: Track | null | undefined) => boolean;
+  hasLocalFile: (track: Track | null | undefined) => boolean;
   updateSettings: (patch: SettingsPatch) => Promise<boolean>;
   pinPlaylist: (id: string, pinned: boolean) => Promise<boolean>;
   sortPlaylist: (id: string, mode: PlaylistSortMode) => Promise<boolean>;
@@ -117,15 +119,17 @@ interface LibraryContextValue {
   toggleLiked: (trackId: string) => Promise<boolean>;
   setAutoCheckUpdates: (enabled: boolean) => Promise<boolean>;
   configureCloud: (input: CloudConfigureInput) => Promise<FormActionResult>;
-  setCloudUseForDownloads: (value: boolean) => Promise<boolean>;
   setCloudIncludeUnavailableTracks: (value: boolean) => Promise<boolean>;
   syncCloud: () => Promise<boolean>;
   cancelCloudSync: () => Promise<boolean>;
   disconnectCloud: () => Promise<boolean>;
   downloadCloudTrack: (trackId: string) => Promise<boolean>;
+  downloadMissingTracks: (trackIds: string[]) => Promise<void>;
   requestCloudTrack: (trackId: string) => Promise<boolean>;
   requestCloudAlbum: (albumId: string) => Promise<boolean>;
   requestCloudArtist: (artistId: string) => Promise<boolean>;
+  streamCacheStatus: () => Promise<StreamCacheStatus | null>;
+  clearStreamCache: () => Promise<boolean>;
   connectTelegram: (token: string) => Promise<FormActionResult>;
   setTelegramServerUrl: (url: string) => Promise<FormActionResult>;
   setTelegramProxyUrl: (url: string) => Promise<FormActionResult>;
@@ -549,13 +553,15 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
     [toast]
   );
 
+  const hasLocalFile = useCallback((track: Track | null | undefined): boolean => Boolean(track?.path), []);
+
   const isTrackPlayable = useCallback(
     (track: Track | null | undefined): boolean => {
       if (!track) return false;
-      if (track.path) return true;
+      if (hasLocalFile(track)) return true;
       return Boolean(track.cloud?.audioAvailable && cloud.enabled && cloud.hasToken);
     },
-    [cloud.enabled, cloud.hasToken]
+    [cloud.enabled, cloud.hasToken, hasLocalFile]
   );
 
   const smartDownload = useCallback(
@@ -583,7 +589,7 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
     async (trackIds: string[], limit = 25): Promise<void> => {
       const missing = trackIds.filter((id) => {
         const track = library.tracks[id];
-        return track && !isTrackPlayable(track);
+        return track && !hasLocalFile(track);
       });
       if (missing.length === 0) {
         toast('Those tracks are already on this computer.', 'info');
@@ -596,7 +602,7 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
         toast(cleanErrorMessage(error, 'Those tracks could not be downloaded.'), 'error');
       }
     },
-    [isTrackPlayable, library.tracks, toast]
+    [hasLocalFile, library.tracks, toast]
   );
 
   const downloadDirectUrl = useCallback(
@@ -636,26 +642,6 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
       return { ok: false, error: cleanErrorMessage(error, 'Could not connect to the cloud archive.') };
     }
   }, []);
-
-  const setCloudUseForDownloads = useCallback(
-    async (value: boolean): Promise<boolean> => {
-      try {
-        const status = await window.muify.cloudSetUseForDownloads(value);
-        setCloud(status);
-        toast(
-          value
-            ? 'Muify will download available cloud audio for tracks missing a local file.'
-            : 'Automatic cloud audio downloads are off.',
-          'info'
-        );
-        return true;
-      } catch (error) {
-        toast(cleanErrorMessage(error, 'That setting could not be saved.'), 'error');
-        return false;
-      }
-    },
-    [toast]
-  );
 
   const setCloudIncludeUnavailableTracks = useCallback(
     async (value: boolean): Promise<boolean> => {
@@ -714,14 +700,14 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
   const downloadCloudTrack = useCallback(
     async (trackId: string): Promise<boolean> => {
       try {
-        toast('Downloading cloud audio…', 'info');
         const result = await window.muify.cloudDownloadTrack(trackId);
-        toast(
-          result.alreadyDownloaded
-            ? 'That cloud file is already saved on this computer.'
-            : 'Cloud audio saved to this computer.',
-          'success'
-        );
+        if (result.status === 'already') {
+          toast('Already saved', 'info');
+        } else if (result.status === 'queued') {
+          toast('Queued in Cloud archive — it downloads to this computer when ready', 'success');
+        } else {
+          toast('Saved to this computer', 'success');
+        }
         return true;
       } catch (error) {
         toast(cleanErrorMessage(error, 'That cloud audio file could not be downloaded.'), 'error');
@@ -731,16 +717,38 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
     [toast]
   );
 
+  const downloadMissingTracks = useCallback(
+    async (trackIds: string[]): Promise<void> => {
+      const plan = planMissingDownloads(
+        trackIds.map((id) => library.tracks[id]),
+        cloud
+      );
+      if (plan.cloudTrackIds.length === 0 && plan.smartTrackIds.length === 0) {
+        toast('Those tracks are already on this computer.', 'info');
+        return;
+      }
+      if (plan.smartTrackIds.length > 0) {
+        const count = plan.smartTrackIds.length;
+        toast(`Looking for licensed sources for ${count} ${count === 1 ? 'track' : 'tracks'}…`, 'info');
+        void window.muify.smartDownloadTracks(plan.smartTrackIds, 25).catch((error: unknown) => {
+          toast(cleanErrorMessage(error, 'Those tracks could not be downloaded.'), 'error');
+        });
+      }
+      for (const trackId of plan.cloudTrackIds) {
+        try {
+          await window.muify.cloudDownloadTrack(trackId);
+        } catch (error) {
+          toast(cleanErrorMessage(error, 'That cloud audio file could not be downloaded.'), 'error');
+        }
+      }
+    },
+    [cloud, library.tracks, toast]
+  );
+
   const requestCloudTrack = useCallback(
     async (trackId: string): Promise<boolean> => {
       try {
-        const result = await window.muify.cloudRequestTrack(trackId);
-        toast(
-          result.queued > 0 || result.alreadyQueued > 0
-            ? 'Queued in Cloud archive. Muify will download it when the archive has the audio.'
-            : 'That track is already available in the cloud archive. Syncing it now.',
-          'success'
-        );
+        await window.muify.cloudRequestTrack(trackId);
         return true;
       } catch (error) {
         toast(cleanErrorMessage(error, 'The cloud download could not be requested.'), 'error');
@@ -756,7 +764,7 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
         const result = await window.muify.cloudRequestAlbum(albumId);
         toast(
           result.queued > 0 || result.alreadyQueued > 0
-            ? 'Album download requested. Muify will pick it up on the next sync.'
+            ? 'Album queued in Cloud archive.'
             : 'That album is already available in the cloud archive.',
           'success'
         );
@@ -775,7 +783,7 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
         const result = await window.muify.cloudRequestArtist(artistId);
         toast(
           result.queued > 0 || result.alreadyQueued > 0
-            ? 'Artist download requested. Muify will pick it up on the next sync.'
+            ? 'Artist queued in Cloud archive.'
             : 'That artist is already available in the cloud archive.',
           'success'
         );
@@ -787,6 +795,30 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
     },
     [toast]
   );
+
+  const streamCacheStatus = useCallback(async (): Promise<StreamCacheStatus | null> => {
+    try {
+      return await window.muify.cloudStreamCacheStatus();
+    } catch (error) {
+      toast(cleanErrorMessage(error, 'The stream cache status could not be read.'), 'error');
+      return null;
+    }
+  }, [toast]);
+
+  const clearStreamCache = useCallback(async (): Promise<boolean> => {
+    try {
+      const cleared = await window.muify.cloudClearStreamCache();
+      if (!cleared) {
+        toast('The stream cache could not be cleared.', 'error');
+        return false;
+      }
+      toast('Stream cache cleared.', 'success');
+      return true;
+    } catch (error) {
+      toast(cleanErrorMessage(error, 'The stream cache could not be cleared.'), 'error');
+      return false;
+    }
+  }, [toast]);
 
   const connectTelegram = useCallback(async (token: string): Promise<FormActionResult> => {
     try {
@@ -926,6 +958,7 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
       history,
       enrichment,
       isTrackPlayable,
+      hasLocalFile,
       updateSettings,
       pinPlaylist,
       sortPlaylist,
@@ -957,15 +990,17 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
       toggleLiked,
       setAutoCheckUpdates,
       configureCloud,
-      setCloudUseForDownloads,
       setCloudIncludeUnavailableTracks,
       syncCloud,
       cancelCloudSync,
       disconnectCloud,
       downloadCloudTrack,
+      downloadMissingTracks,
       requestCloudTrack,
       requestCloudAlbum,
       requestCloudArtist,
+      streamCacheStatus,
+      clearStreamCache,
       connectTelegram,
       setTelegramServerUrl,
       setTelegramProxyUrl,
@@ -994,6 +1029,7 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
       history,
       enrichment,
       isTrackPlayable,
+      hasLocalFile,
       updateSettings,
       pinPlaylist,
       sortPlaylist,
@@ -1025,15 +1061,17 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
       toggleLiked,
       setAutoCheckUpdates,
       configureCloud,
-      setCloudUseForDownloads,
       setCloudIncludeUnavailableTracks,
       syncCloud,
       cancelCloudSync,
       disconnectCloud,
       downloadCloudTrack,
+      downloadMissingTracks,
       requestCloudTrack,
       requestCloudAlbum,
       requestCloudArtist,
+      streamCacheStatus,
+      clearStreamCache,
       connectTelegram,
       setTelegramServerUrl,
       setTelegramProxyUrl,

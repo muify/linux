@@ -27,7 +27,9 @@ function cloudTrack(overrides: Record<string, unknown> = {}) {
     audio: {
       status: 'available',
       provider: 'upload',
+      sha256: 'a'.repeat(64),
       sizeBytes: 1234567,
+      downloadedAt: 1_700_000_000_123,
       contentType: 'audio/mpeg',
       bitrateKbps: 320,
       available: true,
@@ -103,7 +105,11 @@ describe('mergeCloudArchive', () => {
       streamPath: '/v1/tracks/tr-aaaaaaaaaaaaaaaa/audio',
       provider: 'upload',
       license: 'CC-BY-4.0',
-      sourceUrl: 'https://archive.org/details/example'
+      sourceUrl: 'https://archive.org/details/example',
+      sha256: 'a'.repeat(64),
+      sizeBytes: 1234567,
+      downloadedAt: 1_700_000_000_123,
+      contentType: 'audio/mpeg'
     });
     expect(result.summary).toMatchObject({ tracksAdded: 1, tracksUpdated: 0, cloudTracks: 1, cloudAlbums: 1, cloudArtists: 1 });
     expect(Object.values(result.library.tracks)).toHaveLength(1);
@@ -306,6 +312,80 @@ describe('mergeCloudArchive', () => {
     expect(second.summary).toMatchObject({ tracksAdded: 0, tracksUpdated: 0, cloudTracks: 1 });
   });
 
+  it('populates audio-scoped revision fields and normalizes missing or invalid values', () => {
+    const clean = mergeCloudArchive(makeLibrary([]), makePlaylists(), {
+      artists,
+      albums,
+      tracks: [
+        cloudTrack({ audio: { status: 'available', available: true, streamUrl: null, sizeBytes: -5, downloadedAt: 0, sha256: '   ', contentType: 42 } }),
+        cloudTrack({
+          _id: 'tr-eeeeeeeeeeeeeeee',
+          title: 'Upper Hash',
+          isrc: null,
+          audio: {
+            status: 'available',
+            available: true,
+            sha256: `  ${'B'.repeat(64)}  `,
+            sizeBytes: 2048.9,
+            downloadedAt: 1_700_000_000_456.7,
+            contentType: 'audio/flac'
+          }
+        })
+      ],
+      now
+    });
+    const minimal = clean.library.tracks[cloudTrackLocalId('tr-aaaaaaaaaaaaaaaa')];
+    expect(minimal.cloud).toMatchObject({
+      sha256: null,
+      sizeBytes: 0,
+      downloadedAt: null,
+      contentType: null
+    });
+    const upper = clean.library.tracks[cloudTrackLocalId('tr-eeeeeeeeeeeeeeee')];
+    expect(upper.cloud).toMatchObject({
+      sha256: 'b'.repeat(64),
+      sizeBytes: 2048,
+      downloadedAt: 1_700_000_000_456,
+      contentType: 'audio/flac'
+    });
+  });
+
+  it('updates cloud links when the audio revision changes and stays idempotent otherwise', () => {
+    const first = mergeCloudArchive(makeLibrary([]), makePlaylists(), {
+      artists,
+      albums,
+      tracks: [cloudTrack()],
+      now
+    });
+    const changed = mergeCloudArchive(first.library, first.playlists, {
+      artists,
+      albums,
+      tracks: [
+        cloudTrack({
+          audio: {
+            status: 'available',
+            provider: 'upload',
+            sha256: 'c'.repeat(64),
+            sizeBytes: 2222222,
+            downloadedAt: 1_700_000_009_999,
+            contentType: 'audio/flac',
+            bitrateKbps: 320,
+            available: true,
+            streamUrl: '/v1/tracks/tr-aaaaaaaaaaaaaaaa/audio'
+          }
+        })
+      ],
+      now: now + 1000
+    });
+    expect(changed.summary).toMatchObject({ tracksAdded: 0, tracksUpdated: 1, tracksMatched: 1 });
+    expect(changed.library.tracks[cloudTrackLocalId('tr-aaaaaaaaaaaaaaaa')].cloud).toMatchObject({
+      sha256: 'c'.repeat(64),
+      sizeBytes: 2222222,
+      downloadedAt: 1_700_000_009_999,
+      contentType: 'audio/flac'
+    });
+  });
+
   it('skips metadata-only cloud tracks when unavailable archive sync is disabled', () => {
     const queued = cloudTrack({
       _id: 'tr-bbbbbbbbbbbbbbbb',
@@ -358,6 +438,10 @@ describe('mergeCloudArchive', () => {
         streamPath: null,
         audioAvailable: false,
         audioStatus: 'none',
+        sha256: null,
+        sizeBytes: 0,
+        downloadedAt: null,
+        contentType: null,
         provider: null,
         license: null,
         sourceUrl: null,

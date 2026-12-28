@@ -45,13 +45,48 @@ export interface CloudDownloadRequestResult {
   trackCreated?: boolean;
 }
 
+export interface CloudTrackStatus {
+  id: string;
+  found: boolean;
+  audioStatus: string;
+  audioAvailable: boolean;
+  streamUrl: string | null;
+  audioSha256: string | null;
+  audioSizeBytes: number;
+  audioContentType: string | null;
+  audioDownloadedAt: number | null;
+  updatedAt: number;
+}
+
 const USER_AGENT = 'Muify/1.0 (Linux; local music client)';
 const MANIFEST_LIMIT = 500;
 const MAX_MANIFEST_PAGES = 500;
+const MAX_AUDIO_REDIRECTS = 5;
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const REQUEST_TIMEOUT_MS = 25_000;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function trimmedString(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function nonNegativeInt(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.trunc(value) : 0;
+}
+
+function positiveTimestamp(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.trunc(value) : null;
+}
+
+function safeStreamPath(value: unknown): string | null {
+  const path = trimmedString(value);
+  if (!path || !path.startsWith('/') || path.startsWith('//')) return null;
+  return path;
 }
 
 export class CloudClient {
@@ -62,22 +97,30 @@ export class CloudClient {
     private readonly signal: AbortSignal | null = null
   ) {}
 
-  private linkAbort(controller: AbortController): () => void {
-    const signal = this.signal;
-    if (!signal) return () => undefined;
-    if (signal.aborted) {
-      controller.abort();
-      return () => undefined;
+  private linkAbort(controller: AbortController, extra: AbortSignal | null = null): () => void {
+    const signals: AbortSignal[] = [];
+    if (this.signal) signals.push(this.signal);
+    if (extra) signals.push(extra);
+    if (signals.length === 0) return () => undefined;
+    const cleanups: Array<() => void> = [];
+    for (const signal of signals) {
+      if (signal.aborted) {
+        controller.abort();
+        break;
+      }
+      const onAbort = () => controller.abort();
+      signal.addEventListener('abort', onAbort, { once: true });
+      cleanups.push(() => signal.removeEventListener('abort', onAbort));
     }
-    const onAbort = () => controller.abort();
-    signal.addEventListener('abort', onAbort, { once: true });
-    return () => signal.removeEventListener('abort', onAbort);
+    return () => {
+      for (const cleanup of cleanups) cleanup();
+    };
   }
 
-  private abortError(): CloudClientError {
-    return this.signal?.aborted
-      ? new CloudClientError('Cloud sync stopped.', null, 'aborted')
-      : new CloudClientError('The cloud archive took too long to respond. Try again.', null, 'timeout');
+  private abortError(extra: AbortSignal | null = null): CloudClientError {
+    if (this.signal?.aborted) return new CloudClientError('Cloud sync stopped.', null, 'aborted');
+    if (extra?.aborted) return new CloudClientError('Cloud audio request was cancelled.', null, 'aborted');
+    return new CloudClientError('The cloud archive took too long to respond. Try again.', null, 'timeout');
   }
 
   private url(pathname: string): string {
@@ -203,35 +246,134 @@ export class CloudClient {
     return { items, serverTime, pages };
   }
 
+  async fetchTrackStatuses(ids: string[]): Promise<CloudTrackStatus[]> {
+    const raw = await this.requestJson<unknown>('/v1/tracks/status', { method: 'POST', body: { ids } });
+    if (!isRecord(raw) || !Array.isArray(raw.items)) {
+      throw new CloudClientError('The cloud archive returned an unexpected response.', null, 'invalid_response');
+    }
+    const statuses: CloudTrackStatus[] = [];
+    for (const item of raw.items) {
+      if (!isRecord(item)) continue;
+      const id = trimmedString(item.id);
+      if (!id) continue;
+      const found = item.found === true;
+      if (!found) {
+        statuses.push({
+          id,
+          found: false,
+          audioStatus: '',
+          audioAvailable: false,
+          streamUrl: null,
+          audioSha256: null,
+          audioSizeBytes: 0,
+          audioContentType: null,
+          audioDownloadedAt: null,
+          updatedAt: 0
+        });
+        continue;
+      }
+      statuses.push({
+        id,
+        found: true,
+        audioStatus: trimmedString(item.audioStatus) ?? '',
+        audioAvailable: item.audioAvailable === true,
+        streamUrl: safeStreamPath(item.streamUrl),
+        audioSha256: trimmedString(item.audioSha256),
+        audioSizeBytes: nonNegativeInt(item.audioSizeBytes),
+        audioContentType: trimmedString(item.audioContentType),
+        audioDownloadedAt: positiveTimestamp(item.audioDownloadedAt),
+        updatedAt: nonNegativeInt(item.updatedAt)
+      });
+    }
+    return statuses;
+  }
+
+  private originOf(href: string): string | null {
+    try {
+      return new URL(href).origin;
+    } catch {
+      return null;
+    }
+  }
+
+  private resolveRedirectUrl(currentUrl: string, location: string, status: number): string {
+    let next: URL;
+    try {
+      next = new URL(location, currentUrl);
+    } catch {
+      throw new CloudClientError('The cloud archive returned an invalid redirect.', status, 'invalid_redirect');
+    }
+    if (next.protocol !== 'http:' && next.protocol !== 'https:') {
+      throw new CloudClientError('The cloud archive returned an invalid redirect.', status, 'invalid_redirect');
+    }
+    return next.toString();
+  }
+
+  /**
+   * Fetches an audio stream, following redirects manually so `Authorization` is
+   * only sent to the configured cloud origin (S3 presigned URLs must not receive
+   * it). `Range` and the HTTP method are preserved on every hop. The timeout only
+   * bounds the response headers; the caller abort signal also cancels the body.
+   */
   async fetchAudioPath(
     streamPath: string,
-    options: { range?: string | null; method?: 'GET' | 'HEAD' } = {}
+    options: { range?: string | null; method?: 'GET' | 'HEAD'; signal?: AbortSignal | null } = {}
   ): Promise<Response> {
     const pathname = streamPath.startsWith('/v1/') ? streamPath : `/v1/${streamPath.replace(/^\/+/, '')}`;
-    const headers = this.authHeaders();
-    delete headers.Accept;
-    if (options.range) headers.Range = options.range;
+    const method = options.method ?? 'GET';
+    const baseOrigin = this.originOf(this.baseUrl);
+    const extraSignal = options.signal ?? null;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-    const unlinkAbort = this.linkAbort(controller);
+    const unlinkAbort = this.linkAbort(controller, extraSignal);
+    let currentUrl = this.url(pathname);
+    let redirects = 0;
     try {
-      return await this.fetchImpl(this.url(pathname), {
-        method: options.method ?? 'GET',
-        headers,
-        signal: controller.signal
-      });
-    } catch {
-      if (controller.signal.aborted) throw this.abortError();
-      throw new CloudClientError("Couldn't reach the cloud archive. Check your connection and try again.");
-    } finally {
+      for (;;) {
+        const headers = this.authHeaders();
+        delete headers.Accept;
+        if (options.range) headers.Range = options.range;
+        if (baseOrigin === null || this.originOf(currentUrl) !== baseOrigin) {
+          delete headers.Authorization;
+        }
+        const response = await this.fetchImpl(currentUrl, {
+          method,
+          headers,
+          redirect: 'manual',
+          signal: controller.signal
+        });
+        if (!REDIRECT_STATUSES.has(response.status)) {
+          clearTimeout(timer);
+          return response;
+        }
+        const location = response.headers.get('location');
+        if (!location) {
+          clearTimeout(timer);
+          return response;
+        }
+        if (redirects >= MAX_AUDIO_REDIRECTS) {
+          throw new CloudClientError('The cloud archive redirected too many times.', response.status, 'too_many_redirects');
+        }
+        try {
+          await response.body?.cancel();
+        } catch {
+          // Redirect responses usually have an empty body; ignore cancel failures.
+        }
+        currentUrl = this.resolveRedirectUrl(currentUrl, location, response.status);
+        redirects += 1;
+      }
+    } catch (error) {
       clearTimeout(timer);
       unlinkAbort();
+      if (error instanceof CloudClientError) throw error;
+      if (controller.signal.aborted) throw this.abortError(extraSignal);
+      throw new CloudClientError("Couldn't reach the cloud archive. Check your connection and try again.");
     }
   }
 
   async fetchAudio(
     trackId: string,
-    options: { range?: string | null; method?: 'GET' | 'HEAD' } = {}
+    options: { range?: string | null; method?: 'GET' | 'HEAD'; signal?: AbortSignal | null } = {}
   ): Promise<Response> {
     return this.fetchAudioPath(`/v1/tracks/${encodeURIComponent(trackId)}/audio`, options);
   }

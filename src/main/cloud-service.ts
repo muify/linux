@@ -3,22 +3,30 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import {
+  MAX_PENDING_CLOUD_IDS,
   cleanCloudToken,
   cloudStatusFromState,
   defaultCloudState,
   idleCloudProgress,
   normalizeCloudBaseUrl
 } from '../shared/cloud';
-import type { CloudState, CloudStatus, CloudSyncProgress, CloudSyncResult } from '../shared/cloud';
+import type {
+  CloudOfflineDownload,
+  CloudOfflineDownloadResult,
+  CloudState,
+  CloudStatus,
+  CloudSyncProgress,
+  CloudSyncResult
+} from '../shared/cloud';
 import { cloudDocAudioAvailable, mergeCloudArchive } from '../shared/cloud-merge';
 import type { CloudStats, CloudTrackDoc } from '../shared/cloud-merge';
 import { getAlbums, getArtists } from '../shared/library';
-import type { PlaylistsData, Track } from '../shared/types';
+import type { CloudTrackLink, PlaylistsData, Track } from '../shared/types';
 import type { JsonStore } from './store';
 import type { LibraryService } from './library';
 import type { PlaylistService } from './playlists';
-import { CloudClient, CloudClientError } from './cloud-client';
-import type { CloudDownloadRequestResult } from './cloud-client';
+import { CloudClient } from './cloud-client';
+import type { CloudDownloadRequestResult, CloudTrackStatus } from './cloud-client';
 
 export class CloudServiceError extends Error {
   constructor(message: string) {
@@ -41,7 +49,6 @@ export interface CloudServiceDeps {
 export interface CloudConfigureInput {
   baseUrl: string;
   token?: string | null;
-  useForDownloads?: boolean;
 }
 
 export interface CloudDownloadResult {
@@ -49,8 +56,22 @@ export interface CloudDownloadResult {
   alreadyDownloaded: boolean;
 }
 
+export interface CloudStatusApplyResult {
+  availableCloudIds: string[];
+  terminalCloudIds: string[];
+  updatedTrackIds: string[];
+}
+
 const SYNC_OVERLAP_MS = 60_000;
 const MAX_DOWNLOAD_BYTES = 1024 * 1024 * 1024;
+const TERMINAL_AUDIO_STATUSES = new Set(['failed', 'needs_source']);
+
+function safeCloudStreamPath(status: CloudTrackStatus): string | null {
+  const raw = status.streamUrl;
+  if (!raw) return null;
+  if (!raw.startsWith('/v1/') || raw.length > 2048 || raw.includes('..')) return null;
+  return raw;
+}
 
 function extensionForContentType(contentType: string | null): string {
   const mime = (contentType ?? '').split(';')[0].trim().toLowerCase();
@@ -110,6 +131,10 @@ export class CloudService {
   private fetchImpl: typeof fetch;
   private readonly audioDir: string;
   private linkedCountCache: { library: unknown; count: number } | null = null;
+  private offlineDownloads: Record<string, CloudOfflineDownload> = {};
+  private pollingAuthError: string | null = null;
+  private readonly downloadInFlight = new Map<string, Promise<CloudDownloadResult>>();
+  private readonly offlineRequestInFlight = new Map<string, Promise<CloudOfflineDownloadResult>>();
 
   constructor(private readonly deps: CloudServiceDeps) {
     this.now = deps.now ?? (() => Date.now());
@@ -123,6 +148,7 @@ export class CloudService {
 
   status(): CloudStatus {
     const library = this.deps.libraryService.getLibrary();
+    this.pruneOfflineDownloads(library);
     let linkedTrackCount: number;
     if (this.linkedCountCache?.library === library) {
       linkedTrackCount = this.linkedCountCache.count;
@@ -133,11 +159,17 @@ export class CloudService {
       }
       this.linkedCountCache = { library, count: linkedTrackCount };
     }
-    return cloudStatusFromState(this.getState(), linkedTrackCount, this.syncing, this.progress);
+    return cloudStatusFromState(this.getState(), linkedTrackCount, this.syncing, this.progress, this.offlineDownloads);
   }
 
   private emitState(): void {
     this.deps.onState?.(this.status());
+  }
+
+  private pruneOfflineDownloads(library: { tracks: Record<string, Track> } = this.deps.libraryService.getLibrary()): void {
+    for (const trackId of Object.keys(this.offlineDownloads)) {
+      if (!library.tracks[trackId]) delete this.offlineDownloads[trackId];
+    }
   }
 
   private setProgress(progress: CloudSyncProgress): void {
@@ -148,6 +180,296 @@ export class CloudService {
 
   private client(state: CloudState, signal: AbortSignal | null = null): CloudClient {
     return new CloudClient(state.baseUrl, state.token, this.fetchImpl, signal);
+  }
+
+  isCloudConfigured(): boolean {
+    const state = this.getState();
+    return state.enabled && state.token.length > 0;
+  }
+
+  pendingStatusIds(): string[] {
+    return [...this.getState().pendingStatusTrackIds];
+  }
+
+  pendingOfflineIds(): string[] {
+    return [...this.getState().pendingOfflineDownloadIds];
+  }
+
+  /**
+   * Cloud ids the poller should watch: persisted pending status ids plus the cloud
+   * ids of any local tracks still waiting for an explicit offline download, so a
+   * crash between clearing the status set and finishing the device copy cannot
+   * orphan the work.
+   */
+  pollingStatusIds(): string[] {
+    const state = this.getState();
+    const ids = new Set(state.pendingStatusTrackIds);
+    if (state.pendingOfflineDownloadIds.length > 0) {
+      const library = this.deps.libraryService.getLibrary();
+      for (const localId of state.pendingOfflineDownloadIds) {
+        const cloudId = library.tracks[localId]?.cloud?.trackId;
+        if (cloudId) ids.add(cloudId);
+      }
+    }
+    return [...ids];
+  }
+
+  /**
+   * Seed poller/UI state from a persisted pending-offline set at startup:
+   * - local tracks whose file is already present or that vanished are pruned;
+   * - remaining tracks are re-added to pending status ids so the poller resumes;
+   * - their in-memory offline state is restored to `queued` so rows show work.
+   */
+  async resumePendingWork(): Promise<void> {
+    const before = this.getState();
+    if (before.pendingOfflineDownloadIds.length === 0) return;
+    const library = this.deps.libraryService.getLibrary();
+    const addStatus: string[] = [];
+    const removeOffline: string[] = [];
+    let offlineChanged = false;
+    for (const localId of before.pendingOfflineDownloadIds) {
+      const track = library.tracks[localId];
+      if (!track?.cloud?.trackId || (await this.hasLocalFile(track))) {
+        removeOffline.push(localId);
+        if (this.offlineDownloads[localId]) {
+          delete this.offlineDownloads[localId];
+          offlineChanged = true;
+        }
+        continue;
+      }
+      addStatus.push(track.cloud.trackId);
+      if (!this.offlineDownloads[localId]) {
+        this.offlineDownloads[localId] = { phase: 'queued', progress: null };
+        offlineChanged = true;
+      }
+    }
+    if (addStatus.length > 0 || removeOffline.length > 0) {
+      await this.updatePending(
+        addStatus.length > 0 ? { status: addStatus } : undefined,
+        removeOffline.length > 0 ? { offline: removeOffline } : undefined
+      );
+    }
+    const after = this.getState();
+    const arraysEqual = (a: string[], b: string[]): boolean =>
+      a.length === b.length && a.every((value, index) => value === b[index]);
+    const pendingChanged =
+      !arraysEqual(before.pendingStatusTrackIds, after.pendingStatusTrackIds) ||
+      !arraysEqual(before.pendingOfflineDownloadIds, after.pendingOfflineDownloadIds);
+    if (offlineChanged || pendingChanged) this.emitState();
+  }
+
+  /**
+   * Persist a 401 from status polling as the visible connection error and notify
+   * the renderer. Only a later successful poll (or reconnect) clears this error,
+   * so unrelated sync failures are left untouched.
+   */
+  async recordPollingAuthError(message: string): Promise<void> {
+    const trimmed = typeof message === 'string' ? message.trim().slice(0, 600) : '';
+    const text = trimmed.length > 0 ? trimmed : 'The cloud archive rejected the API token. Reconnect your cloud archive.';
+    this.pollingAuthError = text;
+    const current = this.getState();
+    if (current.lastError === text) return;
+    await this.deps.store.save({ ...current, lastError: text });
+    this.emitState();
+  }
+
+  async clearPollingAuthError(): Promise<void> {
+    if (this.pollingAuthError === null) return;
+    const previous = this.pollingAuthError;
+    this.pollingAuthError = null;
+    const current = this.getState();
+    if (current.lastError !== previous) return;
+    await this.deps.store.save({ ...current, lastError: '' });
+    this.emitState();
+  }
+
+  async fetchTrackStatuses(ids: string[]): Promise<CloudTrackStatus[]> {
+    const state = this.getState();
+    if (!state.enabled || !state.token) throw new CloudServiceError('Connect your cloud archive first.');
+    if (ids.length === 0) return [];
+    return this.client(state).fetchTrackStatuses(ids);
+  }
+
+  private async updatePending(
+    add: { status?: string[]; offline?: string[] } = {},
+    remove: { status?: string[]; offline?: string[] } = {}
+  ): Promise<void> {
+    const current = this.getState();
+    const nextStatus = new Set(current.pendingStatusTrackIds);
+    for (const id of remove.status ?? []) nextStatus.delete(id);
+    for (const id of add.status ?? []) if (id) nextStatus.add(id);
+    const nextOffline = new Set(current.pendingOfflineDownloadIds);
+    for (const id of remove.offline ?? []) nextOffline.delete(id);
+    for (const id of add.offline ?? []) if (id) nextOffline.add(id);
+    const pendingStatusTrackIds = [...nextStatus].slice(0, MAX_PENDING_CLOUD_IDS);
+    const pendingOfflineDownloadIds = [...nextOffline].slice(0, MAX_PENDING_CLOUD_IDS);
+    const statusUnchanged =
+      pendingStatusTrackIds.length === current.pendingStatusTrackIds.length &&
+      pendingStatusTrackIds.every((id, index) => id === current.pendingStatusTrackIds[index]);
+    const offlineUnchanged =
+      pendingOfflineDownloadIds.length === current.pendingOfflineDownloadIds.length &&
+      pendingOfflineDownloadIds.every((id, index) => id === current.pendingOfflineDownloadIds[index]);
+    if (statusUnchanged && offlineUnchanged) return;
+    await this.deps.store.save({ ...current, pendingStatusTrackIds, pendingOfflineDownloadIds });
+  }
+
+  async applyStatusResults(statuses: CloudTrackStatus[]): Promise<CloudStatusApplyResult> {
+    const foundStatuses = new Map<string, CloudTrackStatus>();
+    const missingCloudIds: string[] = [];
+    const missingSeen = new Set<string>();
+    for (const status of statuses) {
+      if (!status.id) continue;
+      if (status.found !== true) {
+        if (!missingSeen.has(status.id)) {
+          missingSeen.add(status.id);
+          missingCloudIds.push(status.id);
+        }
+        continue;
+      }
+      foundStatuses.set(status.id, status);
+    }
+    const availableCloudIds: string[] = [];
+    const terminalCloudIds: string[] = [];
+    for (const [id, status] of foundStatuses) {
+      const available = status.audioAvailable === true || status.audioStatus === 'available';
+      if (available) availableCloudIds.push(id);
+      else if (TERMINAL_AUDIO_STATUSES.has(status.audioStatus)) terminalCloudIds.push(id);
+    }
+    const updatedTrackIds: string[] = [];
+    if (foundStatuses.size > 0) {
+      await this.deps.libraryService.mutateLibrary((library) => {
+        let nextTracks: Record<string, Track> | null = null;
+        for (const track of Object.values(library.tracks)) {
+          const existing = track.cloud;
+          if (!existing?.trackId) continue;
+          const status = foundStatuses.get(existing.trackId);
+          if (!status) continue;
+          const available = status.audioAvailable === true || status.audioStatus === 'available';
+          const streamPath = available
+            ? safeCloudStreamPath(status) ?? `/v1/tracks/${encodeURIComponent(existing.trackId)}/audio`
+            : null;
+          const nextCloud: CloudTrackLink = {
+            ...existing,
+            audioStatus: status.audioStatus,
+            audioAvailable: available,
+            streamPath,
+            sha256: status.audioSha256,
+            sizeBytes: status.audioSizeBytes,
+            downloadedAt: status.audioDownloadedAt,
+            contentType: status.audioContentType,
+            updatedAt: Math.max(existing.updatedAt, status.updatedAt)
+          };
+          if (
+            nextCloud.audioStatus === existing.audioStatus &&
+            nextCloud.audioAvailable === existing.audioAvailable &&
+            nextCloud.streamPath === existing.streamPath &&
+            nextCloud.sha256 === existing.sha256 &&
+            nextCloud.sizeBytes === existing.sizeBytes &&
+            nextCloud.downloadedAt === existing.downloadedAt &&
+            nextCloud.contentType === existing.contentType &&
+            nextCloud.updatedAt === existing.updatedAt
+          ) {
+            continue;
+          }
+          if (!nextTracks) nextTracks = { ...library.tracks };
+          nextTracks[track.id] = { ...track, cloud: nextCloud };
+          updatedTrackIds.push(track.id);
+        }
+        return nextTracks ? { ...library, tracks: nextTracks } : library;
+      });
+    }
+
+    const library = this.deps.libraryService.getLibrary();
+    const state = this.getState();
+    const pendingStatus = new Set(state.pendingStatusTrackIds);
+    const pendingOfflineSet = new Set(state.pendingOfflineDownloadIds);
+    const offlineCandidates = new Set<string>([
+      ...state.pendingOfflineDownloadIds,
+      ...Object.keys(this.offlineDownloads)
+    ]);
+    // A pending cloud id the archive no longer knows about is terminal for cleanup.
+    const missingTerminalIds: string[] = [];
+    if (missingCloudIds.length > 0) {
+      const offlineLinked = new Set<string>();
+      for (const localId of offlineCandidates) {
+        const cloudId = library.tracks[localId]?.cloud?.trackId;
+        if (cloudId) offlineLinked.add(cloudId);
+      }
+      for (const cloudId of missingCloudIds) {
+        if (pendingStatus.has(cloudId) || offlineLinked.has(cloudId)) {
+          terminalCloudIds.push(cloudId);
+          missingTerminalIds.push(cloudId);
+        }
+      }
+    }
+    if (missingTerminalIds.length > 0) {
+      // Clear any optimistic queued/available link state so the row shows the failure
+      // instead of a stale "Queued in Cloud archive" (the poller has stopped).
+      const missingTerminalSet = new Set(missingTerminalIds);
+      await this.deps.libraryService.mutateLibrary((currentLibrary) => {
+        let nextTracks: Record<string, Track> | null = null;
+        for (const track of Object.values(currentLibrary.tracks)) {
+          const existing = track.cloud;
+          if (!existing?.trackId || !missingTerminalSet.has(existing.trackId)) continue;
+          if (existing.audioStatus === 'failed' && existing.audioAvailable === false && existing.streamPath === null) {
+            continue;
+          }
+          if (!nextTracks) nextTracks = { ...currentLibrary.tracks };
+          nextTracks[track.id] = {
+            ...track,
+            cloud: { ...existing, audioStatus: 'failed', audioAvailable: false, streamPath: null }
+          };
+          updatedTrackIds.push(track.id);
+        }
+        return nextTracks ? { ...currentLibrary, tracks: nextTracks } : currentLibrary;
+      });
+    }
+    const terminalSet = new Set(terminalCloudIds);
+    const removeStatus: string[] = [];
+    for (const id of availableCloudIds) if (pendingStatus.has(id)) removeStatus.push(id);
+    for (const id of terminalCloudIds) if (pendingStatus.has(id)) removeStatus.push(id);
+    const removeOffline: string[] = [];
+    let offlineChanged = false;
+    for (const localId of offlineCandidates) {
+      const cloudId = library.tracks[localId]?.cloud?.trackId;
+      if (!cloudId || !terminalSet.has(cloudId)) continue;
+      if (pendingOfflineSet.has(localId)) removeOffline.push(localId);
+      if (this.offlineDownloads[localId]?.phase !== 'failed') {
+        this.offlineDownloads[localId] = { phase: 'failed', progress: null };
+        offlineChanged = true;
+      }
+    }
+    let pendingChanged = false;
+    if (removeStatus.length > 0 || removeOffline.length > 0) {
+      await this.updatePending(undefined, {
+        ...(removeStatus.length > 0 ? { status: removeStatus } : {}),
+        ...(removeOffline.length > 0 ? { offline: removeOffline } : {})
+      });
+      pendingChanged = true;
+    }
+    if (offlineChanged || pendingChanged || updatedTrackIds.length > 0) this.emitState();
+    return { availableCloudIds, terminalCloudIds, updatedTrackIds };
+  }
+
+  async autoDownloadPendingOffline(availableCloudIds: string[]): Promise<void> {
+    if (availableCloudIds.length === 0) return;
+    const available = new Set(availableCloudIds);
+    for (const trackId of this.pendingOfflineIds()) {
+      const track = this.deps.libraryService.getLibrary().tracks[trackId];
+      const cloudId = track?.cloud?.trackId;
+      if (!cloudId || !available.has(cloudId)) continue;
+      this.offlineDownloads[trackId] = { phase: 'downloading', progress: null };
+      this.emitState();
+      try {
+        await this.downloadTrack(trackId);
+        delete this.offlineDownloads[trackId];
+        await this.updatePending(undefined, { offline: [trackId] });
+      } catch {
+        this.offlineDownloads[trackId] = { phase: 'failed', progress: null };
+        await this.updatePending(undefined, { offline: [trackId] });
+      }
+      this.emitState();
+    }
   }
 
   /** Stop an in-progress sync. Returns false when no sync is running. */
@@ -172,6 +494,8 @@ export class CloudService {
     const client = new CloudClient(baseUrl, token, this.fetchImpl);
     const stats = await client.getStats();
     const baseChanged = current.baseUrl !== baseUrl;
+    if (baseChanged) this.offlineDownloads = {};
+    this.pollingAuthError = null;
     const next: CloudState = {
       ...current,
       enabled: true,
@@ -179,20 +503,12 @@ export class CloudService {
       token,
       stats,
       lastError: '',
-      useForDownloads: input.useForDownloads ?? current.useForDownloads,
       lastSyncAt: baseChanged ? null : current.lastSyncAt,
-      lastSummary: baseChanged ? '' : current.lastSummary
+      lastSummary: baseChanged ? '' : current.lastSummary,
+      pendingStatusTrackIds: baseChanged ? [] : current.pendingStatusTrackIds,
+      pendingOfflineDownloadIds: baseChanged ? [] : current.pendingOfflineDownloadIds
     };
     await this.deps.store.save(next);
-    this.emitState();
-    return this.status();
-  }
-
-  async setUseForDownloads(value: boolean): Promise<CloudStatus> {
-    if (typeof value !== 'boolean') throw new CloudServiceError('Invalid setting value.');
-    const current = this.getState();
-    if (current.useForDownloads === value) return this.status();
-    await this.deps.store.save({ ...current, useForDownloads: value });
     this.emitState();
     return this.status();
   }
@@ -252,9 +568,10 @@ export class CloudService {
     const current = this.getState();
     await this.deps.store.save({
       ...defaultCloudState(),
-      baseUrl: current.baseUrl,
-      useForDownloads: current.useForDownloads
+      baseUrl: current.baseUrl
     });
+    this.offlineDownloads = {};
+    this.pollingAuthError = null;
     this.progress = idleCloudProgress();
     this.emitState();
     return this.status();
@@ -396,7 +713,7 @@ export class CloudService {
 
   async openCloudAudio(
     track: Track,
-    options: { range?: string | null; method?: 'GET' | 'HEAD' } = {}
+    options: { range?: string | null; method?: 'GET' | 'HEAD'; signal?: AbortSignal | null } = {}
   ): Promise<Response | null> {
     const state = this.getState();
     if (!state.enabled || !state.token) return null;
@@ -409,11 +726,21 @@ export class CloudService {
   }
 
   async downloadTrack(trackId: string): Promise<CloudDownloadResult> {
-    const state = this.getState();
-    if (!state.enabled || !state.token) throw new CloudServiceError('Connect your cloud archive first.');
-    const track = this.deps.libraryService.getLibrary().tracks[trackId];
-    if (!track) throw new CloudServiceError('That track is no longer in your library.');
-    return this.downloadCloudAudioForTrack(track, state);
+    const existing = this.downloadInFlight.get(trackId);
+    if (existing) return existing;
+    const operation = (async () => {
+      const state = this.getState();
+      if (!state.enabled || !state.token) throw new CloudServiceError('Connect your cloud archive first.');
+      const track = this.deps.libraryService.getLibrary().tracks[trackId];
+      if (!track) throw new CloudServiceError('That track is no longer in your library.');
+      return await this.downloadCloudAudioForTrack(track, state);
+    })();
+    this.downloadInFlight.set(trackId, operation);
+    try {
+      return await operation;
+    } finally {
+      if (this.downloadInFlight.get(trackId) === operation) this.downloadInFlight.delete(trackId);
+    }
   }
 
   private mergeDownloadedTrack(existing: Track, destination: string, analyzed: Track, now: number): Track {
@@ -531,6 +858,107 @@ export class CloudService {
     }
   }
 
+  private async markQueuedAndPending(
+    result: CloudDownloadRequestResult,
+    targets: string[] = []
+  ): Promise<CloudDownloadRequestResult> {
+    const resultIds = Array.isArray(result.trackIds)
+      ? result.trackIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
+      : [];
+    const resultIdSet = new Set(resultIds);
+    const targetSet = new Set(targets);
+    const pendingAdd: string[] = [];
+    const pendingSeen = new Set<string>();
+    for (const id of resultIds) {
+      if (pendingSeen.has(id)) continue;
+      pendingSeen.add(id);
+      pendingAdd.push(id);
+    }
+    await this.deps.libraryService.mutateLibrary((library) => {
+      let nextTracks: Record<string, Track> | null = null;
+      for (const track of Object.values(library.tracks)) {
+        const existing = track.cloud;
+        if (!existing?.trackId) continue;
+        if (!resultIdSet.has(existing.trackId) && !targetSet.has(track.id)) continue;
+        if (!pendingSeen.has(existing.trackId)) {
+          pendingSeen.add(existing.trackId);
+          pendingAdd.push(existing.trackId);
+        }
+        if (existing.audioAvailable === true || existing.audioStatus === 'available') continue;
+        if (existing.audioStatus === 'queued' && existing.audioAvailable === false && existing.streamPath === null) {
+          continue;
+        }
+        if (!nextTracks) nextTracks = { ...library.tracks };
+        nextTracks[track.id] = {
+          ...track,
+          cloud: { ...existing, audioStatus: 'queued', audioAvailable: false, streamPath: null }
+        };
+      }
+      return nextTracks ? { ...library, tracks: nextTracks } : library;
+    });
+    await this.updatePending({ status: pendingAdd });
+    this.emitState();
+    return result;
+  }
+
+  private async hasLocalFile(track: Track): Promise<boolean> {
+    if (!track.path) return false;
+    try {
+      const stat = await fs.stat(track.path);
+      return stat.isFile() && stat.size > 0;
+    } catch {
+      return false;
+    }
+  }
+
+  async requestOfflineDownload(trackId: string): Promise<CloudOfflineDownloadResult> {
+    const existing = this.offlineRequestInFlight.get(trackId);
+    if (existing) return existing;
+    const operation = this.requestOfflineDownloadInternal(trackId);
+    this.offlineRequestInFlight.set(trackId, operation);
+    try {
+      return await operation;
+    } finally {
+      if (this.offlineRequestInFlight.get(trackId) === operation) this.offlineRequestInFlight.delete(trackId);
+    }
+  }
+
+  private async requestOfflineDownloadInternal(trackId: string): Promise<CloudOfflineDownloadResult> {
+    const track = this.deps.libraryService.getLibrary().tracks[trackId];
+    if (!track) throw new CloudServiceError('That track is no longer in your library.');
+    if (await this.hasLocalFile(track)) return { status: 'already', track };
+    const state = this.getState();
+    const cloudReady =
+      state.enabled &&
+      state.token.length > 0 &&
+      Boolean(track.cloud?.trackId) &&
+      (track.cloud!.audioAvailable || track.cloud!.audioStatus === 'available');
+    if (cloudReady) {
+      this.offlineDownloads[trackId] = { phase: 'downloading', progress: null };
+      await this.updatePending({ offline: [trackId] });
+      this.emitState();
+      try {
+        const downloaded = await this.downloadTrack(trackId);
+        delete this.offlineDownloads[trackId];
+        await this.updatePending(undefined, { offline: [trackId] });
+        this.emitState();
+        return { status: 'downloaded', track: downloaded.track };
+      } catch (error) {
+        this.offlineDownloads[trackId] = { phase: 'failed', progress: null };
+        await this.updatePending(undefined, { offline: [trackId] });
+        this.emitState();
+        throw error instanceof CloudServiceError
+          ? error
+          : new CloudServiceError(error instanceof Error ? error.message : 'Cloud audio download failed.');
+      }
+    }
+    await this.requestTrack(trackId);
+    this.offlineDownloads[trackId] = { phase: 'queued', progress: null };
+    await this.updatePending({ offline: [trackId] });
+    this.emitState();
+    return { status: 'queued' };
+  }
+
   async requestTrack(trackId: string): Promise<CloudDownloadRequestResult> {
     const track = this.deps.libraryService.getLibrary().tracks[trackId];
     if (!track) throw new CloudServiceError('That track is no longer in your library.');
@@ -551,7 +979,8 @@ export class CloudService {
     if (track.cloud?.artistId) body.artistId = track.cloud.artistId;
     if (track.cloud?.albumId) body.albumId = track.cloud.albumId;
     if (track.cloud?.trackId) body.trackId = track.cloud.trackId;
-    return this.submitRequest(body);
+    const result = await this.submitRequest(body);
+    return this.markQueuedAndPending(result, [trackId]);
   }
 
   async requestAlbum(albumId: string): Promise<CloudDownloadRequestResult> {
@@ -561,13 +990,14 @@ export class CloudService {
     const linked = album.trackIds
       .map((id) => library.tracks[id])
       .find((track) => Boolean(track?.cloud?.albumId))?.cloud;
-    return this.submitRequest({
+    const result = await this.submitRequest({
       kind: 'album',
       artist: album.artist,
       album: album.title,
       ...(linked?.artistId ? { artistId: linked.artistId } : {}),
       ...(linked?.albumId ? { albumId: linked.albumId } : {})
     });
+    return this.markQueuedAndPending(result, album.trackIds);
   }
 
   async requestArtist(artistId: string): Promise<CloudDownloadRequestResult> {
@@ -577,10 +1007,11 @@ export class CloudService {
     const linked = artist.trackIds
       .map((id) => library.tracks[id])
       .find((track) => Boolean(track?.cloud?.artistId))?.cloud;
-    return this.submitRequest({
+    const result = await this.submitRequest({
       kind: 'artist',
       artist: artist.name,
       ...(linked?.artistId ? { artistId: linked.artistId } : {})
     });
+    return this.markQueuedAndPending(result, artist.trackIds);
   }
 }

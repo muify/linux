@@ -24,6 +24,9 @@ import { LibraryService } from './library';
 import { PlaylistService } from './playlists';
 import { UpdateManager } from './updates';
 import { CloudService } from './cloud-service';
+import { CloudPoller } from './cloud-poller';
+import { StreamCache, STREAM_CACHE_DEFAULT_MAX_BYTES } from './stream-cache';
+import { handleCloudAudioRequest } from './cloud-audio-proxy';
 import { TelegramService } from './telegram-service';
 import { ImportService } from './import-service';
 import { HistoryService } from './history-service';
@@ -114,7 +117,6 @@ const CHANNELS = {
   updateProgress: 'updates:progress',
   mediaKey: 'media:key',
   cloudConfigure: 'cloud:configure',
-  cloudSetUseForDownloads: 'cloud:set-use-for-downloads',
   cloudSetIncludeUnavailableTracks: 'cloud:set-include-unavailable-tracks',
   cloudDisconnect: 'cloud:disconnect',
   cloudSync: 'cloud:sync',
@@ -123,6 +125,8 @@ const CHANNELS = {
   cloudRequestTrack: 'cloud:request-track',
   cloudRequestAlbum: 'cloud:request-album',
   cloudRequestArtist: 'cloud:request-artist',
+  cloudStreamCacheStatus: 'cloud:stream-cache-status',
+  cloudClearStreamCache: 'cloud:stream-cache-clear',
   cloudState: 'cloud:state',
   telegramConnect: 'telegram:connect',
   telegramSetServerUrl: 'telegram:set-server-url',
@@ -213,6 +217,8 @@ let libraryService: LibraryService;
 let playlistService: PlaylistService;
 let updateManager: UpdateManager;
 let cloudService: CloudService;
+let cloudPoller: CloudPoller | null = null;
+let cloudForeground = false;
 let telegramService: TelegramService;
 let importService: ImportService;
 let historyStore: JsonStore<HistoryState>;
@@ -227,6 +233,7 @@ let archiveClient: InternetArchiveClient;
 let catalogClient: OpenCatalogClient;
 let lyricsService: LyricsService;
 let coversDir = '';
+let streamCacheReady: Promise<StreamCache | null> = Promise.resolve(null);
 let quittingAfterFlush = false;
 let startupSyncScheduled = false;
 let cloudSyncTimer: NodeJS.Timeout | null = null;
@@ -447,24 +454,14 @@ async function serveRemoteCover(request: Request, coverId: string, coverPath: st
 
 async function proxyCloudAudio(request: Request, track: Track): Promise<Response> {
   try {
-    const method = request.method === 'HEAD' ? 'HEAD' : 'GET';
-    const range = request.headers.get('range');
-    const upstream = await cloudService.openCloudAudio(track, { method, range });
-    if (!upstream) return notFound();
-    if (upstream.status !== 200 && upstream.status !== 206) return notFound();
-    const headers = mediaCorsHeaders();
-    for (const name of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'last-modified', 'etag']) {
-      const value = upstream.headers.get(name);
-      if (value) headers.set(name, value);
-    }
-    if (!headers.has('content-type')) headers.set('content-type', mimeForAudioPath(track.path || '.mp3'));
-    headers.set('cache-control', 'no-store');
-    if (!headers.has('accept-ranges')) headers.set('accept-ranges', 'bytes');
-    if (method === 'HEAD' || !upstream.body) {
-      return new Response(null, { status: upstream.status, headers });
-    }
-    return new Response(upstream.body, { status: upstream.status, headers });
-  } catch {
+    const cache = await streamCacheReady.catch(() => null);
+    return await handleCloudAudioRequest(request, track, {
+      openCloudAudio: (target, options) => cloudService.openCloudAudio(target, options),
+      cache,
+      log: (message) => log(message)
+    });
+  } catch (error) {
+    logError('cloud audio proxy failed:', error instanceof Error ? error.message : error);
     return notFound();
   }
 }
@@ -566,6 +563,21 @@ function windowBoundsForDisplay(): { width: number; height: number } {
   }
 }
 
+function cloudAppForeground(): boolean {
+  return BrowserWindow.getAllWindows().some((win) => !win.isDestroyed() && win.isVisible() && !win.isMinimized());
+}
+
+function syncCloudForeground(): void {
+  const foreground = cloudAppForeground();
+  if (foreground === cloudForeground) return;
+  cloudForeground = foreground;
+  if (foreground) {
+    cloudPoller?.update({ immediate: true, resetSchedule: true });
+  } else {
+    cloudPoller?.stop();
+  }
+}
+
 function createWindow(): void {
   const bounds = windowBoundsForDisplay();
   const rendererIndex = path.join(__dirname, '..', 'renderer', 'index.html');
@@ -604,6 +616,11 @@ function createWindow(): void {
     if (!win.isDestroyed()) win.show();
   });
 
+  win.on('show', syncCloudForeground);
+  win.on('hide', syncCloudForeground);
+  win.on('minimize', syncCloudForeground);
+  win.on('restore', syncCloudForeground);
+
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (isAllowedExternalUrl(url)) void shell.openExternal(url).catch(logError);
     return { action: 'deny' };
@@ -633,7 +650,9 @@ function createWindow(): void {
   });
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = null;
+    syncCloudForeground();
   });
+  syncCloudForeground();
   void win.loadFile(rendererIndex).catch(logError);
 }
 
@@ -1049,19 +1068,12 @@ function registerIpc(): void {
     if (input.token !== undefined && input.token !== null && typeof input.token !== 'string') {
       throw new ValidationError('API token must be a string.');
     }
-    if (input.useForDownloads !== undefined && typeof input.useForDownloads !== 'boolean') {
-      throw new ValidationError('The download switch must be true or false.');
-    }
-    return await cloudService.configure({
+    const status = await cloudService.configure({
       baseUrl: input.baseUrl,
-      token: typeof input.token === 'string' ? input.token : undefined,
-      useForDownloads: typeof input.useForDownloads === 'boolean' ? input.useForDownloads : undefined
+      token: typeof input.token === 'string' ? input.token : undefined
     });
-  });
-
-  ipcMain.handle(CHANNELS.cloudSetUseForDownloads, async (_event, rawValue: unknown) => {
-    if (typeof rawValue !== 'boolean') throw new ValidationError('The download switch must be true or false.');
-    return await cloudService.setUseForDownloads(rawValue);
+    cloudPoller?.update({ resetSchedule: true });
+    return status;
   });
 
   ipcMain.handle(CHANNELS.cloudSetIncludeUnavailableTracks, async (_event, rawValue: unknown) => {
@@ -1070,7 +1082,9 @@ function registerIpc(): void {
   });
 
   ipcMain.handle(CHANNELS.cloudDisconnect, async () => {
-    return await cloudService.disconnect();
+    const status = await cloudService.disconnect();
+    cloudPoller?.stop();
+    return status;
   });
 
   ipcMain.handle(CHANNELS.cloudSync, async () => {
@@ -1083,21 +1097,15 @@ function registerIpc(): void {
 
   ipcMain.handle(CHANNELS.cloudDownloadTrack, async (_event, rawTrackId: unknown) => {
     if (!isValidTrackId(rawTrackId)) throw new ValidationError('Invalid track id.');
-    return await cloudService.downloadTrack(rawTrackId);
+    const result = await cloudService.requestOfflineDownload(rawTrackId);
+    cloudPoller?.update({ resetSchedule: true });
+    return result;
   });
 
   ipcMain.handle(CHANNELS.cloudRequestTrack, async (_event, rawTrackId: unknown) => {
     if (!isValidTrackId(rawTrackId)) throw new ValidationError('Invalid track id.');
     const result = await cloudService.requestTrack(rawTrackId);
-    if (result.queued > 0 || result.alreadyQueued > 0) {
-      downloadService?.markCloudQueued(
-        rawTrackId,
-        result.alreadyQueued > 0 ? 'Already queued in Cloud archive' : 'Queued in Cloud archive'
-      );
-    } else if (result.alreadyAvailable > 0) {
-      downloadService?.markCloudQueued(rawTrackId, 'Available in Cloud archive — syncing');
-      void cloudService.syncNow().catch((error) => logError('cloud sync after request failed:', error));
-    }
+    cloudPoller?.update({ resetSchedule: true });
     return result;
   });
 
@@ -1106,9 +1114,7 @@ function registerIpc(): void {
       throw new ValidationError('Invalid album id.');
     }
     const result = await cloudService.requestAlbum(rawAlbumId);
-    if (result.queued > 0 || result.alreadyQueued > 0) {
-      downloadService?.markCloudQueuedForProviderTracks(result.trackIds ?? []);
-    }
+    cloudPoller?.update({ resetSchedule: true });
     return result;
   });
 
@@ -1117,10 +1123,26 @@ function registerIpc(): void {
       throw new ValidationError('Invalid artist id.');
     }
     const result = await cloudService.requestArtist(rawArtistId);
-    if (result.queued > 0 || result.alreadyQueued > 0) {
-      downloadService?.markCloudQueuedForProviderTracks(result.trackIds ?? []);
-    }
+    cloudPoller?.update({ resetSchedule: true });
     return result;
+  });
+
+  ipcMain.handle(CHANNELS.cloudStreamCacheStatus, async () => {
+    const cache = await streamCacheReady.catch(() => null);
+    if (!cache) return { bytes: 0, maxBytes: STREAM_CACHE_DEFAULT_MAX_BYTES, entries: 0 };
+    try {
+      return await cache.status();
+    } catch (error) {
+      logError('stream cache status failed:', error instanceof Error ? error.message : error);
+      return { bytes: 0, maxBytes: STREAM_CACHE_DEFAULT_MAX_BYTES, entries: 0 };
+    }
+  });
+
+  ipcMain.handle(CHANNELS.cloudClearStreamCache, async () => {
+    const cache = await streamCacheReady.catch(() => null);
+    if (!cache) return false;
+    await cache.clear();
+    return true;
   });
 
   ipcMain.handle(CHANNELS.telegramConnect, async (_event, rawToken: unknown) => {
@@ -1600,6 +1622,14 @@ async function initServices(): Promise<void> {
   const covers = path.join(userData, 'covers');
   await fs.mkdir(covers, { recursive: true, mode: 0o700 });
   coversDir = covers;
+  const streamCache = new StreamCache({ dir: path.join(userData, 'stream-cache') });
+  streamCacheReady = streamCache.init().then(
+    () => streamCache,
+    (error) => {
+      logError('stream cache init failed:', error instanceof Error ? error.message : error);
+      return null;
+    }
+  );
 
   libraryStore = new JsonStore<LibraryData>(path.join(userData, 'library.json'), emptyLibrary, (raw) => {
     // loadLibraryData always returns an object; treat structurally invalid data as corrupt.
@@ -1716,6 +1746,16 @@ async function initServices(): Promise<void> {
     userDataDir: userData,
     onState: (status: CloudStatus) => sendToRenderer(CHANNELS.cloudState, status)
   });
+  cloudPoller = new CloudPoller({
+    fetchStatuses: (ids) => cloudService.fetchTrackStatuses(ids),
+    applyStatuses: (statuses) => cloudService.applyStatusResults(statuses),
+    autoDownload: (ids) => cloudService.autoDownloadPendingOffline(ids),
+    pendingStatusIds: () => (cloudService.isCloudConfigured() ? cloudService.pollingStatusIds() : []),
+    isForeground: () => cloudAppForeground(),
+    onUnauthorized: (message) => cloudService.recordPollingAuthError(message),
+    onPollSuccess: () => cloudService.clearPollingAuthError(),
+    log: (message) => log(message)
+  });
   telegramService = new TelegramService({
     store: telegramStore,
     libraryService,
@@ -1734,7 +1774,6 @@ async function initServices(): Promise<void> {
     libraryService,
     playlistService,
     historyService,
-    cloudService,
     archiveClient,
     userDataDir: userData,
     includeRestrictedLicenses: () => settingsStore.get().includeRestrictedLicenses,
@@ -1775,6 +1814,12 @@ async function initServices(): Promise<void> {
       logError('cloud placeholder cleanup failed:', error instanceof Error ? error.message : error);
     }
   }
+  try {
+    await cloudService.resumePendingWork();
+  } catch (error) {
+    logError('cloud pending restore failed:', error instanceof Error ? error.message : error);
+  }
+  cloudPoller?.update({ resetSchedule: true });
   await historyService.syncSystemPlaylists().catch((error) => logError('system playlist sync failed', error));
   configureFeatureWatchers();
   log(`data directory: ${userData}`);
@@ -1834,6 +1879,7 @@ if (!gotSingleInstanceLock) {
   });
 
   app.on('before-quit', (event) => {
+    cloudPoller?.stop();
     if (quittingAfterFlush || !libraryStore) return;
     event.preventDefault();
     quittingAfterFlush = true;
@@ -1856,6 +1902,7 @@ if (!gotSingleInstanceLock) {
 
   app.on('will-quit', () => {
     globalShortcut.unregisterAll();
+    cloudPoller?.stop();
     if (cloudSyncTimer) clearInterval(cloudSyncTimer);
     if (telegramSyncTimer) clearInterval(telegramSyncTimer);
     if (folderWatchTimer) clearTimeout(folderWatchTimer);

@@ -4,10 +4,37 @@ import { computeNext, computePrevious, snapshotOf, upcomingEntries } from '../..
 import type { PersistedPlaybackState, QueueEntry, Track } from '../../../shared/types';
 import { useLibrary } from './library';
 import { useToast } from './toast';
-import { createInitialPlayerState, reducePlayer } from './player-logic';
-import type { PlayerAction, PlayerState, RecentInput } from './player-logic';
+import {
+  createInitialPlayerState,
+  planNextPreload,
+  planPlaybackTrack,
+  playbackEngineKind,
+  reducePlayer,
+  shouldStopInactiveEngine
+} from './player-logic';
+import type {
+  NextPreloadSelection,
+  PlaybackEngineKind,
+  PlayerAction,
+  PlayerState,
+  RecentInput
+} from './player-logic';
 import { SeamlessAudioEngine } from './seamless-engine';
-import type { SeamlessEngineCallbacks } from './seamless-engine';
+import { StreamingAudioEngine } from './streaming-engine';
+import type { StreamingEngineCallbacks } from './streaming-engine';
+
+type PlaybackEngine = SeamlessAudioEngine | StreamingAudioEngine;
+
+function applyNextPreload(
+  selection: NextPreloadSelection,
+  stream: StreamingAudioEngine,
+  seamless: SeamlessAudioEngine
+): void {
+  if (selection.streamNext) stream.setNext(selection.streamNext.entry, selection.streamNext.track);
+  else stream.setNext(null);
+  if (selection.seamlessNext) seamless.setNext(selection.seamlessNext.entry, selection.seamlessNext.track);
+  else seamless.setNext(null);
+}
 
 export interface PlayContextOptions {
   startIndex?: number;
@@ -81,28 +108,49 @@ export function PlayerProvider({ initial, children }: { initial: PersistedPlayba
   const currentUid = currentEntry?.uid ?? null;
   const currentTrackId = currentTrack?.id ?? null;
 
-  const engineRef = useRef<SeamlessAudioEngine | null>(null);
-  const engineCallbacksRef = useRef<SeamlessEngineCallbacks>({
+  const seamlessEngineRef = useRef<SeamlessAudioEngine | null>(null);
+  const streamEngineRef = useRef<StreamingAudioEngine | null>(null);
+  const engineCallbacksRef = useRef<StreamingEngineCallbacks>({
     onPosition: () => undefined,
     onDuration: () => undefined,
     onStarted: () => undefined,
     onBoundary: () => undefined,
     onEnded: () => undefined,
-    onPlaybackError: () => undefined
+    onPlaybackError: () => undefined,
+    onBufferingChange: () => undefined
   });
-  const getEngine = useCallback((): SeamlessAudioEngine => {
-    if (!engineRef.current) {
-      engineRef.current = new SeamlessAudioEngine({
-        onPosition: (positionMs, durationMs) => engineCallbacksRef.current.onPosition(positionMs, durationMs),
-        onDuration: (durationMs) => engineCallbacksRef.current.onDuration(durationMs),
-        onStarted: (entry) => engineCallbacksRef.current.onStarted(entry),
-        onBoundary: (from, to) => engineCallbacksRef.current.onBoundary(from, to),
-        onEnded: () => engineCallbacksRef.current.onEnded(),
-        onPlaybackError: (entry, track, message) => engineCallbacksRef.current.onPlaybackError(entry, track, message)
-      });
-    }
-    return engineRef.current;
+  const sharedEngineCallbacks = useCallback((): StreamingEngineCallbacks => {
+    return {
+      onPosition: (positionMs, durationMs) => engineCallbacksRef.current.onPosition(positionMs, durationMs),
+      onDuration: (durationMs) => engineCallbacksRef.current.onDuration(durationMs),
+      onStarted: (entry) => engineCallbacksRef.current.onStarted(entry),
+      onBoundary: (from, to) => engineCallbacksRef.current.onBoundary(from, to),
+      onEnded: () => engineCallbacksRef.current.onEnded(),
+      onPlaybackError: (entry, track, message) =>
+        engineCallbacksRef.current.onPlaybackError(entry, track, message),
+      onBufferingChange: (buffering) => engineCallbacksRef.current.onBufferingChange?.(buffering)
+    };
   }, []);
+  const getSeamlessEngine = useCallback((): SeamlessAudioEngine => {
+    if (!seamlessEngineRef.current) {
+      seamlessEngineRef.current = new SeamlessAudioEngine(sharedEngineCallbacks());
+    }
+    return seamlessEngineRef.current;
+  }, [sharedEngineCallbacks]);
+  const getStreamEngine = useCallback((): StreamingAudioEngine => {
+    if (!streamEngineRef.current) {
+      streamEngineRef.current = new StreamingAudioEngine(sharedEngineCallbacks());
+    }
+    return streamEngineRef.current;
+  }, [sharedEngineCallbacks]);
+  const engineForKind = useCallback(
+    (kind: PlaybackEngineKind | null): PlaybackEngine | null => {
+      if (kind === 'stream') return getStreamEngine();
+      if (kind === 'local') return getSeamlessEngine();
+      return null;
+    },
+    [getSeamlessEngine, getStreamEngine]
+  );
 
   const failStreakRef = useRef(0);
   const recordedUidRef = useRef<string | null>(null);
@@ -112,13 +160,6 @@ export function PlayerProvider({ initial, children }: { initial: PersistedPlayba
   const [sleepTimer, setSleepTimerState] = useState<{ endsAt: number | null; atTrackEnd: boolean } | null>(null);
   const sleepTimerRef = useRef(sleepTimer);
   sleepTimerRef.current = sleepTimer;
-
-  const isPlayableNow = useCallback((track: Track | undefined): boolean => {
-    if (!track) return false;
-    if (track.path) return true;
-    const c = cloudRef.current;
-    return Boolean(track.cloud?.audioAvailable && c.enabled && c.hasToken);
-  }, []);
 
   const updateMediaPosition = useCallback((positionMs: number, durationMs: number) => {
     const ms = navigator.mediaSession;
@@ -157,14 +198,23 @@ export function PlayerProvider({ initial, children }: { initial: PersistedPlayba
       const index = s.queue.findIndex((entry) => entry.uid === to.uid);
       if (index < 0) return;
       failStreakRef.current = 0;
+      const toTrack = tracksRef.current[to.trackId];
+      const kind = playbackEngineKind(toTrack, cloudRef.current);
+      const stream = getStreamEngine();
+      const seamless = getSeamlessEngine();
       dispatch({ type: 'JUMP', index, play: true });
-      const engine = getEngine();
       const virtual = { ...s, currentIndex: index } as PlayerState;
       const nextIndex = computeNext(snapshotOf(virtual), { automatic: true });
       const nextEntry = nextIndex !== null ? s.queue[nextIndex] ?? null : null;
       const nextTrack = nextEntry ? tracksRef.current[nextEntry.trackId] : undefined;
-      if (nextEntry && nextTrack && isPlayableNow(nextTrack)) engine.setNext(nextEntry, nextTrack);
-      else engine.setNext(null);
+      const preload = planNextPreload({
+        isPlaying: true,
+        currentKind: kind,
+        nextEntry,
+        nextTrack,
+        cloud: cloudRef.current
+      });
+      applyNextPreload(preload, stream, seamless);
     },
     onEnded: () => {
       const s = stateRef.current;
@@ -202,28 +252,45 @@ export function PlayerProvider({ initial, children }: { initial: PersistedPlayba
     }
   };
 
-  // Create the audio engine once and push initial persisted settings into it.
+  // Create both audio engines once and push initial persisted settings into them.
   useEffect(() => {
-    const engine = getEngine();
-    engine.setVolume(stateRef.current.volume, stateRef.current.muted);
-    engine.setAudioChain(settingsRef.current.equalizerPreset, settingsRef.current.normalizeVolume);
-    engine.setPlaybackRate(settingsRef.current.playbackSpeed);
+    const seamless = getSeamlessEngine();
+    const stream = getStreamEngine();
+    for (const engine of [seamless, stream]) {
+      engine.setVolume(stateRef.current.volume, stateRef.current.muted);
+      engine.setAudioChain(settingsRef.current.equalizerPreset, settingsRef.current.normalizeVolume);
+      engine.setPlaybackRate(settingsRef.current.playbackSpeed);
+    }
     return () => {
-      engine.dispose();
-      engineRef.current = null;
+      seamless.dispose();
+      stream.dispose();
+      if (seamlessEngineRef.current === seamless) seamlessEngineRef.current = null;
+      if (streamEngineRef.current === stream) streamEngineRef.current = null;
     };
-  }, [getEngine]);
+  }, [getSeamlessEngine, getStreamEngine]);
 
-  // Synchronise the audio engine with queue/playback state and keep the next track preloaded.
+  // Synchronise the active engine with queue/playback state (one engine per track kind).
   useEffect(() => {
-    const engine = getEngine();
+    const seamless = getSeamlessEngine();
+    const stream = getStreamEngine();
     const s = stateRef.current;
     const entry = s.queue[s.currentIndex] ?? null;
     const track = entry ? tracksRef.current[entry.trackId] : undefined;
-    if (!entry || !track) {
-      engine.stop();
+    const plan = planPlaybackTrack(track, cloudRef.current, s.isPlaying);
+    const kind = plan.engineKind;
+    if (!entry || !track || !kind) {
+      seamless.stop();
+      stream.stop();
+      if (entry && track && plan.reportUnplayable && plan.message) {
+        engineCallbacksRef.current.onPlaybackError(entry, track, plan.message);
+      }
       return;
     }
+    const engine = kind === 'stream' ? stream : seamless;
+    const other = kind === 'stream' ? seamless : stream;
+    // Preload-only engines (activeUid === null) must not be stopped here: doing so aborts
+    // and re-fetches the next stream track on every sync re-run while a local track plays.
+    if (shouldStopInactiveEngine(other.activeUid)) other.stop();
     const active = engine.activeUid === entry.uid;
     if (s.isPlaying) {
       if (active) engine.resume();
@@ -233,15 +300,17 @@ export function PlayerProvider({ initial, children }: { initial: PersistedPlayba
     } else {
       engine.stop();
     }
-    if (s.isPlaying || active) {
-      const nextIndex = computeNext(snapshotOf(s), { automatic: true });
-      const nextEntry = nextIndex !== null ? s.queue[nextIndex] ?? null : null;
-      const nextTrack = nextEntry ? tracksRef.current[nextEntry.trackId] : undefined;
-      if (nextEntry && nextTrack && isPlayableNow(nextTrack)) engine.setNext(nextEntry, nextTrack);
-      else engine.setNext(null);
-    } else {
-      engine.setNext(null);
-    }
+    const nextIndex = computeNext(snapshotOf(s), { automatic: true });
+    const nextEntry = nextIndex !== null ? s.queue[nextIndex] ?? null : null;
+    const nextTrack = nextEntry ? tracksRef.current[nextEntry.trackId] : undefined;
+    const preload = planNextPreload({
+      isPlaying: s.isPlaying,
+      currentKind: kind,
+      nextEntry,
+      nextTrack,
+      cloud: cloudRef.current
+    });
+    applyNextPreload(preload, stream, seamless);
   }, [
     state.queue,
     state.currentIndex,
@@ -252,25 +321,30 @@ export function PlayerProvider({ initial, children }: { initial: PersistedPlayba
     tracksById,
     cloud.enabled,
     cloud.hasToken,
-    getEngine,
-    isPlayableNow
+    getSeamlessEngine,
+    getStreamEngine
   ]);
 
   useEffect(() => {
-    getEngine().setVolume(state.volume, state.muted);
-  }, [state.volume, state.muted, getEngine]);
+    getSeamlessEngine().setVolume(state.volume, state.muted);
+    getStreamEngine().setVolume(state.volume, state.muted);
+  }, [state.volume, state.muted, getSeamlessEngine, getStreamEngine]);
 
   useEffect(() => {
-    getEngine().setAudioChain(settings.equalizerPreset, settings.normalizeVolume);
-  }, [settings.equalizerPreset, settings.normalizeVolume, getEngine]);
+    getSeamlessEngine().setAudioChain(settings.equalizerPreset, settings.normalizeVolume);
+    getStreamEngine().setAudioChain(settings.equalizerPreset, settings.normalizeVolume);
+  }, [settings.equalizerPreset, settings.normalizeVolume, getSeamlessEngine, getStreamEngine]);
 
   useEffect(() => {
-    getEngine().setPlaybackRate(settings.playbackSpeed);
-  }, [settings.playbackSpeed, getEngine]);
+    getSeamlessEngine().setPlaybackRate(settings.playbackSpeed);
+    getStreamEngine().setPlaybackRate(settings.playbackSpeed);
+  }, [settings.playbackSpeed, getSeamlessEngine, getStreamEngine]);
 
   useEffect(() => {
-    getEngine().setStopAtTrackEnd(Boolean(sleepTimer?.atTrackEnd));
-  }, [sleepTimer?.atTrackEnd, getEngine]);
+    const stop = Boolean(sleepTimer?.atTrackEnd);
+    getSeamlessEngine().setStopAtTrackEnd(stop);
+    getStreamEngine().setStopAtTrackEnd(stop);
+  }, [sleepTimer?.atTrackEnd, getSeamlessEngine, getStreamEngine]);
 
   // Remove queue entries whose tracks vanished after a library rescan.
   useEffect(() => {
@@ -341,15 +415,18 @@ export function PlayerProvider({ initial, children }: { initial: PersistedPlayba
     const s = stateRef.current;
     const entry = s.queue[s.currentIndex];
     if (!entry) return;
-    const engine = getEngine();
-    if (s.isPlaying) {
-      engine.seek(0);
-    } else if (engine.activeUid === entry.uid) {
-      engine.stop();
+    const track = tracksRef.current[entry.trackId];
+    const engine = engineForKind(playbackEngineKind(track, cloudRef.current));
+    if (engine) {
+      if (s.isPlaying) {
+        engine.seek(0);
+      } else if (engine.activeUid === entry.uid) {
+        engine.stop();
+      }
     }
     dispatch({ type: 'SET_POSITION', positionMs: 0 });
     updateMediaPosition(0, s.durationMs);
-  }, [getEngine, updateMediaPosition]);
+  }, [engineForKind, updateMediaPosition]);
 
   const togglePlay = useCallback(() => {
     const s = stateRef.current;
@@ -410,15 +487,16 @@ export function PlayerProvider({ initial, children }: { initial: PersistedPlayba
       if (!entry) return;
       const max = s.durationMs > 0 ? s.durationMs : Math.max(0, positionMs);
       const target = Math.max(0, Math.min(max, Math.round(positionMs)));
-      const engine = getEngine();
-      if (engine.activeUid === entry.uid) {
+      const track = tracksRef.current[entry.trackId];
+      const engine = engineForKind(playbackEngineKind(track, cloudRef.current));
+      if (engine && engine.activeUid === entry.uid) {
         if (s.isPlaying) engine.seek(target);
         else engine.stop();
       }
       dispatch({ type: 'SET_POSITION', positionMs: target });
       updateMediaPosition(target, s.durationMs);
     },
-    [getEngine, updateMediaPosition]
+    [engineForKind, updateMediaPosition]
   );
 
   const seekBy = useCallback(

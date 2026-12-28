@@ -6,10 +6,11 @@ import { LibraryService } from '../src/main/library';
 import { PlaylistService } from '../src/main/playlists';
 import { CloudService } from '../src/main/cloud-service';
 import { sanitizeLibraryData, sanitizePlaylistsForSave } from '../src/main/validation';
-import { defaultCloudState, sanitizeCloudState } from '../src/shared/cloud';
+import { defaultCloudState, resolveCloudRowState, sanitizeCloudState } from '../src/shared/cloud';
 import { CLOUD_ARCHIVE_PLAYLIST_ID, cloudTrackLocalId } from '../src/shared/cloud-merge';
 import { emptyLibrary } from '../src/shared/types';
-import type { CloudState } from '../src/shared/cloud';
+import type { CloudState, CloudStatus } from '../src/shared/cloud';
+import type { CloudDownloadRequestResult, CloudTrackStatus } from '../src/main/cloud-client';
 import type { LibraryData, PlaylistsData } from '../src/shared/types';
 import { ACOUSTIC_DIR, ACOUSTIC_TRACKS, makeTempDir } from './helpers';
 
@@ -17,6 +18,14 @@ const temps: string[] = [];
 afterEach(() => {
   for (const dir of temps.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
+
+async function waitFor(check: () => boolean, timeoutMs = 1000): Promise<void> {
+  const started = Date.now();
+  while (!check()) {
+    if (Date.now() - started > timeoutMs) throw new Error('Timed out waiting for condition.');
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
 
 const TOKEN = 'mfy_secret_token_for_tests_987654321';
 const TRACK_ID = 'tr-aaaaaaaaaaaaaaaa';
@@ -72,7 +81,45 @@ function manifestJson(kind: 'artists' | 'albums' | 'tracks', serverTime = 900000
   return { items: extraTrack ? [first, second] : [first], nextCursor: null, serverTime };
 }
 
-function createHarness(options: { audioAvailable?: boolean; extraTrack?: boolean } = {}) {
+function trackStatus(id: string, overrides: Partial<CloudTrackStatus> = {}): CloudTrackStatus {
+  return {
+    id,
+    found: true,
+    audioStatus: 'available',
+    audioAvailable: true,
+    streamUrl: `/v1/tracks/${id}/audio`,
+    audioSha256: null,
+    audioSizeBytes: 0,
+    audioContentType: null,
+    audioDownloadedAt: null,
+    updatedAt: 9000000,
+    ...overrides
+  };
+}
+
+function missingTrackStatus(id: string): CloudTrackStatus {
+  return {
+    id,
+    found: false,
+    audioStatus: '',
+    audioAvailable: false,
+    streamUrl: null,
+    audioSha256: null,
+    audioSizeBytes: 0,
+    audioContentType: null,
+    audioDownloadedAt: null,
+    updatedAt: 0
+  };
+}
+
+function createHarness(
+  options: {
+    audioAvailable?: boolean;
+    extraTrack?: boolean;
+    trackStatuses?: Record<string, Partial<CloudTrackStatus>>;
+    requestResult?: Partial<CloudDownloadRequestResult>;
+  } = {}
+) {
   const root = makeTempDir('muify-cloud-');
   temps.push(root);
   const libraryStore = new JsonStore<LibraryData>(path.join(root, 'library.json'), emptyLibrary, (raw) => sanitizeLibraryData(raw));
@@ -117,7 +164,17 @@ function createHarness(options: { audioAvailable?: boolean; extraTrack?: boolean
       return new Response(audioBytes, { status: 200, headers: { 'Content-Type': 'audio/mpeg', 'Content-Length': String(audioBytes.length) } });
     }
     if (href.endsWith('/v1/requests')) {
-      return new Response(JSON.stringify({ requestId: 'req-1', kind: 'track', queued: 1, alreadyQueued: 0, alreadyAvailable: 0, trackIds: [TRACK_ID] }), { status: 200 });
+      const body = { requestId: 'req-1', kind: 'track', queued: 1, alreadyQueued: 0, alreadyAvailable: 0, trackIds: [TRACK_ID] };
+      return new Response(JSON.stringify({ ...body, ...(options.requestResult ?? {}) }), { status: 200 });
+    }
+    if (href.endsWith('/v1/tracks/status')) {
+      const parsed = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as { ids?: unknown };
+      const ids = Array.isArray(parsed.ids) ? parsed.ids.filter((entry): entry is string => typeof entry === 'string') : [];
+      const items = ids.map((id) => {
+        const override = options.trackStatuses?.[id];
+        return override ? { id, ...override } : { id, found: false };
+      });
+      return new Response(JSON.stringify({ items, serverTime: 10000000 }), { status: 200 });
     }
     return new Response('not found', { status: 404 });
   }) as typeof fetch;
@@ -131,7 +188,7 @@ function createHarness(options: { audioAvailable?: boolean; extraTrack?: boolean
     onProgress: (value) => progress.push(value),
     now: () => 10000000
   });
-  return { root, libraryStore, playlistStore, cloudStore, libraryService, playlistService, cloudService, calls, states, progress, libraryUpdates, playlistUpdates, audioBytes };
+  return { root, libraryStore, playlistStore, cloudStore, libraryService, playlistService, cloudService, calls, states, progress, libraryUpdates, playlistUpdates, audioBytes, fakeFetch };
 }
 
 describe('CloudService', () => {
@@ -144,6 +201,7 @@ describe('CloudService', () => {
     const status = await h.cloudService.configure({ baseUrl: 'https://muify.example.test/', token: TOKEN });
     expect(status).toMatchObject({ enabled: true, hasToken: true, baseUrl: 'https://muify.example.test', syncing: false });
     expect(status.stats?.tracks.total).toBe(1);
+    expect(status.offlineDownloads).toEqual({});
     expect(JSON.stringify(status)).not.toContain(TOKEN);
     expect(h.cloudStore.get()).toMatchObject({ enabled: true, token: TOKEN, baseUrl: 'https://muify.example.test' });
     const persisted = JSON.parse(fs.readFileSync(path.join(h.root, 'cloud.json'), 'utf8'));
@@ -199,10 +257,39 @@ describe('CloudService', () => {
     expect(await h.cloudService.openCloudAudio(track)).toBeNull();
   });
 
+  it('threads a request abort signal through openCloudAudio to cancel a pending fetch', async () => {
+    const h = createHarness();
+    await Promise.all([h.libraryStore.load(), h.playlistStore.load(), h.cloudStore.load()]);
+    await h.cloudService.configure({ baseUrl: 'https://muify.example.test', token: TOKEN });
+    await h.cloudService.syncNow();
+    const track = h.libraryService.getLibrary().tracks[cloudTrackLocalId(TRACK_ID)];
+    const internals = h.cloudService as unknown as { fetchImpl: typeof fetch };
+    const baseFetch = internals.fetchImpl;
+    let seenSignal: AbortSignal | null | undefined;
+    internals.fetchImpl = ((url: string | URL | Request, init?: RequestInit) => {
+      if (String(url).includes('/audio')) {
+        seenSignal = init?.signal ?? null;
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), {
+            once: true
+          });
+        });
+      }
+      return baseFetch(url, init);
+    }) as typeof fetch;
+    const controller = new AbortController();
+    const pending = h.cloudService.openCloudAudio(track, { range: 'bytes=0-9', signal: controller.signal });
+    controller.abort();
+    const timeout = new Promise<never>((_resolve, reject) => setTimeout(() => reject(new Error('timed out')), 1000));
+    await expect(Promise.race([pending, timeout])).rejects.toMatchObject({ code: 'aborted' });
+    expect(seenSignal?.aborted).toBe(true);
+    internals.fetchImpl = baseFetch;
+  });
+
   it('keeps archive audio on demand instead of mirroring tracks in the background', async () => {
     const h = createHarness();
     await Promise.all([h.libraryStore.load(), h.playlistStore.load(), h.cloudStore.load()]);
-    await h.cloudService.configure({ baseUrl: 'https://muify.example.test', token: TOKEN, useForDownloads: true });
+    await h.cloudService.configure({ baseUrl: 'https://muify.example.test', token: TOKEN });
     const result = await h.cloudService.syncNow();
     expect(result.downloaded).toBe(0);
     const localTrackId = cloudTrackLocalId(TRACK_ID);
@@ -295,6 +382,16 @@ describe('CloudService', () => {
       albumId: 'al-2222222222222222',
       trackId: TRACK_ID
     });
+    expect(h.cloudService.pendingStatusIds()).toEqual([TRACK_ID]);
+    expect(h.cloudService.pendingOfflineIds()).toEqual([]);
+    expect(h.libraryService.getLibrary().tracks[localTrackId].cloud).toMatchObject({
+      audioStatus: 'queued',
+      audioAvailable: false,
+      streamPath: null
+    });
+    const persisted = JSON.parse(fs.readFileSync(path.join(h.root, 'cloud.json'), 'utf8')) as CloudState;
+    expect(persisted.pendingStatusTrackIds).toEqual([TRACK_ID]);
+    expect(h.states.at(-1)).toMatchObject({ offlineDownloads: {} });
     await expect(h.cloudService.openCloudAudio(h.libraryService.getLibrary().tracks[localTrackId])).resolves.toBeNull();
     await expect(h.cloudService.downloadTrack(localTrackId)).rejects.toThrow(/not available|no audio/i);
   });
@@ -348,6 +445,56 @@ describe('CloudService', () => {
     expect(h.cloudService.status().syncing).toBe(false);
   });
 
+  it('persists and emits polling auth errors, and clears them only on a later successful poll', async () => {
+    const h = createHarness();
+    await Promise.all([h.libraryStore.load(), h.playlistStore.load(), h.cloudStore.load()]);
+    await h.cloudService.configure({ baseUrl: 'https://muify.example.test', token: TOKEN });
+    const emittedBefore = h.states.length;
+
+    const message = 'That cloud API token was rejected. Check the key from the admin panel and try again.';
+    await h.cloudService.recordPollingAuthError(message);
+    expect(h.cloudStore.get().lastError).toBe(message);
+    expect(h.cloudService.status().lastError).toBe(message);
+    expect(h.states.length).toBe(emittedBefore + 1);
+    expect((h.states.at(-1) as CloudStatus).lastError).toBe(message);
+    expect(JSON.stringify(h.states.at(-1))).not.toContain(TOKEN);
+    const persisted = JSON.parse(fs.readFileSync(path.join(h.root, 'cloud.json'), 'utf8')) as CloudState;
+    expect(persisted.lastError).toBe(message);
+
+    // A second identical report does not cause another persist/emit.
+    const emittedAfterFirst = h.states.length;
+    await h.cloudService.recordPollingAuthError(message);
+    expect(h.states.length).toBe(emittedAfterFirst);
+
+    await h.cloudService.clearPollingAuthError();
+    expect(h.cloudStore.get().lastError).toBe('');
+    expect(h.cloudService.status().lastError).toBe('');
+    expect((h.states.at(-1) as CloudStatus).lastError).toBe('');
+    const persistedCleared = JSON.parse(fs.readFileSync(path.join(h.root, 'cloud.json'), 'utf8')) as CloudState;
+    expect(persistedCleared.lastError).toBe('');
+  });
+
+  it('does not clear an unrelated sync error when no polling auth error was recorded', async () => {
+    const h = createHarness();
+    await Promise.all([h.libraryStore.load(), h.playlistStore.load(), h.cloudStore.load()]);
+    await h.cloudService.configure({ baseUrl: 'https://muify.example.test', token: TOKEN });
+    const internals = h.cloudService as unknown as { fetchImpl: typeof fetch };
+    const baseFetch = internals.fetchImpl;
+    internals.fetchImpl = (async () =>
+      new Response(JSON.stringify({ error: { code: 'server_error', message: 'boom' } }), { status: 503 })) as typeof fetch;
+    await expect(h.cloudService.syncNow()).rejects.toThrow(/server error/i);
+    const syncError = h.cloudStore.get().lastError;
+    expect(syncError).toMatch(/server error/i);
+
+    await h.cloudService.clearPollingAuthError();
+    expect(h.cloudStore.get().lastError).toBe(syncError);
+
+    // Reconfiguring clears the stored error explicitly.
+    internals.fetchImpl = baseFetch;
+    await h.cloudService.configure({ baseUrl: 'https://muify.example.test', token: TOKEN });
+    expect(h.cloudStore.get().lastError).toBe('');
+  });
+
   it('requests albums and artists through /v1/requests with linked cloud ids', async () => {
     const h = createHarness({ audioAvailable: false });
     await Promise.all([h.libraryStore.load(), h.playlistStore.load(), h.cloudStore.load()]);
@@ -372,6 +519,638 @@ describe('CloudService', () => {
       artist: 'Anathema',
       artistId: 'ar-1111111111111111'
     });
+    const localTrackId = cloudTrackLocalId(TRACK_ID);
+    expect(h.cloudService.pendingStatusIds()).toEqual([TRACK_ID]);
+    expect(h.libraryService.getLibrary().tracks[localTrackId].cloud).toMatchObject({
+      audioStatus: 'queued',
+      audioAvailable: false,
+      streamPath: null
+    });
     await expect(h.cloudService.requestAlbum('album:missing|nope')).rejects.toThrow(/no longer|not found/i);
+  });
+
+  it('fetches track statuses through the configured client and exposes pending id helpers', async () => {
+    const h = createHarness({
+      trackStatuses: {
+        [TRACK_ID]: {
+          found: true,
+          audioStatus: 'available',
+          audioAvailable: true,
+          streamUrl: `/v1/tracks/${TRACK_ID}/audio`,
+          audioSha256: null,
+          audioSizeBytes: 123,
+          audioContentType: 'audio/mpeg',
+          audioDownloadedAt: 5,
+          updatedAt: 123456
+        }
+      }
+    });
+    await Promise.all([h.libraryStore.load(), h.playlistStore.load(), h.cloudStore.load()]);
+    expect(h.cloudService.pendingStatusIds()).toEqual([]);
+    expect(h.cloudService.pendingOfflineIds()).toEqual([]);
+    await expect(h.cloudService.fetchTrackStatuses([TRACK_ID])).rejects.toThrow(/connect/i);
+    await h.cloudService.configure({ baseUrl: 'https://muify.example.test', token: TOKEN });
+    expect(await h.cloudService.fetchTrackStatuses([])).toEqual([]);
+    const statuses = await h.cloudService.fetchTrackStatuses([TRACK_ID, 'tr-unknown']);
+    expect(statuses).toEqual([
+      expect.objectContaining({ id: TRACK_ID, found: true, audioStatus: 'available', audioAvailable: true, audioSizeBytes: 123 }),
+      {
+        id: 'tr-unknown',
+        found: false,
+        audioStatus: '',
+        audioAvailable: false,
+        streamUrl: null,
+        audioSha256: null,
+        audioSizeBytes: 0,
+        audioContentType: null,
+        audioDownloadedAt: null,
+        updatedAt: 0
+      }
+    ]);
+    const call = h.calls.find((entry) => entry.url.endsWith('/v1/tracks/status'))!;
+    expect(call.method).toBe('POST');
+    expect(call.headers.Authorization).toBe(`Bearer ${TOKEN}`);
+    expect(JSON.parse(call.body!)).toEqual({ ids: [TRACK_ID, 'tr-unknown'] });
+  });
+
+  it('optimistically queues requested cloud ids and polls unlinked ids too', async () => {
+    const h = createHarness({
+      audioAvailable: false,
+      requestResult: { trackIds: [TRACK_ID, 'tr-cccccccccccccccc'] }
+    });
+    await Promise.all([h.libraryStore.load(), h.playlistStore.load(), h.cloudStore.load()]);
+    await h.cloudService.configure({ baseUrl: 'https://muify.example.test', token: TOKEN });
+    await h.cloudService.setIncludeUnavailableTracks(true);
+    await h.cloudService.syncNow();
+    const localTrackId = cloudTrackLocalId(TRACK_ID);
+    await h.cloudService.requestTrack(localTrackId);
+    expect(h.cloudService.pendingStatusIds()).toEqual([TRACK_ID, 'tr-cccccccccccccccc']);
+    expect(h.libraryService.getLibrary().tracks[localTrackId].cloud).toMatchObject({
+      audioStatus: 'queued',
+      audioAvailable: false,
+      streamPath: null
+    });
+    const persisted = JSON.parse(fs.readFileSync(path.join(h.root, 'cloud.json'), 'utf8')) as CloudState;
+    expect(persisted.pendingStatusTrackIds).toEqual([TRACK_ID, 'tr-cccccccccccccccc']);
+  });
+
+  it('applies status results to linked tracks, clears pending ids and counts real changes', async () => {
+    const h = createHarness({ audioAvailable: false });
+    await Promise.all([h.libraryStore.load(), h.playlistStore.load(), h.cloudStore.load()]);
+    await h.cloudService.configure({ baseUrl: 'https://muify.example.test', token: TOKEN });
+    await h.cloudService.setIncludeUnavailableTracks(true);
+    await h.cloudService.syncNow();
+    const localTrackId = cloudTrackLocalId(TRACK_ID);
+    await h.cloudService.requestTrack(localTrackId);
+    expect(h.cloudService.pendingStatusIds()).toEqual([TRACK_ID]);
+    const beforeCloud = h.libraryService.getLibrary().tracks[localTrackId].cloud!;
+    const available = trackStatus(TRACK_ID, {
+      audioStatus: 'available',
+      audioAvailable: true,
+      streamUrl: `/v1/tracks/${TRACK_ID}/audio`,
+      audioSha256: 'ab'.repeat(32),
+      audioSizeBytes: 4242,
+      audioContentType: 'audio/flac',
+      audioDownloadedAt: 9000000,
+      updatedAt: 9500000
+    });
+    const result = await h.cloudService.applyStatusResults([
+      available,
+      trackStatus(TRACK_ID, { id: 'tr-missing', found: false, audioStatus: 'failed', audioAvailable: false })
+    ]);
+    expect(result).toEqual({
+      availableCloudIds: [TRACK_ID],
+      terminalCloudIds: [],
+      updatedTrackIds: [localTrackId]
+    });
+    const track = h.libraryService.getLibrary().tracks[localTrackId];
+    expect(track.cloud).toMatchObject({
+      trackId: TRACK_ID,
+      audioStatus: 'available',
+      audioAvailable: true,
+      streamPath: `/v1/tracks/${TRACK_ID}/audio`,
+      sha256: 'ab'.repeat(32),
+      sizeBytes: 4242,
+      contentType: 'audio/flac',
+      downloadedAt: 9000000,
+      updatedAt: 9500000
+    });
+    await expect(h.cloudService.openCloudAudio(track, { range: 'bytes=0-9' })).resolves.toMatchObject({ status: 206 });
+    expect(h.cloudService.pendingStatusIds()).toEqual([]);
+    expect(h.cloudService.status().offlineDownloads).toEqual({});
+    const persisted = JSON.parse(fs.readFileSync(path.join(h.root, 'cloud.json'), 'utf8')) as CloudState;
+    expect(persisted.pendingStatusTrackIds).toEqual([]);
+
+    const emissionsBeforeRepeat = h.states.length;
+    const repeat = await h.cloudService.applyStatusResults([available]);
+    expect(repeat).toEqual({ availableCloudIds: [TRACK_ID], terminalCloudIds: [], updatedTrackIds: [] });
+    expect(h.states.length).toBe(emissionsBeforeRepeat);
+    expect(h.libraryService.getLibrary().tracks[localTrackId].cloud!.updatedAt).toBe(9500000);
+    expect(beforeCloud.audioStatus).not.toBe('available');
+  });
+
+  it('marks terminal offline-queued tracks failed and clears both pending sets', async () => {
+    const h = createHarness({ audioAvailable: false });
+    await Promise.all([h.libraryStore.load(), h.playlistStore.load(), h.cloudStore.load()]);
+    await h.cloudService.configure({ baseUrl: 'https://muify.example.test', token: TOKEN });
+    await h.cloudService.setIncludeUnavailableTracks(true);
+    await h.cloudService.syncNow();
+    const localTrackId = cloudTrackLocalId(TRACK_ID);
+    expect((await h.cloudService.requestOfflineDownload(localTrackId)).status).toBe('queued');
+    expect(h.cloudService.pendingOfflineIds()).toEqual([localTrackId]);
+    const beforeUpdatedAt = h.libraryService.getLibrary().tracks[localTrackId].cloud!.updatedAt;
+
+    const result = await h.cloudService.applyStatusResults([
+      trackStatus(TRACK_ID, {
+        audioStatus: 'needs_source',
+        audioAvailable: false,
+        streamUrl: null,
+        audioSizeBytes: 0,
+        updatedAt: 1
+      })
+    ]);
+    expect(result).toEqual({
+      availableCloudIds: [],
+      terminalCloudIds: [TRACK_ID],
+      updatedTrackIds: [localTrackId]
+    });
+    expect(h.cloudService.pendingStatusIds()).toEqual([]);
+    expect(h.cloudService.pendingOfflineIds()).toEqual([]);
+    expect(h.cloudService.status().offlineDownloads).toEqual({
+      [localTrackId]: { phase: 'failed', progress: null }
+    });
+    const track = h.libraryService.getLibrary().tracks[localTrackId];
+    expect(track.cloud).toMatchObject({ audioStatus: 'needs_source', audioAvailable: false, streamPath: null });
+    expect(track.cloud!.updatedAt).toBe(beforeUpdatedAt);
+    const persisted = JSON.parse(fs.readFileSync(path.join(h.root, 'cloud.json'), 'utf8')) as CloudState;
+    expect(persisted.pendingStatusTrackIds).toEqual([]);
+    expect(persisted.pendingOfflineDownloadIds).toEqual([]);
+    const lastState = h.states.at(-1) as CloudStatus;
+    expect(lastState.offlineDownloads).toEqual({ [localTrackId]: { phase: 'failed', progress: null } });
+  });
+
+  it('treats found:false for pending status ids as terminal cleanup', async () => {
+    const h = createHarness({ audioAvailable: false });
+    await Promise.all([h.libraryStore.load(), h.playlistStore.load(), h.cloudStore.load()]);
+    await h.cloudService.configure({ baseUrl: 'https://muify.example.test', token: TOKEN });
+    await h.cloudService.setIncludeUnavailableTracks(true);
+    await h.cloudService.syncNow();
+    const localTrackId = cloudTrackLocalId(TRACK_ID);
+    await h.cloudService.requestTrack(localTrackId);
+    expect(h.cloudService.pendingStatusIds()).toEqual([TRACK_ID]);
+
+    const result = await h.cloudService.applyStatusResults([
+      missingTrackStatus(TRACK_ID),
+      missingTrackStatus('tr-unrelated000000')
+    ]);
+    expect(result).toEqual({
+      availableCloudIds: [],
+      terminalCloudIds: [TRACK_ID],
+      updatedTrackIds: [localTrackId]
+    });
+    expect(h.cloudService.pendingStatusIds()).toEqual([]);
+    expect(h.cloudService.pendingOfflineIds()).toEqual([]);
+    expect(h.cloudService.status().offlineDownloads).toEqual({});
+    const cleaned = h.libraryService.getLibrary().tracks[localTrackId];
+    expect(cleaned.cloud).toMatchObject({
+      audioStatus: 'failed',
+      audioAvailable: false,
+      streamPath: null
+    });
+    expect(resolveCloudRowState(cleaned, h.cloudService.status(), false)).toBe('cloud-failed');
+    const persisted = JSON.parse(fs.readFileSync(path.join(h.root, 'cloud.json'), 'utf8')) as CloudState;
+    expect(persisted.pendingStatusTrackIds).toEqual([]);
+  });
+
+  it('fails pending offline downloads whose cloud id is reported found:false', async () => {
+    const h = createHarness({ audioAvailable: false });
+    await Promise.all([h.libraryStore.load(), h.playlistStore.load(), h.cloudStore.load()]);
+    await h.cloudService.configure({ baseUrl: 'https://muify.example.test', token: TOKEN });
+    await h.cloudService.setIncludeUnavailableTracks(true);
+    await h.cloudService.syncNow();
+    const localTrackId = cloudTrackLocalId(TRACK_ID);
+    expect((await h.cloudService.requestOfflineDownload(localTrackId)).status).toBe('queued');
+    expect(h.cloudService.pendingStatusIds()).toEqual([TRACK_ID]);
+    expect(h.cloudService.pendingOfflineIds()).toEqual([localTrackId]);
+    expect(h.cloudService.status().offlineDownloads[localTrackId]).toEqual({ phase: 'queued', progress: null });
+
+    const result = await h.cloudService.applyStatusResults([missingTrackStatus(TRACK_ID)]);
+    expect(result).toEqual({
+      availableCloudIds: [],
+      terminalCloudIds: [TRACK_ID],
+      updatedTrackIds: [localTrackId]
+    });
+    expect(h.cloudService.pendingStatusIds()).toEqual([]);
+    expect(h.cloudService.pendingOfflineIds()).toEqual([]);
+    expect(h.cloudService.status().offlineDownloads).toEqual({
+      [localTrackId]: { phase: 'failed', progress: null }
+    });
+    const cleaned = h.libraryService.getLibrary().tracks[localTrackId];
+    expect(cleaned.cloud).toMatchObject({
+      audioStatus: 'failed',
+      audioAvailable: false,
+      streamPath: null
+    });
+    expect(resolveCloudRowState(cleaned, h.cloudService.status(), false)).toBe('cloud-failed');
+    const persisted = JSON.parse(fs.readFileSync(path.join(h.root, 'cloud.json'), 'utf8')) as CloudState;
+    expect(persisted.pendingStatusTrackIds).toEqual([]);
+    expect(persisted.pendingOfflineDownloadIds).toEqual([]);
+  });
+
+  it('auto-downloads pending offline tracks once their cloud audio is available', async () => {
+    const h = createHarness({ audioAvailable: false });
+    await Promise.all([h.libraryStore.load(), h.playlistStore.load(), h.cloudStore.load()]);
+    await h.cloudService.configure({ baseUrl: 'https://muify.example.test', token: TOKEN });
+    await h.cloudService.setIncludeUnavailableTracks(true);
+    await h.cloudService.syncNow();
+    const localTrackId = cloudTrackLocalId(TRACK_ID);
+    await h.cloudService.requestOfflineDownload(localTrackId);
+    const applied = await h.cloudService.applyStatusResults([
+      trackStatus(TRACK_ID, {
+        audioStatus: 'available',
+        audioAvailable: true,
+        streamUrl: `/v1/tracks/${TRACK_ID}/audio`,
+        updatedAt: 9100000
+      })
+    ]);
+    expect(applied.availableCloudIds).toEqual([TRACK_ID]);
+    expect(h.cloudService.pendingOfflineIds()).toEqual([localTrackId]);
+    expect(h.cloudService.status().offlineDownloads[localTrackId]).toEqual({ phase: 'queued', progress: null });
+
+    await h.cloudService.autoDownloadPendingOffline(applied.availableCloudIds);
+    expect(h.cloudService.pendingOfflineIds()).toEqual([]);
+    expect(h.cloudService.status().offlineDownloads).toEqual({});
+    const track = h.libraryService.getLibrary().tracks[localTrackId];
+    expect(track.path).toContain(path.join('cloud-audio'));
+    expect(fs.existsSync(track.path)).toBe(true);
+    expect(
+      h.states.some((state) => (state as CloudStatus).offlineDownloads[localTrackId]?.phase === 'downloading')
+    ).toBe(true);
+  });
+
+  it('marks auto-download failures and removes the pending offline entry', async () => {
+    const h = createHarness({ audioAvailable: false });
+    await Promise.all([h.libraryStore.load(), h.playlistStore.load(), h.cloudStore.load()]);
+    await h.cloudService.configure({ baseUrl: 'https://muify.example.test', token: TOKEN });
+    await h.cloudService.setIncludeUnavailableTracks(true);
+    await h.cloudService.syncNow();
+    const localTrackId = cloudTrackLocalId(TRACK_ID);
+    await h.cloudService.requestOfflineDownload(localTrackId);
+    await h.cloudService.autoDownloadPendingOffline([TRACK_ID]);
+    expect(h.cloudService.pendingOfflineIds()).toEqual([]);
+    expect(h.cloudService.status().offlineDownloads[localTrackId]).toEqual({ phase: 'failed', progress: null });
+    expect(h.libraryService.getLibrary().tracks[localTrackId].path).toBe('');
+  });
+
+  it('handles explicit offline downloads as already downloaded, downloaded and queued', async () => {
+    const h = createHarness();
+    await Promise.all([h.libraryStore.load(), h.playlistStore.load(), h.cloudStore.load()]);
+    await h.cloudService.configure({ baseUrl: 'https://muify.example.test', token: TOKEN });
+    await h.cloudService.syncNow();
+    const localTrackId = cloudTrackLocalId(TRACK_ID);
+    expect(h.libraryService.getLibrary().tracks[localTrackId].cloud).toMatchObject({ audioAvailable: true });
+
+    const downloaded = await h.cloudService.requestOfflineDownload(localTrackId);
+    expect(downloaded.status).toBe('downloaded');
+    expect(downloaded.track?.path).toContain(path.join('cloud-audio'));
+    expect(fs.existsSync(downloaded.track!.path)).toBe(true);
+    expect(h.cloudService.pendingOfflineIds()).toEqual([]);
+    expect(h.cloudService.status().offlineDownloads).toEqual({});
+    expect(h.calls.some((call) => call.url.endsWith('/v1/requests'))).toBe(false);
+
+    const again = await h.cloudService.requestOfflineDownload(localTrackId);
+    expect(again.status).toBe('already');
+    expect(again.track?.path).toBe(downloaded.track?.path);
+
+    const q = createHarness({ audioAvailable: false });
+    await Promise.all([q.libraryStore.load(), q.playlistStore.load(), q.cloudStore.load()]);
+    await q.cloudService.configure({ baseUrl: 'https://muify.example.test', token: TOKEN });
+    await q.cloudService.setIncludeUnavailableTracks(true);
+    await q.cloudService.syncNow();
+    const queuedTrackId = cloudTrackLocalId(TRACK_ID);
+    const queued = await q.cloudService.requestOfflineDownload(queuedTrackId);
+    expect(queued.status).toBe('queued');
+    expect(q.calls.some((call) => call.url.endsWith('/v1/requests'))).toBe(true);
+    expect(q.cloudService.pendingOfflineIds()).toEqual([queuedTrackId]);
+    expect(q.cloudService.pendingStatusIds()).toEqual([TRACK_ID]);
+    expect(q.cloudService.status().offlineDownloads[queuedTrackId]).toEqual({ phase: 'queued', progress: null });
+    const persisted = JSON.parse(fs.readFileSync(path.join(q.root, 'cloud.json'), 'utf8')) as CloudState;
+    expect(persisted.pendingOfflineDownloadIds).toEqual([queuedTrackId]);
+  });
+
+  it('does not downgrade already-available tracks when optimistically queuing an album', async () => {
+    const h = createHarness({
+      audioAvailable: false,
+      extraTrack: true,
+      requestResult: { kind: 'album', trackIds: [TRACK_ID, SECOND_TRACK_ID] }
+    });
+    await Promise.all([h.libraryStore.load(), h.playlistStore.load(), h.cloudStore.load()]);
+    await h.cloudService.configure({ baseUrl: 'https://muify.example.test', token: TOKEN });
+    await h.cloudService.setIncludeUnavailableTracks(true);
+    await h.cloudService.syncNow();
+    const missingId = cloudTrackLocalId(TRACK_ID);
+    const availableId = cloudTrackLocalId(SECOND_TRACK_ID);
+    expect(h.libraryService.getLibrary().tracks[missingId].cloud).toMatchObject({ audioAvailable: false });
+    expect(h.libraryService.getLibrary().tracks[availableId].cloud).toMatchObject({
+      audioAvailable: true,
+      audioStatus: 'available'
+    });
+
+    await h.cloudService.requestAlbum('album:anathema|eternity');
+    expect(h.cloudService.pendingStatusIds()).toEqual([TRACK_ID, SECOND_TRACK_ID]);
+    expect(h.libraryService.getLibrary().tracks[missingId].cloud).toMatchObject({
+      audioStatus: 'queued',
+      audioAvailable: false,
+      streamPath: null
+    });
+    const available = h.libraryService.getLibrary().tracks[availableId];
+    expect(available.cloud).toMatchObject({
+      audioStatus: 'available',
+      audioAvailable: true,
+      streamPath: `/v1/tracks/${SECOND_TRACK_ID}/audio`
+    });
+    await expect(h.cloudService.openCloudAudio(available, { range: 'bytes=0-9' })).resolves.toMatchObject({
+      status: 206
+    });
+  });
+
+  it('clears in-memory offline download states on disconnect and base URL changes', async () => {
+    const h = createHarness({ audioAvailable: false });
+    await Promise.all([h.libraryStore.load(), h.playlistStore.load(), h.cloudStore.load()]);
+    await h.cloudService.configure({ baseUrl: 'https://muify.example.test', token: TOKEN });
+    await h.cloudService.setIncludeUnavailableTracks(true);
+    await h.cloudService.syncNow();
+    const localTrackId = cloudTrackLocalId(TRACK_ID);
+    await h.cloudService.requestOfflineDownload(localTrackId);
+    expect(h.cloudService.status().offlineDownloads[localTrackId]).toEqual({ phase: 'queued', progress: null });
+
+    const disconnected = await h.cloudService.disconnect();
+    expect(disconnected.offlineDownloads).toEqual({});
+    expect(h.states.at(-1)).toMatchObject({ offlineDownloads: {} });
+
+    await h.cloudService.configure({ baseUrl: 'https://muify.example.test', token: TOKEN });
+    await h.cloudService.requestOfflineDownload(localTrackId);
+    expect(h.cloudService.status().offlineDownloads[localTrackId]).toEqual({ phase: 'queued', progress: null });
+
+    const reconfigured = await h.cloudService.configure({ baseUrl: 'https://other.example.test', token: TOKEN });
+    expect(reconfigured.offlineDownloads).toEqual({});
+    expect(h.cloudService.status().offlineDownloads).toEqual({});
+  });
+
+  it('clears persisted pending ids when the cloud base URL changes but keeps them on same-server reconfigure', async () => {
+    const h = createHarness({ audioAvailable: false });
+    await Promise.all([h.libraryStore.load(), h.playlistStore.load(), h.cloudStore.load()]);
+    await h.cloudService.configure({ baseUrl: 'https://muify.example.test', token: TOKEN });
+    await h.cloudService.setIncludeUnavailableTracks(true);
+    await h.cloudService.syncNow();
+    const localTrackId = cloudTrackLocalId(TRACK_ID);
+    await h.cloudService.requestOfflineDownload(localTrackId);
+    expect(h.cloudService.pendingStatusIds()).toEqual([TRACK_ID]);
+    expect(h.cloudService.pendingOfflineIds()).toEqual([localTrackId]);
+
+    await h.cloudService.configure({ baseUrl: 'https://muify.example.test', token: TOKEN });
+    expect(h.cloudService.pendingStatusIds()).toEqual([TRACK_ID]);
+    expect(h.cloudService.pendingOfflineIds()).toEqual([localTrackId]);
+
+    const reconfigured = await h.cloudService.configure({ baseUrl: 'https://other.example.test', token: TOKEN });
+    expect(reconfigured.offlineDownloads).toEqual({});
+    expect(h.cloudService.pendingStatusIds()).toEqual([]);
+    expect(h.cloudService.pendingOfflineIds()).toEqual([]);
+    const persisted = JSON.parse(fs.readFileSync(path.join(h.root, 'cloud.json'), 'utf8')) as CloudState;
+    expect(persisted.pendingStatusTrackIds).toEqual([]);
+    expect(persisted.pendingOfflineDownloadIds).toEqual([]);
+  });
+
+  it('restores persisted pending offline downloads across a restart and resumes them', async () => {
+    const h = createHarness({
+      audioAvailable: false,
+      trackStatuses: {
+        [TRACK_ID]: {
+          found: true,
+          audioStatus: 'available',
+          audioAvailable: true,
+          streamUrl: `/v1/tracks/${TRACK_ID}/audio`,
+          audioSha256: null,
+          audioSizeBytes: 0,
+          audioContentType: null,
+          audioDownloadedAt: null,
+          updatedAt: 9200000
+        }
+      }
+    });
+    await Promise.all([h.libraryStore.load(), h.playlistStore.load(), h.cloudStore.load()]);
+    await h.cloudService.configure({ baseUrl: 'https://muify.example.test', token: TOKEN });
+    await h.cloudService.setIncludeUnavailableTracks(true);
+    await h.cloudService.syncNow();
+    const localTrackId = cloudTrackLocalId(TRACK_ID);
+    expect((await h.cloudService.requestOfflineDownload(localTrackId)).status).toBe('queued');
+    // Simulate the app quitting after the status set was cleared (cloud audio became
+    // available) but before the automatic device download finished.
+    await h.cloudStore.save({ ...h.cloudStore.get(), pendingStatusTrackIds: [] });
+    expect(h.cloudStore.get().pendingStatusTrackIds).toEqual([]);
+
+    const restartedStates: CloudStatus[] = [];
+    const restarted = new CloudService({
+      store: h.cloudStore,
+      libraryService: h.libraryService,
+      playlistService: h.playlistService,
+      userDataDir: h.root,
+      fetchImpl: h.fakeFetch,
+      onState: (status) => restartedStates.push(status),
+      now: () => 10000000
+    });
+    expect(restarted.pendingStatusIds()).toEqual([]);
+    expect(restarted.pollingStatusIds()).toEqual([TRACK_ID]);
+    expect(restarted.status().offlineDownloads).toEqual({});
+
+    await restarted.resumePendingWork();
+    expect(restarted.pendingStatusIds()).toEqual([TRACK_ID]);
+    expect(restarted.pollingStatusIds()).toEqual([TRACK_ID]);
+    expect(restarted.status().offlineDownloads[localTrackId]).toEqual({ phase: 'queued', progress: null });
+    expect(restartedStates.length).toBeGreaterThan(0);
+    expect(restartedStates.at(-1)).toMatchObject({
+      offlineDownloads: { [localTrackId]: { phase: 'queued', progress: null } }
+    });
+    const persistedAfterResume = JSON.parse(fs.readFileSync(path.join(h.root, 'cloud.json'), 'utf8')) as CloudState;
+    expect(persistedAfterResume.pendingStatusTrackIds).toEqual([TRACK_ID]);
+    expect(persistedAfterResume.pendingOfflineDownloadIds).toEqual([localTrackId]);
+
+    // The poller's next tick resumes the automatic download and clears pending state.
+    const statuses = await restarted.fetchTrackStatuses(restarted.pollingStatusIds());
+    const applied = await restarted.applyStatusResults(statuses);
+    expect(applied.availableCloudIds).toEqual([TRACK_ID]);
+    await restarted.autoDownloadPendingOffline(applied.availableCloudIds);
+    expect(restarted.pendingOfflineIds()).toEqual([]);
+    expect(restarted.pendingStatusIds()).toEqual([]);
+    expect(restarted.status().offlineDownloads).toEqual({});
+    const track = h.libraryService.getLibrary().tracks[localTrackId];
+    expect(track.path).toContain(path.join('cloud-audio'));
+    expect(fs.existsSync(track.path)).toBe(true);
+  });
+
+  it('prunes restored pending offline downloads that are already local or gone', async () => {
+    const h = createHarness({ audioAvailable: false });
+    await Promise.all([h.libraryStore.load(), h.playlistStore.load(), h.cloudStore.load()]);
+    await h.cloudService.configure({ baseUrl: 'https://muify.example.test', token: TOKEN });
+    await h.cloudService.setIncludeUnavailableTracks(true);
+    await h.cloudService.syncNow();
+    const localTrackId = cloudTrackLocalId(TRACK_ID);
+    await h.cloudService.requestOfflineDownload(localTrackId);
+    const localAudio = path.join(ACOUSTIC_DIR, ACOUSTIC_TRACKS[0]);
+    await h.libraryService.mutateLibrary((library) => {
+      const track = library.tracks[localTrackId];
+      return {
+        ...library,
+        tracks: { ...library.tracks, [localTrackId]: { ...track, path: localAudio } }
+      };
+    });
+    await h.cloudStore.save({
+      ...h.cloudStore.get(),
+      pendingStatusTrackIds: [],
+      pendingOfflineDownloadIds: [localTrackId, 't_missing_from_library']
+    });
+    const restarted = new CloudService({
+      store: h.cloudStore,
+      libraryService: h.libraryService,
+      playlistService: h.playlistService,
+      userDataDir: h.root,
+      fetchImpl: h.fakeFetch,
+      now: () => 10000000
+    });
+    await restarted.resumePendingWork();
+    expect(restarted.pendingOfflineIds()).toEqual([]);
+    expect(restarted.pendingStatusIds()).toEqual([]);
+    expect(restarted.status().offlineDownloads).toEqual({});
+    const persisted = JSON.parse(fs.readFileSync(path.join(h.root, 'cloud.json'), 'utf8')) as CloudState;
+    expect(persisted.pendingOfflineDownloadIds).toEqual([]);
+    expect(persisted.pendingStatusTrackIds).toEqual([]);
+  });
+
+  it('deduplicates concurrent explicit offline downloads for the same track', async () => {
+    const h = createHarness();
+    await Promise.all([h.libraryStore.load(), h.playlistStore.load(), h.cloudStore.load()]);
+    await h.cloudService.configure({ baseUrl: 'https://muify.example.test', token: TOKEN });
+    await h.cloudService.syncNow();
+    const localTrackId = cloudTrackLocalId(TRACK_ID);
+    let releaseGate!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseGate = resolve;
+    });
+    let audioRequests = 0;
+    const internals = h.cloudService as unknown as { fetchImpl: typeof fetch };
+    const baseFetch = internals.fetchImpl;
+    internals.fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
+      if (String(url).includes(`/v1/tracks/${TRACK_ID}/audio`)) {
+        audioRequests += 1;
+        await gate;
+      }
+      return baseFetch(url, init);
+    }) as typeof fetch;
+
+    const first = h.cloudService.requestOfflineDownload(localTrackId);
+    const second = h.cloudService.requestOfflineDownload(localTrackId);
+    await waitFor(() => audioRequests === 1);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(audioRequests).toBe(1);
+    releaseGate();
+    const [firstResult, secondResult] = await Promise.all([first, second]);
+    expect(firstResult.status).toBe('downloaded');
+    expect(secondResult.status).toBe('downloaded');
+    expect(audioRequests).toBe(1);
+    const track = h.libraryService.getLibrary().tracks[localTrackId];
+    expect(track.path).toContain(path.join('cloud-audio'));
+    expect(fs.existsSync(track.path)).toBe(true);
+    expect(h.cloudService.pendingOfflineIds()).toEqual([]);
+    expect(h.cloudService.status().offlineDownloads).toEqual({});
+  });
+
+  it('shares a single download when auto-download races a direct explicit download', async () => {
+    const h = createHarness({ audioAvailable: false });
+    await Promise.all([h.libraryStore.load(), h.playlistStore.load(), h.cloudStore.load()]);
+    await h.cloudService.configure({ baseUrl: 'https://muify.example.test', token: TOKEN });
+    await h.cloudService.setIncludeUnavailableTracks(true);
+    await h.cloudService.syncNow();
+    const localTrackId = cloudTrackLocalId(TRACK_ID);
+    await h.cloudService.requestOfflineDownload(localTrackId);
+    const applied = await h.cloudService.applyStatusResults([
+      trackStatus(TRACK_ID, {
+        audioStatus: 'available',
+        audioAvailable: true,
+        streamUrl: `/v1/tracks/${TRACK_ID}/audio`,
+        updatedAt: 9100000
+      })
+    ]);
+    expect(applied.availableCloudIds).toEqual([TRACK_ID]);
+
+    let releaseGate!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseGate = resolve;
+    });
+    let audioRequests = 0;
+    const internals = h.cloudService as unknown as { fetchImpl: typeof fetch };
+    const baseFetch = internals.fetchImpl;
+    internals.fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
+      if (String(url).includes(`/v1/tracks/${TRACK_ID}/audio`)) {
+        audioRequests += 1;
+        await gate;
+      }
+      return baseFetch(url, init);
+    }) as typeof fetch;
+
+    const auto = h.cloudService.autoDownloadPendingOffline(applied.availableCloudIds);
+    const direct = h.cloudService.requestOfflineDownload(localTrackId);
+    await waitFor(() => audioRequests === 1);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(audioRequests).toBe(1);
+    releaseGate();
+    await Promise.all([auto, direct]);
+    expect(audioRequests).toBe(1);
+    const track = h.libraryService.getLibrary().tracks[localTrackId];
+    expect(track.path).toContain(path.join('cloud-audio'));
+    expect(fs.existsSync(track.path)).toBe(true);
+    expect(h.cloudService.pendingOfflineIds()).toEqual([]);
+    expect(h.cloudService.status().offlineDownloads).toEqual({});
+  });
+
+  it('clears the in-flight download guard after a failure so a retry can download', async () => {
+    const h = createHarness();
+    await Promise.all([h.libraryStore.load(), h.playlistStore.load(), h.cloudStore.load()]);
+    await h.cloudService.configure({ baseUrl: 'https://muify.example.test', token: TOKEN });
+    await h.cloudService.syncNow();
+    const localTrackId = cloudTrackLocalId(TRACK_ID);
+    let audioRequests = 0;
+    const internals = h.cloudService as unknown as { fetchImpl: typeof fetch };
+    const baseFetch = internals.fetchImpl;
+    internals.fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
+      if (String(url).includes(`/v1/tracks/${TRACK_ID}/audio`)) {
+        audioRequests += 1;
+        if (audioRequests === 1) return new Response('boom', { status: 500 });
+      }
+      return baseFetch(url, init);
+    }) as typeof fetch;
+
+    await expect(h.cloudService.requestOfflineDownload(localTrackId)).rejects.toThrow(/download failed|500/i);
+    expect(h.cloudService.pendingOfflineIds()).toEqual([]);
+    const retry = await h.cloudService.requestOfflineDownload(localTrackId);
+    expect(retry.status).toBe('downloaded');
+    expect(audioRequests).toBe(2);
+  });
+
+  it('prunes in-memory offline download states when a track leaves the library', async () => {
+    const h = createHarness({ audioAvailable: false });
+    await Promise.all([h.libraryStore.load(), h.playlistStore.load(), h.cloudStore.load()]);
+    await h.cloudService.configure({ baseUrl: 'https://muify.example.test', token: TOKEN });
+    await h.cloudService.setIncludeUnavailableTracks(true);
+    await h.cloudService.syncNow();
+    const localTrackId = cloudTrackLocalId(TRACK_ID);
+    await h.cloudService.requestOfflineDownload(localTrackId);
+    expect(h.cloudService.status().offlineDownloads[localTrackId]).toEqual({ phase: 'queued', progress: null });
+
+    await h.libraryService.mutateLibrary((library) => {
+      const tracks = { ...library.tracks };
+      delete tracks[localTrackId];
+      return { ...library, tracks };
+    });
+    expect(h.cloudService.status().offlineDownloads).toEqual({});
   });
 });

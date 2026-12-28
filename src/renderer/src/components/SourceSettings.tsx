@@ -83,7 +83,6 @@ export function CloudArchiveCard() {
   const {
     cloud,
     configureCloud,
-    setCloudUseForDownloads,
     setCloudIncludeUnavailableTracks,
     syncCloud,
     cancelCloudSync,
@@ -110,8 +109,7 @@ export function CloudArchiveCard() {
     setConnecting(true);
     const result = await configureCloud({
       baseUrl: baseUrl.trim(),
-      token: token.trim().length > 0 ? token.trim() : undefined,
-      useForDownloads: cloud.useForDownloads
+      token: token.trim().length > 0 ? token.trim() : undefined
     });
     setConnecting(false);
     if (result.ok) {
@@ -159,7 +157,7 @@ export function CloudArchiveCard() {
                 : 'Not connected'
             }
           />
-          {connected ? <span className="settings-summary">{cloud.useForDownloads ? 'Cloud-first downloads on' : 'Streaming mode'}</span> : null}
+          {connected ? <span className="settings-summary">Streaming &amp; offline downloads</span> : null}
         </div>
 
         <form className="source-form" onSubmit={(event) => void handleSubmit(event)} noValidate>
@@ -242,25 +240,11 @@ export function CloudArchiveCard() {
           </div>
         </form>
 
-        <label className="switch-row">
-          <span className="switch-row__text">
-            <strong>Use cloud for missing downloads</strong>
-            <span>
-              When on, Download and Download missing check your cloud archive first: available audio downloads immediately,
-              and missing tracks are queued on the archive with their status shown inline. Nothing is mirrored in the
-              background.
-            </span>
-          </span>
-          <input
-            type="checkbox"
-            role="switch"
-            className="switch"
-            checked={cloud.useForDownloads}
-            onChange={(event) => void setCloudUseForDownloads(event.target.checked)}
-            disabled={!connected || connecting || disconnecting}
-            aria-label="Use cloud for missing downloads"
-          />
-        </label>
+        <div className="settings-callout settings-callout--inline">
+          Playing a cloud-linked track streams it straight from the archive — nothing is copied to this computer unless you
+          ask. Download and Download missing save offline copies; tracks whose audio is still being acquired are queued in
+          the Cloud archive and download automatically once ready.
+        </div>
 
         <label className="switch-row">
           <span className="switch-row__text">
