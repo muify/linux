@@ -1,6 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { Route } from '../../../shared/types';
+import { useI18n } from '../i18n';
+import type { TranslationKey, TFunction } from '../i18n';
 
 interface NavigationContextValue {
   route: Route;
@@ -51,32 +53,38 @@ function sameRoute(a: Route, b: Route): boolean {
  * Titles for top-level screens. Detail screens (playlist, album, artist, mix)
  * set their own document.title once they know the item's name.
  */
-function titleForRoute(route: Route): string | null {
+function titleKeyForRoute(route: Route): TranslationKey | null {
   switch (route.name) {
     case 'home':
-      return 'Muify';
+      return null;
     case 'search':
-      return 'Search • Muify';
+      return 'title.search';
     case 'library':
-      return 'Your Library • Muify';
+      return 'title.library';
     case 'liked':
-      return 'Liked Songs • Muify';
+      return 'title.liked';
     case 'downloads':
-      return 'Downloads • Muify';
+      return 'title.downloads';
     case 'archive':
-      return 'Internet Archive • Muify';
     case 'archiveSearch':
-      return 'Internet Archive • Muify';
+      return 'title.archive';
     case 'collection':
-      return 'Artist collection • Muify';
+      return 'title.collection';
     case 'settings':
-      return 'Settings • Muify';
+      return 'title.settings';
     default:
       return null;
   }
 }
 
+function titleForRoute(t: TFunction, route: Route): string | null {
+  if (route.name === 'home') return 'Muify';
+  const key = titleKeyForRoute(route);
+  return key ? t(key) : null;
+}
+
 export function NavigationProvider({ children }: { children: ReactNode }) {
+  const { t } = useI18n();
   const [history, setHistory] = useState<HistoryState>({ entries: [{ name: 'home' }], index: 0 });
   const [searchQuery, setSearchQuery] = useState('');
   const [focusSearchSignal, setFocusSearchSignal] = useState(0);
@@ -130,9 +138,9 @@ export function NavigationProvider({ children }: { children: ReactNode }) {
   const route = history.entries[history.index];
 
   useEffect(() => {
-    const title = titleForRoute(route);
+    const title = titleForRoute(t, route);
     if (title !== null) document.title = title;
-  }, [route]);
+  }, [route, t]);
 
   const navigationValue = useMemo<NavigationContextValue>(
     () => ({

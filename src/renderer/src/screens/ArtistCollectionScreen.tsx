@@ -1,5 +1,5 @@
 import { useEffect, useMemo } from 'react';
-import { formatLongDuration, songCountLabel } from '../../../shared/library';
+
 import type { Track } from '../../../shared/types';
 import { EmptyState } from '../components/EmptyState';
 import { HeartIcon, DownloadIcon, PlayIcon, ShuffleIcon } from '../components/Icons';
@@ -8,6 +8,8 @@ import { TrackList } from '../components/TrackList';
 import { useLibrary } from '../state/library';
 import { useNavigation } from '../state/navigation';
 import { usePlayer } from '../state/player';
+import { useI18n } from '../i18n';
+import { formatLocalLongDuration, songCountLabel } from '../i18n/format';
 
 export function ArtistCollectionScreen({
   artistId,
@@ -16,13 +18,14 @@ export function ArtistCollectionScreen({
   artistId: string;
   kind: 'liked' | 'downloaded';
 }) {
+  const { t, language } = useI18n();
   const { artists, tracksById, isLiked, hasLocalFile, downloadMissingTracks } = useLibrary();
   const { state, currentTrack, playContext, togglePlay, shufflePlay } = usePlayer();
   const { navigate } = useNavigation();
   const artist = artists.find((item) => item.id === artistId);
 
   useEffect(() => {
-    if (artist) document.title = `${artist.name} — ${kind === 'liked' ? 'Liked' : 'Downloaded'} • Muify`;
+    if (artist) document.title = `${artist.name} — ${kind === 'liked' ? t('collection.liked') : t('collection.downloaded')} • Muify`;
   }, [artist, kind]);
 
   const tracks = useMemo<Array<{ track: Track; index: number }>>(() => {
@@ -39,10 +42,7 @@ export function ArtistCollectionScreen({
 
   if (!artist) {
     return (
-      <NotFound
-        title="Artist not found"
-        message="There are no songs by this artist in your library right now."
-      />
+      <NotFound title={t('collection.notFoundTitle')} message={t('collection.notFoundMessage')} />
     );
   }
 
@@ -68,31 +68,31 @@ export function ArtistCollectionScreen({
   return (
     <div className="screen detail-screen collection-screen">
       <header className="collection-head">
-        <p className="eyebrow">Artist collection</p>
+        <p className="eyebrow">{t('collection.eyebrow')}</p>
         <h1 className="page-title">
-          {artist.name} · {kind === 'liked' ? 'Liked' : 'Downloaded'}
+          {t('collection.title', { artist: artist.name, kind: kind === 'liked' ? t('collection.liked') : t('collection.downloaded') })}
         </h1>
         <p className="page-sub">
-          {songCountLabel(ids.length)}
-          {resolved.length > 0 ? ` • ${formatLongDuration(totalMs)}` : ''}
+          {songCountLabel(t, language, ids.length)}
+          {resolved.length > 0 ? ` • ${formatLocalLongDuration(t, language, totalMs)}` : ''}
         </p>
         <div className="detail-actions">
           <button type="button" className="btn btn--primary" disabled={ids.length === 0} onClick={handlePlay}>
             <PlayIcon size={18} />
-            {playing ? 'Pause' : 'Play'}
+            {playing ? t('common.pause') : t('common.play')}
           </button>
           <button type="button" className="btn btn--outline" disabled={ids.length === 0} onClick={handleShuffle}>
             <ShuffleIcon size={18} />
-            Shuffle
+            {t('collection.shuffle')}
           </button>
           {kind === 'liked' && missing.length > 0 ? (
             <button type="button" className="btn btn--outline" onClick={() => void downloadMissingTracks(missing.map((track) => track.id))}>
               <DownloadIcon size={18} />
-              Download missing ({missing.length})
+              {t('collection.downloadMissing', { count: missing.length })}
             </button>
           ) : null}
           <button type="button" className="btn btn--ghost" onClick={() => navigate({ name: 'artist', id: artist.id })}>
-            Back to artist
+            {t('collection.backToArtist')}
           </button>
         </div>
       </header>
@@ -102,15 +102,15 @@ export function ArtistCollectionScreen({
           <EmptyState
             compact
             icon={kind === 'liked' ? <HeartIcon size={26} /> : <DownloadIcon size={26} />}
-            title={kind === 'liked' ? 'No liked songs by this artist yet' : 'Nothing downloaded for this artist yet'}
+            title={kind === 'liked' ? t('collection.noLikedTitle') : t('collection.noDownloadedTitle')}
             description={
               kind === 'liked'
-                ? 'Heart songs by this artist and they will appear here.'
-                : 'Download tracks by this artist and they will appear here for offline listening.'
+                ? t('collection.noLikedDescription')
+                : t('collection.noDownloadedDescription')
             }
             actions={
               <button type="button" className="btn btn--outline" onClick={() => navigate({ name: 'artist', id: artist.id })}>
-                Open artist
+                {t('collection.openArtist')}
               </button>
             }
           />
@@ -122,7 +122,7 @@ export function ArtistCollectionScreen({
             showAlbum
             showDateAdded
             showCover
-            label={`${kind === 'liked' ? 'Liked' : 'Downloaded'} songs by ${artist.name}`}
+            label={t('collection.songsLabel', { kind: kind === 'liked' ? t('collection.liked') : t('collection.downloaded'), artist: artist.name })}
           />
         )}
       </div>

@@ -4,7 +4,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/muify/linux/main/install.sh | bash
 #
 # Options (environment variables):
-#   MUIFY_VERSION=v1.2.1        Install a specific release tag (default: latest)
+#   MUIFY_VERSION=v1.3.1        Install a specific release tag (default: latest)
 #   MUIFY_INSTALL_DIR=~/.local/bin   Where to put the `muify` executable
 #   MUIFY_NO_DESKTOP=1          Skip the .desktop entry and icon
 #
@@ -134,7 +134,10 @@ if [[ "${MUIFY_NO_DESKTOP:-0}" != "1" ]]; then
     </linearGradient>
   </defs>
   <rect x="20" y="20" width="472" height="472" rx="116" fill="url(#g)"/>
-  <path fill="#050505" transform="translate(80 72) scale(16)" d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/>
+  <g fill="none" stroke="#050505" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" transform="translate(103 8) scale(16.5)">
+    <path d="M6.8 7v12.2c0 2.2-1.2 3.4-2.9 3.4-1.2 0-2.1-.6-2.6-1.5"/>
+    <path d="M6.8 7v4.2c0 4.4 2.3 6.8 5.2 6.8s5.2-2.4 5.2-6.8V7"/>
+  </g>
 </svg>
 SVG
 

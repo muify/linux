@@ -3,13 +3,15 @@
  * the renderer and the unit tests. Keep this file free of Node or DOM APIs.
  */
 
-export const APP_VERSION = '1.2.1';
+export const APP_VERSION = '1.3.1';
 export const GITHUB_OWNER = 'muify';
 export const GITHUB_REPO = 'linux';
 export const GITHUB_RELEASES_API = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest`;
 export const PROJECT_URL = `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}`;
 
 export const AUDIO_EXTENSIONS = ['mp3', 'flac', 'm4a', 'm4b', 'aac', 'ogg', 'oga', 'opus', 'wav', 'webm'] as const;
+
+import type { AppLanguage } from './i18n';
 
 export type TrackSource = 'local' | 'cloud' | 'spotify' | 'telegram' | 'archive' | 'direct' | 'torrent' | 'catalog' | 'import';
 
@@ -120,6 +122,8 @@ export type EqualizerPreset = 'flat' | 'bass' | 'rock' | 'pop' | 'vocal' | 'elec
 
 export interface Settings {
   version: 1;
+  /** UI language; missing values in older settings.json files migrate to Persian. */
+  language: AppLanguage;
   autoCheckUpdates: boolean;
   lastUpdateCheckAt: number | null;
   downloadQuality: DownloadQuality;
@@ -239,6 +243,7 @@ export type MixKind = 'genre' | 'liked' | 'library';
 
 export const DEFAULT_SETTINGS: Settings = {
   version: 1,
+  language: 'fa',
   autoCheckUpdates: true,
   lastUpdateCheckAt: null,
   downloadQuality: 'high',

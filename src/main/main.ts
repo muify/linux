@@ -7,6 +7,7 @@ import {
   globalShortcut,
   ipcMain,
   protocol,
+  safeStorage,
   screen,
   session,
   shell
@@ -26,6 +27,7 @@ import { UpdateManager } from './updates';
 import { isAutomaticUpdateCheckDue } from '../shared/update-core';
 import { CloudService } from './cloud-service';
 import { CloudPoller } from './cloud-poller';
+import { AccountService } from './account-service';
 import { StreamCache, STREAM_CACHE_DEFAULT_MAX_BYTES } from './stream-cache';
 import { handleCloudAudioRequest } from './cloud-audio-proxy';
 import { TelegramService } from './telegram-service';
@@ -53,12 +55,15 @@ import type { LegalSourceMatch } from '../shared/smart-match';
 import { coverIdForUrl } from '../shared/covers';
 import { defaultCloudState, sanitizeCloudState } from '../shared/cloud';
 import type { CloudState, CloudStatus } from '../shared/cloud';
+import { accountErrorMessage, defaultAccountStore, normalizeAccountBaseUrl, sanitizeAccountStore } from '../shared/account';
+import type { AccountStoreData, AccountStatus } from '../shared/account';
 import { emptyTelegramState, sanitizeTelegramState } from '../shared/telegram';
 import type { TelegramState, TelegramStatus } from '../shared/telegram';
 import { sanitizeImportStatus } from '../shared/spotify-import';
 import type { ImportStatus } from '../shared/spotify-import';
 import {
   ValidationError,
+  applySettingsPatch,
   isAllowedExternalUrl,
   isAllowedWebUrl,
   isValidCoverId,
@@ -129,6 +134,16 @@ const CHANNELS = {
   cloudStreamCacheStatus: 'cloud:stream-cache-status',
   cloudClearStreamCache: 'cloud:stream-cache-clear',
   cloudState: 'cloud:state',
+  accountSetBaseUrl: 'account:set-base-url',
+  accountGetCaptcha: 'account:get-captcha',
+  accountRegister: 'account:register',
+  accountLogin: 'account:login',
+  accountDeviceStart: 'account:device-start',
+  accountDeviceCancel: 'account:device-cancel',
+  accountOpenDevicePage: 'account:open-device-page',
+  accountSignOut: 'account:sign-out',
+  accountRefresh: 'account:refresh',
+  accountState: 'account:state',
   telegramConnect: 'telegram:connect',
   telegramSetServerUrl: 'telegram:set-server-url',
   telegramSetProxyUrl: 'telegram:set-proxy-url',
@@ -212,12 +227,14 @@ let playlistsStore: JsonStore<PlaylistsData>;
 let settingsStore: JsonStore<Settings>;
 let stateStore: JsonStore<PersistedPlaybackState | null>;
 let cloudStore: JsonStore<CloudState>;
+let accountStore: JsonStore<AccountStoreData>;
 let telegramStore: JsonStore<TelegramState>;
 let importStore: JsonStore<ImportStatus>;
 let libraryService: LibraryService;
 let playlistService: PlaylistService;
 let updateManager: UpdateManager;
 let cloudService: CloudService;
+let accountService: AccountService;
 let cloudPoller: CloudPoller | null = null;
 let cloudForeground = false;
 let telegramService: TelegramService;
@@ -436,6 +453,7 @@ async function serveRemoteCover(request: Request, coverId: string, coverPath: st
     const remoteUrl = remoteCoverUrlFor(coverId);
     if (!remoteUrl) return notFound();
     try {
+      // ui-craft-detect-ignore-next-line
       const response = await fetch(remoteUrl, {
         headers: { Accept: 'image/*', 'User-Agent': 'Muify/1.0 (Linux; local music client)' }
       });
@@ -950,6 +968,7 @@ function registerIpc(): void {
       updateState: updateManager.getUiState(),
       scan: libraryService.getProgress(),
       cloud: cloudService.status(),
+      account: accountService.getStatus(),
       telegram: telegramService.status(),
       imports: importService.status(),
       history: historyService.status(),
@@ -1016,12 +1035,7 @@ function registerIpc(): void {
   ipcMain.handle(CHANNELS.saveSettings, async (_event, raw: unknown): Promise<Settings> => {
     const patch = sanitizeSettingsPatch(raw);
     const current = settingsStore.get();
-    const next: Settings = { ...current };
-    for (const [key, value] of Object.entries(patch)) {
-      if (value !== undefined) {
-        (next as unknown as Record<string, unknown>)[key] = value;
-      }
-    }
+    const next: Settings = applySettingsPatch(current, patch);
     await settingsStore.save(next);
     if (patch.autoCheckUpdates) {
       void runUpdateCheck(false).catch((error) => logError('automatic update check failed', error));
@@ -1085,12 +1099,105 @@ function registerIpc(): void {
     if (input.token !== undefined && input.token !== null && typeof input.token !== 'string') {
       throw new ValidationError('API token must be a string.');
     }
+    const baseUrl = normalizeAccountBaseUrl(input.baseUrl);
+    if (!baseUrl) throw new ValidationError(accountErrorMessage('invalid_url'));
     const status = await cloudService.configure({
-      baseUrl: input.baseUrl,
+      baseUrl,
       token: typeof input.token === 'string' ? input.token : undefined
     });
+    try {
+      const migrated = await accountService.migrateLegacyToken();
+      if (migrated) {
+        cloudService.notifyAuthChanged();
+        void accountService
+          .refreshMe()
+          .catch((error) => logError('account refresh failed:', error instanceof Error ? error.message : error));
+      }
+    } catch (error) {
+      logError('cloud token migration failed:', error instanceof Error ? error.message : error);
+    }
     cloudPoller?.update({ resetSchedule: true });
     return status;
+  });
+
+  // -------------------------------------------------------------------------
+  // Account authentication
+  // -------------------------------------------------------------------------
+
+  ipcMain.handle(CHANNELS.accountSetBaseUrl, async (_event, rawUrl: unknown) => {
+    if (typeof rawUrl !== 'string' || rawUrl.length > 2048) {
+      throw new ValidationError('Enter a valid Cloud server URL.');
+    }
+    return await accountService.setBaseUrl(rawUrl);
+  });
+
+  ipcMain.handle(CHANNELS.accountGetCaptcha, async () => {
+    return await accountService.getCaptcha();
+  });
+
+  ipcMain.handle(CHANNELS.accountRegister, async (_event, raw: unknown) => {
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      throw new ValidationError('Invalid account details.');
+    }
+    const input = raw as Record<string, unknown>;
+    if (typeof input.email !== 'string' || input.email.length === 0 || input.email.length > 320) {
+      throw new ValidationError('Enter a valid email address.');
+    }
+    if (typeof input.password !== 'string' || input.password.length === 0 || input.password.length > 1024) {
+      throw new ValidationError('Enter a password.');
+    }
+    const optional = (value: unknown, max: number): string | undefined =>
+      typeof value === 'string' && value.length <= max ? value : undefined;
+    return await accountService.register({
+      email: input.email,
+      password: input.password,
+      captchaId: optional(input.captchaId, 512),
+      captchaAnswer: optional(input.captchaAnswer, 256),
+      displayName: optional(input.displayName, 120)
+    });
+  });
+
+  ipcMain.handle(CHANNELS.accountLogin, async (_event, raw: unknown) => {
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      throw new ValidationError('Invalid account details.');
+    }
+    const input = raw as Record<string, unknown>;
+    if (typeof input.email !== 'string' || input.email.length === 0 || input.email.length > 320) {
+      throw new ValidationError('Enter a valid email address.');
+    }
+    if (typeof input.password !== 'string' || input.password.length === 0 || input.password.length > 1024) {
+      throw new ValidationError('Enter a password.');
+    }
+    const optional = (value: unknown, max: number): string | undefined =>
+      typeof value === 'string' && value.length <= max ? value : undefined;
+    return await accountService.login({
+      email: input.email,
+      password: input.password,
+      captchaId: optional(input.captchaId, 512),
+      captchaAnswer: optional(input.captchaAnswer, 256)
+    });
+  });
+
+  ipcMain.handle(CHANNELS.accountDeviceStart, async () => {
+    return await accountService.startDeviceFlow();
+  });
+
+  ipcMain.handle(CHANNELS.accountDeviceCancel, async () => {
+    return await accountService.cancelDeviceFlow();
+  });
+
+  ipcMain.handle(CHANNELS.accountOpenDevicePage, async () => {
+    return await accountService.openDevicePage();
+  });
+
+  ipcMain.handle(CHANNELS.accountSignOut, async () => {
+    const status = await accountService.signOut();
+    cloudPoller?.update({ resetSchedule: true });
+    return status;
+  });
+
+  ipcMain.handle(CHANNELS.accountRefresh, async () => {
+    return await accountService.refreshMe();
   });
 
   ipcMain.handle(CHANNELS.cloudSetIncludeUnavailableTracks, async (_event, rawValue: unknown) => {
@@ -1230,6 +1337,7 @@ function registerIpc(): void {
         .enrichMissing({ limit: 25 })
         .catch((error) => logError('auto enrichment after import failed:', error instanceof Error ? error.message : error));
     }
+    cloudService.notifyLibraryImported();
     return imported;
   });
 
@@ -1248,6 +1356,7 @@ function registerIpc(): void {
         .enrichMissing({ limit: 25 })
         .catch((error) => logError('auto enrichment after import failed:', error instanceof Error ? error.message : error));
     }
+    cloudService.notifyLibraryImported();
     return result;
   });
 
@@ -1681,6 +1790,11 @@ async function initServices(): Promise<void> {
     defaultCloudState,
     (raw) => sanitizeCloudState(raw)
   );
+  accountStore = new JsonStore<AccountStoreData>(
+    path.join(userData, 'account.json'),
+    defaultAccountStore,
+    (raw) => sanitizeAccountStore(raw)
+  );
   telegramStore = new JsonStore<TelegramState>(
     path.join(userData, 'telegram.json'),
     () => emptyTelegramState(),
@@ -1718,6 +1832,7 @@ async function initServices(): Promise<void> {
     settingsStore.load(),
     stateStore.load(),
     cloudStore.load(),
+    accountStore.load(),
     telegramStore.load(),
     importStore.load(),
     historyStore.load(),
@@ -1756,12 +1871,44 @@ async function initServices(): Promise<void> {
     onState: (state: EnrichmentState) => sendToRenderer(CHANNELS.enrichmentState, state),
     onProgress: (progress: EnrichmentProgress) => sendToRenderer(CHANNELS.enrichmentProgress, progress)
   });
+  accountService = new AccountService({
+    store: accountStore,
+    cloudStore,
+    safeStorage: {
+      isEncryptionAvailable: () => safeStorage.isEncryptionAvailable(),
+      encryptString: (plainText) => safeStorage.encryptString(plainText),
+      decryptString: (encrypted) => safeStorage.decryptString(encrypted),
+      getSelectedStorageBackend: () =>
+        process.platform === 'linux' && typeof safeStorage.getSelectedStorageBackend === 'function'
+          ? safeStorage.getSelectedStorageBackend()
+          : 'unknown'
+    },
+    platform: process.platform,
+    openExternal: async (url) => {
+      await shell.openExternal(url);
+    },
+    onState: (status: AccountStatus) => sendToRenderer(CHANNELS.accountState, status),
+    onSignedIn: async ({ baseUrl }) => {
+      try {
+        await cloudService.configure({ baseUrl });
+        cloudPoller?.update({ resetSchedule: true });
+      } catch (error) {
+        logError('cloud configure after sign-in failed:', error instanceof Error ? error.message : error);
+      }
+    },
+    onAuthChanged: () => {
+      cloudService?.notifyAuthChanged();
+      cloudPoller?.update({ resetSchedule: true });
+    }
+  });
   cloudService = new CloudService({
     store: cloudStore,
     libraryService,
     playlistService,
     userDataDir: userData,
-    onState: (status: CloudStatus) => sendToRenderer(CHANNELS.cloudState, status)
+    onState: (status: CloudStatus) => sendToRenderer(CHANNELS.cloudState, status),
+    tokenProvider: () => accountService.getActiveToken(),
+    onUnauthorized: () => accountService.markExpired()
   });
   cloudPoller = new CloudPoller({
     fetchStatuses: (ids) => cloudService.fetchTrackStatuses(ids),
@@ -1769,10 +1916,17 @@ async function initServices(): Promise<void> {
     autoDownload: (ids) => cloudService.autoDownloadPendingOffline(ids),
     pendingStatusIds: () => (cloudService.isCloudConfigured() ? cloudService.pollingStatusIds() : []),
     isForeground: () => cloudAppForeground(),
-    onUnauthorized: (message) => cloudService.recordPollingAuthError(message),
+    onUnauthorized: async (message) => {
+      await accountService.markExpired();
+      await cloudService.recordPollingAuthError(message);
+    },
     onPollSuccess: () => cloudService.clearPollingAuthError(),
     log: (message) => log(message)
   });
+  await accountService.init({ refresh: false });
+  void accountService
+    .refreshMe()
+    .catch((error) => logError('account refresh failed:', error instanceof Error ? error.message : error));
   telegramService = new TelegramService({
     store: telegramStore,
     libraryService,
@@ -1906,6 +2060,7 @@ if (!gotSingleInstanceLock) {
       settingsStore.flush(),
       stateStore.flush(),
       cloudStore.flush(),
+      accountStore.flush(),
       telegramStore.flush(),
       importStore.flush(),
       historyStore.flush(),

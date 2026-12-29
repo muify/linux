@@ -88,7 +88,10 @@ export function UIProvider({ children }: { children: ReactNode }) {
 
   const openContextMenuAtElement = useCallback((element: HTMLElement, items: MenuItem[]) => {
     const rect = element.getBoundingClientRect();
-    const x = Math.min(window.innerWidth - 252, Math.max(8, rect.right - 236));
+    const rtl = document.documentElement.dir === 'rtl';
+    const x = rtl
+      ? Math.min(window.innerWidth - 252, Math.max(8, rect.left))
+      : Math.min(window.innerWidth - 252, Math.max(8, rect.right - 236));
     const y = rect.bottom + 6;
     setContextMenu({ x, y, items, trigger: element });
   }, []);

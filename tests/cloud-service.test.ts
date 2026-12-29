@@ -380,7 +380,9 @@ describe('CloudService', () => {
       title: 'The Beloved',
       artistId: 'ar-1111111111111111',
       albumId: 'al-2222222222222222',
-      trackId: TRACK_ID
+      trackId: TRACK_ID,
+      isrc: 'GBAAA0400123',
+      durationMs: 300000
     });
     expect(h.cloudService.pendingStatusIds()).toEqual([TRACK_ID]);
     expect(h.cloudService.pendingOfflineIds()).toEqual([]);
@@ -629,7 +631,8 @@ describe('CloudService', () => {
       kind: 'track',
       artist: 'The Pineapple Thief',
       album: 'Tightly Unwound',
-      title: 'Shoot First'
+      title: 'Shoot First',
+      durationMs: 180000
     });
     expect(h.libraryService.getLibrary().tracks[localId].cloud).toMatchObject({
       trackId: TRACK_ID,
@@ -1267,5 +1270,92 @@ describe('CloudService', () => {
       return { ...library, tracks };
     });
     expect(h.cloudService.status().offlineDownloads).toEqual({});
+  });
+
+  it('downloads immediately when /v1/requests resolves a track to archived audio', async () => {
+    const h = createHarness({
+      audioAvailable: false,
+      requestResult: {
+        kind: 'track',
+        queued: 0,
+        alreadyQueued: 0,
+        alreadyAvailable: 1,
+        trackId: TRACK_ID,
+        trackIds: [TRACK_ID],
+        audioAvailable: true,
+        reusedFrom: 'tr-source000000001'
+      }
+    });
+    await Promise.all([h.libraryStore.load(), h.playlistStore.load(), h.cloudStore.load()]);
+    await h.cloudService.configure({ baseUrl: 'https://muify.example.test', token: TOKEN });
+    await h.cloudService.setIncludeUnavailableTracks(true);
+    await h.cloudService.syncNow();
+    const localTrackId = cloudTrackLocalId(TRACK_ID);
+    const result = await h.cloudService.requestOfflineDownload(localTrackId);
+    expect(result.status).toBe('downloaded');
+    const track = h.libraryService.getLibrary().tracks[localTrackId];
+    expect(track.cloud).toMatchObject({
+      trackId: TRACK_ID,
+      audioAvailable: true,
+      audioStatus: 'available'
+    });
+    expect(track.path).toContain('cloud-audio');
+    expect(h.cloudService.pendingStatusIds()).toEqual([]);
+    expect(h.cloudService.pendingOfflineIds()).toEqual([]);
+    expect(h.cloudService.status().offlineDownloads).toEqual({});
+  });
+
+  it('links an unlinked request to archived audio without status polls', async () => {
+    const h = createHarness({
+      audioAvailable: false,
+      requestResult: {
+        kind: 'track',
+        queued: 0,
+        alreadyQueued: 0,
+        alreadyAvailable: 1,
+        trackId: TRACK_ID,
+        trackIds: [TRACK_ID],
+        artistId: 'ar-1111111111111111',
+        albumId: 'al-2222222222222222',
+        audioAvailable: true
+      }
+    });
+    await Promise.all([h.libraryStore.load(), h.playlistStore.load(), h.cloudStore.load()]);
+    await h.cloudService.configure({ baseUrl: 'https://muify.example.test', token: TOKEN });
+    const localId = 't_catalog_unlinked';
+    await h.libraryService.mutateLibrary((library) => ({
+      ...library,
+      tracks: {
+        ...library.tracks,
+        [localId]: makeTrack({
+          id: localId,
+          title: 'Big Thing (Remastered)',
+          artist: 'No Clear Mind',
+          album: 'Makena',
+          albumArtist: 'No Clear Mind',
+          path: '',
+          durationMs: 330000,
+          isrc: 'QZ4JJ1653119'
+        })
+      }
+    }));
+    const result = await h.cloudService.requestTrack(localId);
+    expect(result.alreadyAvailable).toBe(1);
+    const track = h.libraryService.getLibrary().tracks[localId];
+    expect(track.cloud).toMatchObject({
+      trackId: TRACK_ID,
+      audioAvailable: true,
+      audioStatus: 'available',
+      streamPath: `/v1/tracks/${TRACK_ID}/audio`
+    });
+    expect(h.cloudService.pendingStatusIds()).toEqual([]);
+    await expect(h.cloudService.openCloudAudio(track, { range: 'bytes=0-9' })).resolves.toMatchObject({
+      status: 206
+    });
+    const requestCall = h.calls.find((call) => call.url.endsWith('/v1/requests'))!;
+    expect(JSON.parse(requestCall.body!)).toMatchObject({
+      isrc: 'QZ4JJ1653119',
+      durationMs: 330000
+    });
   });
 });

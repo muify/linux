@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { albumIdFor, formatBytes } from '../../../shared/library';
+import type { AppLanguage } from '../../../shared/i18n';
 import type { DownloadTask, StorageSummary } from '../../../shared/downloads';
 import type { TorrentTask } from '../../../shared/torrent';
 import { EmptyState } from '../components/EmptyState';
@@ -18,25 +19,38 @@ import { useNavigation } from '../state/navigation';
 import { useToast } from '../state/toast';
 import { useUI } from '../state/ui';
 import { cleanErrorMessage, cx } from '../utils';
+import { useI18n } from '../i18n';
+import type { TFunction } from '../i18n';
+import { formatNumber } from '../i18n/format';
+import { localizeBackendMessage } from '../i18n/backend';
 
 function progressPercent(done: number, total: number): number | null {
   if (!Number.isFinite(total) || total <= 0) return null;
   return Math.max(0, Math.min(100, Math.round((done / total) * 100)));
 }
 
-function taskProgressLabel(task: DownloadTask): string {
+function taskProgressLabel(t: TFunction, language: AppLanguage, task: DownloadTask): string {
   const percent = progressPercent(task.bytesDownloaded, task.totalBytes);
   if (task.totalBytes > 0) {
-    return `${formatBytes(task.bytesDownloaded)} of ${formatBytes(task.totalBytes)}${percent !== null ? ` · ${percent}%` : ''}`;
+    const base = t('downloads.status.ofBytes', {
+      done: formatBytes(task.bytesDownloaded),
+      total: formatBytes(task.totalBytes)
+    });
+    return `${base}${percent !== null ? t('downloads.status.percentSuffix', { percent: formatNumber(language, percent) }) : ''}`;
   }
-  return task.bytesDownloaded > 0 ? `${formatBytes(task.bytesDownloaded)} downloaded` : 'Waiting for server…';
+  return task.bytesDownloaded > 0
+    ? t('downloads.status.downloadedBytes', { size: formatBytes(task.bytesDownloaded) })
+    : t('downloads.status.waitingServer');
 }
+
+type BulkAction = 'paused' | 'resumed' | 'stopped' | 'retried' | 'cleared';
 
 function torrentPercent(task: TorrentTask): number | null {
   return progressPercent(task.downloadedBytes, task.totalBytes);
 }
 
 export function DownloadsScreen() {
+  const { t, language } = useI18n();
   const { settings, tracksById, isTrackPlayable } = useLibrary();
   const { downloads, torrents, smartDownloads } = useActivity();
   const { navigate } = useNavigation();
@@ -52,9 +66,9 @@ export function DownloadsScreen() {
       setSummary(next);
       setSummaryError(null);
     } catch (error) {
-      setSummaryError(cleanErrorMessage(error, 'Storage usage could not be read.'));
+      setSummaryError(localizeBackendMessage(t, language, cleanErrorMessage(error, t('downloads.errors.summary'))));
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     void refreshSummary();
@@ -91,25 +105,27 @@ export function DownloadsScreen() {
       if (successMessage) toast(successMessage, 'success');
       await refreshSummary();
     } catch (error) {
-      toast(cleanErrorMessage(error, 'The download action failed.'), 'error');
+      toast(localizeBackendMessage(t, language, cleanErrorMessage(error, t('downloads.errors.action'))), 'error');
     } finally {
       setBusyAction(null);
     }
   };
 
-  const runBulk = async (
-    key: string,
-    action: () => Promise<number>,
-    verb: string
-  ) => {
+  const runBulk = async (key: string, action: () => Promise<number>, kind: BulkAction) => {
     if (busyAction) return;
     setBusyAction(key);
     try {
       const count = await action();
-      toast(count > 0 ? `${verb} ${count} ${count === 1 ? 'task' : 'tasks'}.` : 'Nothing to update.', count > 0 ? 'success' : 'info');
+      const message =
+        count > 0
+          ? t(count === 1 ? `downloads.bulk.${kind}.one` : `downloads.bulk.${kind}.other`, {
+              count: formatNumber(language, count)
+            })
+          : t('downloads.bulk.nothing');
+      toast(message, count > 0 ? 'success' : 'info');
       await refreshSummary();
     } catch (error) {
-      toast(cleanErrorMessage(error, 'The download queue could not be updated.'), 'error');
+      toast(localizeBackendMessage(t, language, cleanErrorMessage(error, t('downloads.errors.queue'))), 'error');
     } finally {
       setBusyAction(null);
     }
@@ -130,19 +146,21 @@ export function DownloadsScreen() {
     return (
       <li key={task.trackId} className={cx('download-row', `download-row--${section}`)}>
         <div className="download-row__main">
-          <strong className="download-row__title">{task.title || track?.title || 'Downloading audio'}</strong>
+          <strong className="download-row__title">{task.title || track?.title || t('downloads.status.downloadingAudio')}</strong>
           <span className="download-row__sub">
-            {[task.artist || track?.artist, task.album || track?.album].filter(Boolean).join(' · ') || 'Audio download'}
+            {[task.artist || track?.artist, task.album || track?.album].filter(Boolean).join(' · ') || t('downloads.status.audioDownload')}
           </span>
           <span className="download-row__meta">
             <span className="source-badge">{task.sourceLabel}</span>
-            {task.status === 'downloading' ? taskProgressLabel(task) : null}
-            {task.status === 'queued' ? 'Queued' : null}
-            {task.status === 'paused' ? `${taskProgressLabel(task)} · Paused` : null}
-            {task.status === 'failed' ? task.error || 'Download failed' : null}
-            {task.status === 'cancelled' ? task.error || 'Stopped' : null}
+            {task.status === 'downloading' ? taskProgressLabel(t, language, task) : null}
+            {task.status === 'queued' ? t('downloads.status.queued') : null}
+            {task.status === 'paused'
+              ? t('downloads.status.pausedSuffix', { progress: taskProgressLabel(t, language, task) })
+              : null}
+            {task.status === 'failed' ? localizeBackendMessage(t, language, task.error) || t('downloads.status.failed') : null}
+            {task.status === 'cancelled' ? localizeBackendMessage(t, language, task.error) || t('downloads.status.stopped') : null}
             {task.status === 'completed'
-              ? `Saved on this computer${task.finishedAt ? ` · ${formatBytes(track?.size ?? task.bytesDownloaded)}` : ''}`
+              ? `${t('downloads.status.saved')}${task.finishedAt ? ` · ${formatBytes(track?.size ?? task.bytesDownloaded)}` : ''}`
               : null}
           </span>
         </div>
@@ -150,7 +168,7 @@ export function DownloadsScreen() {
           <div
             className="progress-bar download-row__progress"
             role="progressbar"
-            aria-label={`Download progress for ${task.title || 'track'}`}
+            aria-label={t('downloads.task.progressAria', { title: task.title || t('downloads.task.trackFallback') })}
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={percent ?? undefined}
@@ -167,9 +185,9 @@ export function DownloadsScreen() {
               type="button"
               className="btn btn--outline btn--sm"
               disabled={busy}
-              onClick={() => void runTaskAction(`task-${task.trackId}`, () => window.muify.pauseDownload(task.trackId), 'Download paused.')}
+              onClick={() => void runTaskAction(`task-${task.trackId}`, () => window.muify.pauseDownload(task.trackId), t('downloads.task.pausedToast'))}
             >
-              <PauseIcon size={14} /> Pause
+              <PauseIcon size={14} /> {t('common.pause')}
             </button>
           ) : null}
           {task.status === 'paused' ? (
@@ -177,9 +195,9 @@ export function DownloadsScreen() {
               type="button"
               className="btn btn--primary btn--sm"
               disabled={busy}
-              onClick={() => void runTaskAction(`task-${task.trackId}`, () => window.muify.resumeDownload(task.trackId), 'Download resumed.')}
+              onClick={() => void runTaskAction(`task-${task.trackId}`, () => window.muify.resumeDownload(task.trackId), t('downloads.task.resumedToast'))}
             >
-              <PlayIcon size={14} /> Resume
+              <PlayIcon size={14} /> {t('common.resume')}
             </button>
           ) : null}
           {task.status === 'downloading' || task.status === 'queued' || task.status === 'paused' ? (
@@ -187,9 +205,9 @@ export function DownloadsScreen() {
               type="button"
               className="btn btn--ghost btn--sm"
               disabled={busy}
-              onClick={() => void runTaskAction(`task-${task.trackId}`, () => window.muify.cancelDownload(task.trackId), 'Download stopped.')}
+              onClick={() => void runTaskAction(`task-${task.trackId}`, () => window.muify.cancelDownload(task.trackId), t('downloads.task.stoppedToast'))}
             >
-              <StopIcon size={14} /> Stop
+              <StopIcon size={14} /> {t('common.stop')}
             </button>
           ) : null}
           {task.status === 'failed' || task.status === 'cancelled' ? (
@@ -197,14 +215,14 @@ export function DownloadsScreen() {
               type="button"
               className="btn btn--primary btn--sm"
               disabled={busy}
-              onClick={() => void runTaskAction(`task-${task.trackId}`, () => window.muify.retryDownload(task.trackId), 'Retrying download.')}
+              onClick={() => void runTaskAction(`task-${task.trackId}`, () => window.muify.retryDownload(task.trackId), t('downloads.task.retryingToast'))}
             >
-              <RefreshIcon size={14} /> Retry
+              <RefreshIcon size={14} /> {t('common.retry')}
             </button>
           ) : null}
           {task.status === 'completed' && track ? (
             <button type="button" className="btn btn--outline btn--sm" onClick={openAlbum}>
-              Open album
+              {t('downloads.task.openAlbum')}
             </button>
           ) : null}
           {task.status === 'completed' ? (
@@ -216,16 +234,16 @@ export function DownloadsScreen() {
                 void navigate({ name: 'playlist', id: 'pl_local_files' });
               }}
             >
-              Local Files
+              {t('downloads.task.localFiles')}
             </button>
           ) : null}
           <button
             type="button"
             className="icon-btn icon-btn--small"
-            title={task.status === 'completed' ? 'Remove from downloads list (file stays in your library)' : 'Remove task'}
-            aria-label={`Remove ${task.title || 'download'} from the list`}
+            title={task.status === 'completed' ? t('downloads.task.removeTitleCompleted') : t('downloads.task.removeTask')}
+            aria-label={t('downloads.task.removeAria', { title: task.title || t('downloads.task.downloadFallback') })}
             disabled={busy}
-            onClick={() => void runTaskAction(`task-${task.trackId}`, () => window.muify.removeDownload(task.trackId), 'Removed from downloads.')}
+            onClick={() => void runTaskAction(`task-${task.trackId}`, () => window.muify.removeDownload(task.trackId), t('downloads.task.removedToast'))}
           >
             <TrashIcon size={16} />
           </button>
@@ -243,31 +261,45 @@ export function DownloadsScreen() {
         <div className="download-row__main">
           <strong className="download-row__title">{task.name}</strong>
           <span className="download-row__sub">
-            {task.originLabel} · {task.selectedIndices.length} audio {task.selectedIndices.length === 1 ? 'file' : 'files'}
-            {task.files.length > 0 ? ` of ${task.files.length}` : ''}
+            {task.originLabel} ·{' '}
+            {t('downloads.torrent.selected', {
+              count: formatNumber(language, task.selectedIndices.length),
+              unit: t(task.selectedIndices.length === 1 ? 'downloads.torrent.fileOne' : 'downloads.torrent.fileOther')
+            })}
+            {task.files.length > 0 ? t('downloads.torrent.ofTotal', { total: formatNumber(language, task.files.length) }) : ''}
           </span>
           <span className="download-row__meta">
-            <span className="source-badge source-badge--torrent">Torrent</span>
-            {task.status === 'fetching' ? 'Fetching torrent metadata…' : null}
+            <span className="source-badge source-badge--torrent">{t('downloads.torrent.badge')}</span>
+            {task.status === 'fetching' ? t('downloads.torrent.fetching') : null}
             {task.status === 'downloading'
-              ? `${formatBytes(task.downloadedBytes)}${task.totalBytes > 0 ? ` of ${formatBytes(task.totalBytes)}` : ''}${
-                  percent !== null ? ` · ${percent}%` : ''
-                } · ${task.peers} peers · ${formatBytes(task.downloadSpeed)}/s`
+              ? `${formatBytes(task.downloadedBytes)}${
+                  task.totalBytes > 0
+                    ? t('downloads.status.ofBytes', {
+                        done: '',
+                        total: formatBytes(task.totalBytes)
+                      }).trim()
+                    : ''
+                }${
+                  percent !== null ? t('downloads.status.percentSuffix', { percent: formatNumber(language, percent) }) : ''
+                } · ${t('downloads.torrent.peers', { count: formatNumber(language, task.peers) })} · ${formatBytes(task.downloadSpeed)}/s`
               : null}
-            {task.status === 'importing' ? 'Importing audio into Local Files…' : null}
-            {task.status === 'paused' ? `${formatBytes(task.downloadedBytes)}${percent !== null ? ` · ${percent}%` : ''} · Paused` : null}
+            {task.status === 'importing' ? t('downloads.torrent.importing') : null}
+            {task.status === 'paused' ? `${formatBytes(task.downloadedBytes)}${percent !== null ? t('downloads.status.percentSuffix', { percent: formatNumber(language, percent) }) : ''} · ${t('downloads.torrent.paused')}` : null}
             {task.status === 'completed'
-              ? `Imported ${task.importedTrackIds.length} ${task.importedTrackIds.length === 1 ? 'track' : 'tracks'} into Local Files`
+              ? t('downloads.torrent.imported', {
+                  count: formatNumber(language, task.importedTrackIds.length),
+                  tracks: t(task.importedTrackIds.length === 1 ? 'downloads.torrent.trackOne' : 'downloads.torrent.trackOther')
+                })
               : null}
-            {task.status === 'failed' ? task.error || 'Torrent failed' : null}
-            {task.status === 'cancelled' ? task.error || 'Stopped' : null}
+            {task.status === 'failed' ? localizeBackendMessage(t, language, task.error) || t('downloads.torrent.failed') : null}
+            {task.status === 'cancelled' ? localizeBackendMessage(t, language, task.error) || t('downloads.status.stopped') : null}
           </span>
         </div>
         {task.status === 'downloading' || task.status === 'fetching' || task.status === 'paused' || task.status === 'importing' ? (
           <div
             className="progress-bar download-row__progress"
             role="progressbar"
-            aria-label={`Torrent progress for ${task.name}`}
+            aria-label={t('downloads.torrent.progressAria', { name: task.name })}
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={percent ?? undefined}
@@ -287,9 +319,9 @@ export function DownloadsScreen() {
               type="button"
               className="btn btn--outline btn--sm"
               disabled={busy}
-              onClick={() => void runTaskAction(`torrent-${task.id}`, () => window.muify.torrentPause(task.id), 'Torrent paused.')}
+              onClick={() => void runTaskAction(`torrent-${task.id}`, () => window.muify.torrentPause(task.id), t('downloads.torrent.pausedToast'))}
             >
-              <PauseIcon size={14} /> Pause
+              <PauseIcon size={14} /> {t('common.pause')}
             </button>
           ) : null}
           {task.status === 'paused' ? (
@@ -297,9 +329,9 @@ export function DownloadsScreen() {
               type="button"
               className="btn btn--primary btn--sm"
               disabled={busy}
-              onClick={() => void runTaskAction(`torrent-${task.id}`, () => window.muify.torrentResume(task.id), 'Torrent resumed.')}
+              onClick={() => void runTaskAction(`torrent-${task.id}`, () => window.muify.torrentResume(task.id), t('downloads.torrent.resumedToast'))}
             >
-              <PlayIcon size={14} /> Resume
+              <PlayIcon size={14} /> {t('common.resume')}
             </button>
           ) : null}
           {running || task.status === 'paused' ? (
@@ -307,18 +339,18 @@ export function DownloadsScreen() {
               type="button"
               className="btn btn--ghost btn--sm"
               disabled={busy}
-              onClick={() => void runTaskAction(`torrent-${task.id}`, () => window.muify.torrentCancel(task.id), 'Torrent stopped.')}
+              onClick={() => void runTaskAction(`torrent-${task.id}`, () => window.muify.torrentCancel(task.id), t('downloads.torrent.stoppedToast'))}
             >
-              <StopIcon size={14} /> Stop
+              <StopIcon size={14} /> {t('common.stop')}
             </button>
           ) : null}
           <button
             type="button"
             className="icon-btn icon-btn--small"
-            title="Remove torrent task"
-            aria-label={`Remove torrent ${task.name}`}
+            title={t('downloads.torrent.removeTitle')}
+            aria-label={t('downloads.torrent.removeAria', { name: task.name })}
             disabled={busy}
-            onClick={() => void runTaskAction(`torrent-${task.id}`, () => window.muify.torrentRemove(task.id), 'Torrent removed.')}
+            onClick={() => void runTaskAction(`torrent-${task.id}`, () => window.muify.torrentRemove(task.id), t('downloads.torrent.removedToast'))}
           >
             <TrashIcon size={16} />
           </button>
@@ -341,21 +373,18 @@ export function DownloadsScreen() {
     <div className="screen downloads-screen">
       <header className="page-head">
         <div>
-          <p className="eyebrow">Queue</p>
-          <h1 className="page-title">Downloads</h1>
-          <p className="page-sub">
-            Track downloads, licensed source lookups and torrents. Completed audio is saved in Muify’s downloads folder and added to
-            Local Files.
-          </p>
+          <p className="eyebrow">{t('downloads.eyebrow')}</p>
+          <h1 className="page-title">{t('downloads.title')}</h1>
+          <p className="page-sub">{t('downloads.sub')}</p>
         </div>
         <div className="detail-actions">
           <button type="button" className="btn btn--outline" onClick={() => openModal({ type: 'directUrl' })}>
             <DownloadIcon size={18} />
-            Direct link
+            {t('downloads.directLink')}
           </button>
           <button type="button" className="btn btn--outline" onClick={() => openModal({ type: 'torrents' })}>
             <SearchIcon size={18} />
-            {settings.torrentsEnabled ? 'Torrent search' : 'Enable torrents'}
+            {settings.torrentsEnabled ? t('downloads.torrentSearch') : t('downloads.enableTorrents')}
           </button>
         </div>
       </header>
@@ -366,35 +395,35 @@ export function DownloadsScreen() {
             <DownloadIcon size={22} />
           </span>
           <div>
-            <h2 id="downloads-summary-title">Storage & queue</h2>
-            <p>Files downloaded by Muify are kept inside the app data folder; your original music folders are never modified.</p>
+            <h2 id="downloads-summary-title">{t('downloads.storageTitle')}</h2>
+            <p>{t('downloads.storageDescription')}</p>
           </div>
         </header>
         <div className="settings-card__body">
           <dl className="stat-grid">
             <div className="stat-tile">
-              <dt>Downloaded audio</dt>
+              <dt>{t('downloads.stat.downloadedAudio')}</dt>
               <dd>{summary ? formatBytes(summary.audioBytes) : '…'}</dd>
             </div>
             <div className="stat-tile">
-              <dt>Library audio</dt>
+              <dt>{t('downloads.stat.libraryAudio')}</dt>
               <dd>{summary ? formatBytes(Math.max(0, summary.totalBytes - summary.audioBytes)) : '…'}</dd>
             </div>
             <div className="stat-tile">
-              <dt>Covers & data</dt>
+              <dt>{t('downloads.stat.covers')}</dt>
               <dd>{summary ? formatBytes(summary.coverBytes + summary.databaseBytes) : '…'}</dd>
             </div>
             <div className="stat-tile">
-              <dt>Total app data</dt>
+              <dt>{t('downloads.stat.total')}</dt>
               <dd>{summary ? formatBytes(summary.totalBytes) : '…'}</dd>
             </div>
             <div className="stat-tile">
-              <dt>Free disk space</dt>
+              <dt>{t('downloads.stat.free')}</dt>
               <dd>{summary && summary.totalDiskBytes > 0 ? formatBytes(summary.freeBytes) : '—'}</dd>
             </div>
             <div className="stat-tile">
-              <dt>Tracks</dt>
-              <dd>{summary ? `${summary.downloadedTracks.toLocaleString()} downloaded / ${summary.totalTracks.toLocaleString()} total` : '…'}</dd>
+              <dt>{t('downloads.stat.tracks')}</dt>
+              <dd>{summary ? t('downloads.stat.tracksValue', { downloaded: formatNumber(language, summary.downloadedTracks), total: formatNumber(language, summary.totalTracks) }) : '…'}</dd>
             </div>
           </dl>
           {summaryError ? <p className="form-error">{summaryError}</p> : null}
@@ -403,41 +432,41 @@ export function DownloadsScreen() {
               type="button"
               className="btn btn--outline btn--sm"
               disabled={busyAction !== null || !anyActive}
-              onClick={() => void runBulk('pause-all', () => window.muify.pauseAllDownloads(), 'Paused')}
+              onClick={() => void runBulk('pause-all', () => window.muify.pauseAllDownloads(), 'paused')}
             >
-              <PauseIcon size={15} /> Pause all
+              <PauseIcon size={15} /> {t('downloads.pauseAll')}
             </button>
             <button
               type="button"
               className="btn btn--outline btn--sm"
               disabled={busyAction !== null || !anyPaused}
-              onClick={() => void runBulk('resume-all', () => window.muify.resumeAllDownloads(), 'Resumed')}
+              onClick={() => void runBulk('resume-all', () => window.muify.resumeAllDownloads(), 'resumed')}
             >
-              <PlayIcon size={15} /> Resume all
+              <PlayIcon size={15} /> {t('downloads.resumeAll')}
             </button>
             <button
               type="button"
               className="btn btn--ghost btn--sm"
               disabled={busyAction !== null || (!anyActive && !anyPaused)}
-              onClick={() => void runBulk('stop-all', () => window.muify.stopAllDownloads(), 'Stopped')}
+              onClick={() => void runBulk('stop-all', () => window.muify.stopAllDownloads(), 'stopped')}
             >
-              <StopIcon size={15} /> Stop all
+              <StopIcon size={15} /> {t('downloads.stopAll')}
             </button>
             <button
               type="button"
               className="btn btn--outline btn--sm"
               disabled={busyAction !== null || !anyFailed}
-              onClick={() => void runBulk('retry-all', () => window.muify.retryAllFailedDownloads(), 'Retried')}
+              onClick={() => void runBulk('retry-all', () => window.muify.retryAllFailedDownloads(), 'retried')}
             >
-              <RefreshIcon size={15} /> Retry failed
+              <RefreshIcon size={15} /> {t('downloads.retryFailed')}
             </button>
             <button
               type="button"
               className="btn btn--ghost btn--sm"
               disabled={busyAction !== null || !anyFinished}
-              onClick={() => void runBulk('clear-finished', () => window.muify.clearFinishedDownloads(), 'Cleared')}
+              onClick={() => void runBulk('clear-finished', () => window.muify.clearFinishedDownloads(), 'cleared')}
             >
-              <TrashIcon size={15} /> Clear finished
+              <TrashIcon size={15} /> {t('downloads.clearFinished')}
             </button>
             {torrents.length > 0 ? (
               <>
@@ -445,33 +474,33 @@ export function DownloadsScreen() {
                   type="button"
                   className="btn btn--outline btn--sm"
                   disabled={busyAction !== null || !torrentActive}
-                  onClick={() => void runBulk('tpause-all', () => window.muify.torrentPauseAll(), 'Paused')}
+                  onClick={() => void runBulk('tpause-all', () => window.muify.torrentPauseAll(), 'paused')}
                 >
-                  Pause torrents
+                  {t('downloads.pauseTorrents')}
                 </button>
                 <button
                   type="button"
                   className="btn btn--outline btn--sm"
                   disabled={busyAction !== null || !torrentPaused}
-                  onClick={() => void runBulk('tresume-all', () => window.muify.torrentResumeAll(), 'Resumed')}
+                  onClick={() => void runBulk('tresume-all', () => window.muify.torrentResumeAll(), 'resumed')}
                 >
-                  Resume torrents
+                  {t('downloads.resumeTorrents')}
                 </button>
                 <button
                   type="button"
                   className="btn btn--ghost btn--sm"
                   disabled={busyAction !== null}
-                  onClick={() => void runBulk('tstop-all', () => window.muify.torrentStopAll(), 'Stopped')}
+                  onClick={() => void runBulk('tstop-all', () => window.muify.torrentStopAll(), 'stopped')}
                 >
-                  Stop torrents
+                  {t('downloads.stopTorrents')}
                 </button>
                 <button
                   type="button"
                   className="btn btn--ghost btn--sm"
                   disabled={busyAction !== null || !torrentFinished}
-                  onClick={() => void runBulk('tclear-finished', () => window.muify.torrentClearFinished(), 'Cleared')}
+                  onClick={() => void runBulk('tclear-finished', () => window.muify.torrentClearFinished(), 'cleared')}
                 >
-                  Clear finished torrents
+                  {t('downloads.clearFinishedTorrents')}
                 </button>
               </>
             ) : null}
@@ -482,17 +511,17 @@ export function DownloadsScreen() {
       {!hasAnything ? (
         <EmptyState
           icon={<DownloadIcon size={28} />}
-          title="No downloads yet"
-          description="When you play or download a song that isn’t on this computer, Muify looks for a licensed source and tracks progress here. You can also add a direct link or search the Internet Archive."
+          title={t('downloads.emptyTitle')}
+          description={t('downloads.emptyDescription')}
           actions={
             <>
               <button type="button" className="btn btn--primary" onClick={() => navigate({ name: 'search' })}>
                 <SearchIcon size={18} />
-                Find music
+                {t('downloads.findMusic')}
               </button>
               <button type="button" className="btn btn--outline" onClick={() => openModal({ type: 'directUrl' })}>
                 <DownloadIcon size={18} />
-                Add from link
+                {t('downloads.addFromLink')}
               </button>
             </>
           }
@@ -500,8 +529,8 @@ export function DownloadsScreen() {
       ) : null}
 
       {activeTasks.length > 0 || smartActive.length > 0 || torrents.some((task) => task.status === 'fetching' || task.status === 'downloading' || task.status === 'importing') ? (
-        <section className="download-section" aria-label="Downloading">
-          <h2 className="section-header__title">Downloading</h2>
+        <section className="download-section" aria-label={t('downloads.section.downloading')}>
+          <h2 className="section-header__title">{t('downloads.section.downloading')}</h2>
           <ul className="download-list">
             {activeTasks.map((task) => renderTask(task, 'active'))}
             {torrents
@@ -512,14 +541,14 @@ export function DownloadsScreen() {
               return (
                 <li key={`smart-${entry.trackId}`} className="download-row download-row--active">
                   <div className="download-row__main">
-                    <strong className="download-row__title">{track?.title || 'Finding source'}</strong>
-                    <span className="download-row__sub">{track?.artist || 'Smart download'}</span>
+                    <strong className="download-row__title">{track?.title || t('downloads.smart.findingSource')}</strong>
+                    <span className="download-row__sub">{track?.artist || t('downloads.smart.smartDownload')}</span>
                     <span className="download-row__meta">
-                      <span className="source-badge">{entry.sourceLabel || 'Smart download'}</span>
-                      {entry.message || 'Looking for a licensed match…'}
+                      <span className="source-badge">{entry.sourceLabel || t('downloads.smart.smartDownload')}</span>
+                      {localizeBackendMessage(t, language, entry.message) || t('downloads.smart.looking')}
                     </span>
                   </div>
-                  <div className="progress-bar download-row__progress" role="progressbar" aria-label="Source lookup progress">
+                  <div className="progress-bar download-row__progress" role="progressbar" aria-label={t('downloads.smart.sourceProgress')}>
                     <span
                       className={cx(
                         'progress-bar__fill',
@@ -536,22 +565,22 @@ export function DownloadsScreen() {
       ) : null}
 
       {torrents.some((task) => task.status === 'paused') ? (
-        <section className="download-section" aria-label="Paused torrents">
-          <h2 className="section-header__title">Paused torrents</h2>
+        <section className="download-section" aria-label={t('downloads.section.pausedTorrents')}>
+          <h2 className="section-header__title">{t('downloads.section.pausedTorrents')}</h2>
           <ul className="download-list">{torrents.filter((task) => task.status === 'paused').map(renderTorrent)}</ul>
         </section>
       ) : null}
 
       {pausedTasks.length > 0 ? (
-        <section className="download-section" aria-label="Paused downloads">
-          <h2 className="section-header__title">Paused</h2>
+        <section className="download-section" aria-label={t('downloads.section.paused')}>
+          <h2 className="section-header__title">{t('downloads.section.paused')}</h2>
           <ul className="download-list">{pausedTasks.map((task) => renderTask(task, 'paused'))}</ul>
         </section>
       ) : null}
 
       {failedTasks.length > 0 || smartFailed.length > 0 || torrents.some((task) => task.status === 'failed' || task.status === 'cancelled') ? (
-        <section className="download-section" aria-label="Failed downloads">
-          <h2 className="section-header__title">Failed & stopped</h2>
+        <section className="download-section" aria-label={t('downloads.section.failed')}>
+          <h2 className="section-header__title">{t('downloads.section.failed')}</h2>
           <ul className="download-list">
             {failedTasks.map((task) => renderTask(task, 'failed'))}
             {torrents.filter((task) => task.status === 'failed' || task.status === 'cancelled').map(renderTorrent)}
@@ -560,11 +589,11 @@ export function DownloadsScreen() {
               return (
                 <li key={`smart-failed-${entry.trackId}`} className="download-row download-row--failed">
                   <div className="download-row__main">
-                    <strong className="download-row__title">{track?.title || 'Smart download failed'}</strong>
+                    <strong className="download-row__title">{track?.title || t('downloads.smart.failedTitle')}</strong>
                     <span className="download-row__sub">{track?.artist || ''}</span>
                     <span className="download-row__meta">
-                      <span className="source-badge">Smart download</span>
-                      {entry.message || 'No licensed source was found.'}
+                      <span className="source-badge">{t('downloads.smart.smartDownload')}</span>
+                      {localizeBackendMessage(t, language, entry.message) || t('downloads.smart.noSource')}
                     </span>
                   </div>
                   {track ? (
@@ -585,7 +614,7 @@ export function DownloadsScreen() {
                           }
                         }}
                       >
-                        Find source
+                        {t('downloads.smart.findSource')}
                       </button>
                     </div>
                   ) : null}
@@ -597,8 +626,8 @@ export function DownloadsScreen() {
       ) : null}
 
       {completedTasks.length > 0 || torrents.some((task) => task.status === 'completed') ? (
-        <section className="download-section" aria-label="Completed downloads">
-          <h2 className="section-header__title">Recently downloaded</h2>
+        <section className="download-section" aria-label={t('downloads.section.completed')}>
+          <h2 className="section-header__title">{t('downloads.section.completed')}</h2>
           <ul className="download-list">
             {completedTasks.map((task) => renderTask(task, 'completed'))}
             {torrents.filter((task) => task.status === 'completed').map(renderTorrent)}

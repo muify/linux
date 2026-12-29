@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { compareText, normalizeText, resolveTracks, songCountLabel } from '../../../shared/library';
+import { compareText, normalizeText, resolveTracks } from '../../../shared/library';
 import { SectionHeader } from '../components/Cards';
 import { DetailActions } from '../components/DetailActions';
 import { CoverArt } from '../components/CoverArt';
@@ -22,8 +22,11 @@ import { useLibrary } from '../state/library';
 import { useNavigation, useSearch } from '../state/navigation';
 import { usePlayer } from '../state/player';
 import { safeWebLink } from '../utils';
+import { useI18n } from '../i18n';
+import { albumCountLabel, formatNumber, songCountLabel } from '../i18n/format';
 
 export function ArtistScreen({ artistId }: { artistId: string }) {
+  const { t, language } = useI18n();
   const {
     artists,
     albums,
@@ -70,10 +73,7 @@ export function ArtistScreen({ artistId }: { artistId: string }) {
 
   if (!artist) {
     return (
-      <NotFound
-        title="Artist not found"
-        message="There are no songs by this artist in your library right now. They may have been removed from a music folder."
-      />
+      <NotFound title={t('artist.notFoundTitle')} message={t('artist.notFoundMessage')} />
     );
   }
 
@@ -145,12 +145,12 @@ export function ArtistScreen({ artistId }: { artistId: string }) {
           alt={`${artist.name}`}
         />
         <div className="detail-hero__info">
-          <p className="detail-hero__type">Artist</p>
+          <p className="detail-hero__type">{t('artist.type')}</p>
           <h1 className="detail-hero__title">{artist.name}</h1>
           <p className="detail-hero__meta">
-            <span>{songCountLabel(tracks.length)}</span>
+            <span>{songCountLabel(t, language, tracks.length)}</span>
             <span className="dot" aria-hidden="true">•</span>
-            <span>{artistAlbums.length} {artistAlbums.length === 1 ? 'album' : 'albums'}</span>
+            <span>{albumCountLabel(t, language, artistAlbums.length)}</span>
             {profile?.country || profile?.area ? (
               <>
                 <span className="dot" aria-hidden="true">•</span>
@@ -160,7 +160,7 @@ export function ArtistScreen({ artistId }: { artistId: string }) {
             {profile?.formedYear ? (
               <>
                 <span className="dot" aria-hidden="true">•</span>
-                <span>Formed {profile.formedYear}</span>
+                <span>{t('artist.formed', { year: profile.formedYear })}</span>
               </>
             ) : null}
           </p>
@@ -176,8 +176,8 @@ export function ArtistScreen({ artistId }: { artistId: string }) {
           {bio ? <p className="detail-hero__desc artist-bio">{bio}</p> : null}
           {profile?.members && profile.members.length > 0 ? (
             <p className="detail-hero__meta artist-members">
-              <strong>Members:</strong> {profile.members.slice(0, 12).join(', ')}
-              {profile.members.length > 12 ? ` +${profile.members.length - 12} more` : ''}
+              <strong>{t('artist.members')}</strong> {profile.members.slice(0, 12).join(', ')}
+              {profile.members.length > 12 ? ` ${t('artist.moreMembers', { count: formatNumber(language, profile.members.length - 12) })}` : ''}
             </p>
           ) : null}
           {sourceLinks.length > 0 ? (
@@ -192,7 +192,7 @@ export function ArtistScreen({ artistId }: { artistId: string }) {
           ) : null}
           {enriching ? (
             <p className="album-status" role="status">
-              <span className="spinner" aria-hidden="true" /> Loading artist profile…
+              <span className="spinner" aria-hidden="true" /> {t('artist.loadingProfile')}
             </p>
           ) : null}
         </div>
@@ -205,7 +205,7 @@ export function ArtistScreen({ artistId }: { artistId: string }) {
         onPlay={handlePlay}
         onShuffle={handleShuffle}
         onMore={(button) => artistMenu.openFromButton(button, artist)}
-        moreLabel={`More options for ${artist.name}`}
+        moreLabel={t('common.moreOptionsFor', { name: artist.name })}
       >
         <button
           type="button"
@@ -214,16 +214,16 @@ export function ArtistScreen({ artistId }: { artistId: string }) {
           onClick={() => void downloadMissingTracks(missingIds.length > 0 ? missingIds : tracks.map((track) => track.id))}
         >
           <DownloadIcon size={18} />
-          {missingIds.length > 0 ? `Download best matches (${missingIds.length})` : 'Download best matches'}
+          {missingIds.length > 0 ? t('artist.downloadBestCount', { count: missingIds.length }) : t('artist.downloadBest')}
         </button>
         <button type="button" className="btn btn--ghost detail-actions__add" onClick={() => void handleRefresh()} disabled={refreshing || enriching}>
           <RefreshIcon size={18} className={refreshing || enriching ? 'spin' : undefined} />
-          {refreshing ? 'Refreshing…' : 'Refresh info'}
+          {refreshing ? t('common.refreshing') : t('artist.refreshInfo')}
         </button>
       </DetailActions>
 
       <div className="detail-body">
-        <section className="artist-collection-bars" aria-label="Artist collections">
+        <section className="artist-collection-bars" aria-label={t('artist.collections')}>
           <button
             type="button"
             className="artist-stat-bar artist-stat-bar--liked"
@@ -234,7 +234,7 @@ export function ArtistScreen({ artistId }: { artistId: string }) {
             </span>
             <span className="artist-stat-bar__text">
               <strong>{likedTracks.length}</strong>
-              <span>Liked by you</span>
+              <span>{t('artist.likedByYou')}</span>
             </span>
           </button>
           <button
@@ -247,16 +247,22 @@ export function ArtistScreen({ artistId }: { artistId: string }) {
             </span>
             <span className="artist-stat-bar__text">
               <strong>{downloadedTracks.length}</strong>
-              <span>Downloaded on this computer</span>
+              <span>{t('artist.downloadedOnComputer')}</span>
             </span>
           </button>
         </section>
 
         {tracks.length > 0 ? (
-          <section className="artist-tracks" aria-label={`Popular songs by ${artist.name}`}>
+          <section className="artist-tracks" aria-label={t('artist.popularAria', { name: artist.name })}>
             <SectionHeader
-              title="Popular"
-              actionLabel={tracks.length > 5 ? (showAllPopular ? 'Show top 5' : `Show all ${tracks.length}`) : undefined}
+              title={t('artist.popular')}
+              actionLabel={
+                tracks.length > 5
+                  ? showAllPopular
+                    ? t('artist.showTop5')
+                    : t('artist.showAllCount', { count: formatNumber(language, tracks.length) })
+                  : undefined
+              }
               onAction={tracks.length > 5 ? () => setShowAllPopular((value) => !value) : undefined}
             />
             <TrackList
@@ -265,27 +271,27 @@ export function ArtistScreen({ artistId }: { artistId: string }) {
               recent={recentInput}
               showAlbum
               showCover
-              label={`Popular songs by ${artist.name}`}
+              label={t('artist.popularAria', { name: artist.name })}
             />
           </section>
         ) : (
           <EmptyState
             compact
             icon={<MicIcon size={26} />}
-            title="No tracks by this artist yet"
-            description="Open an album or search the catalogue to find releases and download tracks."
+            title={t('artist.noTracksTitle')}
+            description={t('artist.noTracksDescription')}
             actions={
               <button type="button" className="btn btn--outline" onClick={() => openSearch({ query: artist.name })}>
                 <SearchIcon size={18} />
-                Search for {artist.name}
+                {t('artist.searchFor', { name: artist.name })}
               </button>
             }
           />
         )}
 
         {artistAlbums.length > 0 ? (
-          <section className="home-section" aria-label={`Albums by ${artist.name}`}>
-            <SectionHeader title="Discography" />
+          <section className="home-section" aria-label={t('artist.albumsBy', { name: artist.name })}>
+            <SectionHeader title={t('artist.discography')} />
             <div className="card-grid">
               {artistAlbums.slice(0, 40).map((album) => (
                 <AlbumCard key={album.id} album={album} />
@@ -295,8 +301,8 @@ export function ArtistScreen({ artistId }: { artistId: string }) {
         ) : null}
 
         {discography.length > 0 ? (
-          <section className="home-section" aria-label={`${artist.name} discography`}>
-            <SectionHeader title="Releases" actionLabel="From metadata providers" />
+          <section className="home-section" aria-label={t('artist.discographyAria', { name: artist.name })}>
+            <SectionHeader title={t('artist.releases')} actionLabel={t('artist.fromMetadata')} />
             <ul className="discography-list">
               {discography.map((release) => {
                 const owned = localAlbumKeys.has(normalizeText(release.title));
@@ -309,13 +315,13 @@ export function ArtistScreen({ artistId }: { artistId: string }) {
                     <span className="discography-row__text">
                       <strong>{release.title}</strong>
                       <span>
-                        {release.year ?? release.releaseDate?.slice(0, 4) ?? 'Year unknown'} · {release.albumType || 'Release'}
-                        {owned ? ' · In your library' : ''}
+                        {release.year ?? release.releaseDate?.slice(0, 4) ?? t('common.unknownYear')} · {release.albumType || t('common.release')}
+                        {owned ? ` · ${t('artist.inYourLibrary')}` : ''}
                       </span>
                     </span>
                     {localAlbumId ? (
                       <button type="button" className="btn btn--outline btn--sm" onClick={() => navigate({ name: 'album', id: localAlbumId })}>
-                        Open
+                        {t('common.open')}
                       </button>
                     ) : (
                       <button
@@ -324,7 +330,7 @@ export function ArtistScreen({ artistId }: { artistId: string }) {
                         onClick={() => openSearch({ query: `${artist.name} ${release.title}`.trim() })}
                       >
                         <SearchIcon size={14} />
-                        Find
+                        {t('artist.find')}
                       </button>
                     )}
                   </li>
@@ -335,7 +341,7 @@ export function ArtistScreen({ artistId }: { artistId: string }) {
         ) : null}
 
         {profile?.sources && profile.sources.length > 0 ? (
-          <p className="detail-source-note">Artist details from {profile.sources.join(', ')}.</p>
+          <p className="detail-source-note">{t('artist.detailsFrom', { sources: profile.sources.join(', ') })}</p>
         ) : null}
       </div>
     </div>

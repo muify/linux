@@ -1,5 +1,6 @@
 import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react';
 import { cx } from '../utils';
+import { useT } from '../i18n';
 import { MoreIcon, PauseIcon, PlayIcon } from './Icons';
 
 export function SectionHeader({
@@ -52,6 +53,7 @@ export function MediaCard({
   menuLabel,
   className
 }: MediaCardProps) {
+  const t = useT();
   return (
     <article className={cx('card', round && 'card--round', className)} onContextMenu={onContextMenu}>
       <div className="card__art-wrap">
@@ -60,7 +62,7 @@ export function MediaCard({
           className="card__art-btn"
           onClick={onOpen}
           tabIndex={-1}
-          aria-label={openLabel ?? `Open ${title}`}
+          aria-label={openLabel ?? t('common.openNamed', { name: title })}
         >
           {cover}
         </button>
@@ -68,8 +70,8 @@ export function MediaCard({
           type="button"
           className="card__play"
           onClick={onPlay}
-          aria-label={playing ? `Pause ${title}` : `Play ${title}`}
-          title={playing ? 'Pause' : 'Play'}
+          aria-label={playing ? t('common.pauseNamed', { name: title }) : t('common.playNamed', { name: title })}
+          title={playing ? t('common.pause') : t('common.play')}
         >
           {playing ? <PauseIcon size={22} /> : <PlayIcon size={22} />}
         </button>
@@ -88,14 +90,14 @@ export function MediaCard({
                 onMore(event.currentTarget);
               }
             }}
-            aria-label={menuLabel ?? `More options for ${title}`}
-            title="More options"
+            aria-label={menuLabel ?? t('common.moreOptionsFor', { name: title })}
+            title={t('common.moreOptions')}
           >
             <MoreIcon size={18} />
           </button>
         ) : null}
       </div>
-      <button type="button" className="card__text" onClick={onOpen} aria-label={openLabel ?? `Open ${title}`}>
+      <button type="button" className="card__text" onClick={onOpen} aria-label={openLabel ?? t('common.openNamed', { name: title })}>
         <span className="card__title" title={title}>
           {title}
         </span>
@@ -118,13 +120,14 @@ export interface QuickTileProps {
 }
 
 export function QuickTile({ title, cover, onOpen, onPlay, onContextMenu, playing = false, openLabel }: QuickTileProps) {
+  const t = useT();
   return (
     <div className={cx('quick-tile', playing && 'quick-tile--active')} onContextMenu={onContextMenu}>
       <button
         type="button"
         className="quick-tile__open"
         onClick={onOpen}
-        aria-label={openLabel ?? `Open ${title}`}
+        aria-label={openLabel ?? t('common.openNamed', { name: title })}
       >
         <span className="quick-tile__art">{cover}</span>
         <span className="quick-tile__title" title={title}>
@@ -135,8 +138,8 @@ export function QuickTile({ title, cover, onOpen, onPlay, onContextMenu, playing
         type="button"
         className="quick-tile__play"
         onClick={onPlay}
-        aria-label={playing ? `Pause ${title}` : `Play ${title}`}
-        title={playing ? 'Pause' : 'Play'}
+        aria-label={playing ? t('common.pauseNamed', { name: title }) : t('common.playNamed', { name: title })}
+        title={playing ? t('common.pause') : t('common.play')}
       >
         {playing ? <PauseIcon size={20} /> : <PlayIcon size={20} />}
       </button>

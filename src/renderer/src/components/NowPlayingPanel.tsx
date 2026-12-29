@@ -15,6 +15,10 @@ import { useNavigation } from '../state/navigation';
 import { usePlayer } from '../state/player';
 import { useUI } from '../state/ui';
 import { cx, safeWebLink } from '../utils';
+import { useI18n } from '../i18n';
+import type { AppLanguage, TFunction } from '../i18n';
+import { formatNumber } from '../i18n/format';
+import { localizeSourceName } from '../i18n/helpers';
 import { CoverArt } from './CoverArt';
 import {
   ArrowDownIcon,
@@ -42,14 +46,14 @@ interface NowPlayingPanelProps {
   onClose: () => void;
 }
 
-const TABS: Array<{ id: NowPlayingTab; label: string }> = [
-  { id: 'queue', label: 'Queue' },
-  { id: 'lyrics', label: 'Lyrics' },
-  { id: 'info', label: 'Info' }
-];
+function tabLabel(t: TFunction, id: NowPlayingTab): string {
+  if (id === 'queue') return t('now.tabs.queue');
+  if (id === 'lyrics') return t('now.tabs.lyrics');
+  return t('now.tabs.info');
+}
 
-function fileNameOf(filePath: string): string {
-  if (!filePath) return 'Not downloaded (metadata only)';
+function fileNameOf(t: TFunction, filePath: string): string {
+  if (!filePath) return t('common.notDownloadedMetadata');
   const parts = filePath.split('/');
   return parts[parts.length - 1] || filePath;
 }
@@ -65,6 +69,7 @@ function Equalizer({ playing }: { playing: boolean }) {
 }
 
 function QueueTab() {
+  const { t, language } = useI18n();
   const {
     state,
     currentTrack,
@@ -90,8 +95,8 @@ function QueueTab() {
   return (
     <div className="queue-tab">
       {currentTrack ? (
-        <section aria-label="Now playing">
-          <h3 className="queue-heading">Playing now</h3>
+        <section aria-label={t('now.queue.nowPlayingAria')}>
+          <h3 className="queue-heading">{t('now.queue.playingNow')}</h3>
           <div className="queue-row queue-row--current">
             <CoverArt kind="track" coverId={currentTrack.coverId} coverUrl={currentTrack.coverUrl} seed={currentTrack.album} className="queue-row__art" />
             <div className="queue-row__text">
@@ -103,15 +108,17 @@ function QueueTab() {
         </section>
       ) : null}
 
-      <section aria-label="Next up">
+      <section aria-label={t('now.queue.nextUpAria')}>
         <div className="queue-heading-row">
           <h3 className="queue-heading">
-            Next up
-            {upcomingRows.length > 0 ? <span className="queue-count">{upcomingRows.length}</span> : null}
+            {t('now.queue.nextUp')}
+            {upcomingRows.length > 0 ? (
+              <span className="queue-count">{formatNumber(language, upcomingRows.length)}</span>
+            ) : null}
           </h3>
           {upcomingRows.length > 0 ? (
-            <button type="button" className="queue-clear" onClick={clearUpcoming} title="Remove all upcoming songs from the queue">
-              Clear
+            <button type="button" className="queue-clear" onClick={clearUpcoming} title={t('now.queue.clearTitle')}>
+              {t('now.queue.clear')}
             </button>
           ) : null}
         </div>
@@ -121,10 +128,8 @@ function QueueTab() {
             <span className="panel-empty__icon" aria-hidden="true">
               <MusicNoteIcon size={22} />
             </span>
-            <p className="panel-empty__title">Nothing up next</p>
-            <p className="panel-empty__text">
-              Use the ⋯ menu on any song and choose “Add to queue” or “Play next” to line up what plays after this.
-            </p>
+            <p className="panel-empty__title">{t('now.queue.emptyTitle')}</p>
+            <p className="panel-empty__text">{t('now.queue.emptyText')}</p>
           </div>
         ) : (
           <>
@@ -176,12 +181,12 @@ function QueueTab() {
                         { x: event.clientX, y: event.clientY },
                         [
                           {
-                            label: 'Play now',
+                            label: t('now.queue.playNow'),
                             icon: <PlayIcon size={18} />,
                             onSelect: () => playQueueIndex(index)
                           },
                           {
-                            label: 'Remove from queue',
+                            label: t('now.queue.remove'),
                             icon: <TrashIcon size={18} />,
                             danger: true,
                             onSelect: () => removeFromQueue(entry.uid)
@@ -190,15 +195,15 @@ function QueueTab() {
                       );
                     }}
                   >
-                    <span className="queue-row__grip" aria-hidden="true" title="Drag to reorder">
+                    <span className="queue-row__grip" aria-hidden="true" title={t('now.queue.dragToReorder')}>
                       <GripIcon size={14} />
                     </span>
                     <button
                       type="button"
                       className="queue-row__main"
                       onClick={() => playQueueIndex(index)}
-                      aria-label={`Play ${title} by ${track.artist} next`}
-                      title={`Play ${title} now`}
+                      aria-label={t('now.queue.playAria', { title, artist: track.artist })}
+                      title={t('now.queue.playTitle', { title })}
                     >
                       <CoverArt kind="track" coverId={track.coverId} coverUrl={track.coverUrl} seed={track.album} className="queue-row__art" />
                       <span className="queue-row__text">
@@ -213,8 +218,8 @@ function QueueTab() {
                         className="icon-btn icon-btn--small"
                         onClick={() => moveUpcoming(index, index - 1)}
                         disabled={position === 0}
-                        aria-label={`Move ${title} up`}
-                        title="Move up"
+                        aria-label={t('now.queue.moveUpAria', { title })}
+                        title={t('now.queue.moveUp')}
                       >
                         <ArrowUpIcon size={16} />
                       </button>
@@ -223,8 +228,8 @@ function QueueTab() {
                         className="icon-btn icon-btn--small"
                         onClick={() => moveUpcoming(index, index + 1)}
                         disabled={position === upcomingRows.length - 1}
-                        aria-label={`Move ${title} down`}
-                        title="Move down"
+                        aria-label={t('now.queue.moveDownAria', { title })}
+                        title={t('now.queue.moveDown')}
                       >
                         <ArrowDownIcon size={16} />
                       </button>
@@ -232,8 +237,8 @@ function QueueTab() {
                         type="button"
                         className="icon-btn icon-btn--small"
                         onClick={() => removeFromQueue(entry.uid)}
-                        aria-label={`Remove ${title} from queue`}
-                        title="Remove from queue"
+                        aria-label={t('now.queue.removeAria', { title })}
+                        title={t('now.queue.remove')}
                       >
                         <CloseIcon size={16} />
                       </button>
@@ -244,8 +249,10 @@ function QueueTab() {
             </ol>
             {upcomingRows.length > visibleUpcomingRows.length ? (
               <p className="queue-more">
-                Showing the first {visibleUpcomingRows.length} of {upcomingRows.length.toLocaleString()} upcoming songs. They will
-                all keep playing in order.
+                {t('now.queue.more', {
+                  shown: formatNumber(language, visibleUpcomingRows.length),
+                  total: formatNumber(language, upcomingRows.length)
+                })}
               </p>
             ) : null}
           </>
@@ -256,6 +263,7 @@ function QueueTab() {
 }
 
 function LyricsTab({ track }: { track: Track }) {
+  const { t } = useI18n();
   const { state, seek } = usePlayer();
   const [remote, setRemote] = useState<LyricsResult | null | undefined>(undefined);
   const [loading, setLoading] = useState(false);
@@ -281,7 +289,7 @@ function LyricsTab({ track }: { track: Track }) {
       })
       .catch(() => {
         if (!alive) return;
-        setError('Lyrics could not be fetched right now. Check your connection and try again.');
+        setError(t('now.lyrics.error'));
         setLoading(false);
       });
     return () => {
@@ -311,7 +319,7 @@ function LyricsTab({ track }: { track: Track }) {
     return (
       <div className="lyrics-tab">
         <div className="lyrics-block selectable">{plain}</div>
-        <p className="lyrics-source">Embedded lyrics from this file’s tags (unsynced).</p>
+        <p className="lyrics-source">{t('now.lyrics.embeddedUnsynced')}</p>
       </div>
     );
   }
@@ -320,8 +328,8 @@ function LyricsTab({ track }: { track: Track }) {
     return (
       <div className="panel-empty">
         <span className="spinner" aria-hidden="true" />
-        <p className="panel-empty__title">Looking up lyrics…</p>
-        <p className="panel-empty__text">Searching LRCLIB for synced or plain lyrics matching this track.</p>
+        <p className="panel-empty__title">{t('now.lyrics.loadingTitle')}</p>
+        <p className="panel-empty__text">{t('now.lyrics.loadingText')}</p>
       </div>
     );
   }
@@ -332,11 +340,11 @@ function LyricsTab({ track }: { track: Track }) {
         <span className="panel-empty__icon" aria-hidden="true">
           <MicIcon size={26} />
         </span>
-        <p className="panel-empty__title">Couldn’t fetch lyrics</p>
+        <p className="panel-empty__title">{t('now.lyrics.errorTitle')}</p>
         <p className="panel-empty__text">{error}</p>
         <button type="button" className="btn btn--outline btn--sm" onClick={() => setAttempt((value) => value + 1)}>
           <RefreshIcon size={15} />
-          Try again
+          {t('common.tryAgain')}
         </button>
       </div>
     );
@@ -348,8 +356,8 @@ function LyricsTab({ track }: { track: Track }) {
         <span className="panel-empty__icon" aria-hidden="true">
           <MusicNoteIcon size={26} />
         </span>
-        <p className="panel-empty__title">Instrumental track</p>
-        <p className="panel-empty__text">LRCLIB marks this recording as having no lyrics.</p>
+        <p className="panel-empty__title">{t('now.lyrics.instrumentalTitle')}</p>
+        <p className="panel-empty__text">{t('now.lyrics.instrumentalText')}</p>
       </div>
     );
   }
@@ -360,13 +368,11 @@ function LyricsTab({ track }: { track: Track }) {
         <span className="panel-empty__icon" aria-hidden="true">
           <MicIcon size={26} />
         </span>
-        <p className="panel-empty__title">No lyrics found</p>
-        <p className="panel-empty__text">
-          Nothing on LRCLIB matched this track closely enough. Embedded lyrics will show here automatically if present.
-        </p>
+        <p className="panel-empty__title">{t('now.lyrics.notFoundTitle')}</p>
+        <p className="panel-empty__text">{t('now.lyrics.notFoundText')}</p>
         <button type="button" className="btn btn--outline btn--sm" onClick={() => setAttempt((value) => value + 1)}>
           <RefreshIcon size={15} />
-          Search again
+          {t('now.lyrics.searchAgain')}
         </button>
       </div>
     );
@@ -375,7 +381,7 @@ function LyricsTab({ track }: { track: Track }) {
   if (synced.length > 0) {
     return (
       <div className="lyrics-tab">
-        <div className="lyrics-synced" aria-label="Synced lyrics">
+        <div className="lyrics-synced" aria-label={t('now.lyrics.syncedAria')}>
           {synced.map((line, index) => (
             <button
               key={`${line.timeMs}-${index}`}
@@ -384,55 +390,59 @@ function LyricsTab({ track }: { track: Track }) {
               className={cx('lyrics-line', index === activeIndex && 'is-active')}
               onClick={() => seek(line.timeMs)}
               aria-current={index === activeIndex ? 'true' : undefined}
-              title="Tap to jump to this line"
+              title={t('now.lyrics.tapLine')}
             >
               {line.text}
             </button>
           ))}
         </div>
-        <p className="lyrics-source">{embedded ? 'Synced lyrics embedded in this file.' : 'Synced lyrics from LRCLIB.'}</p>
+        <p className="lyrics-source">{embedded ? t('now.lyrics.syncedEmbedded') : t('now.lyrics.syncedLrclib')}</p>
       </div>
     );
   }
 
   return (
     <div className="lyrics-tab">
-      <div className="lyrics-block selectable">{plain || 'No lyrics found for this song.'}</div>
-      <p className="lyrics-source">{embedded ? 'Embedded lyrics from this file’s tags.' : 'Lyrics from LRCLIB.'}</p>
+      <div className="lyrics-block selectable">{plain || t('now.lyrics.noLyrics')}</div>
+      <p className="lyrics-source">{embedded ? t('now.lyrics.embeddedPlain') : t('now.lyrics.lrclibPlain')}</p>
     </div>
   );
 }
 
 function InfoTab({ track }: { track: Track }) {
+  const { t } = useI18n();
   const sourceLink = track.sourceUrl ?? track.cloud?.sourceUrl ?? null;
-  const rows: Array<[string, string]> = [
-    ['Artist', track.artist],
-    ['Album', track.album],
-    ['Album artist', track.albumArtist || '—'],
-    ['Year', track.year ? String(track.year) : '—'],
-    ['Release date', track.releaseDate ?? '—'],
-    ['Album type', track.albumType ?? '—'],
-    ['Genre', track.genre ?? (track.genres && track.genres.length > 0 ? track.genres.join(', ') : '—')],
-    ['Label', track.label ?? '—'],
-    ['Format', track.format || '—'],
-    ['Bitrate', formatBitrate(track.bitrate)],
-    ['Sample rate', formatSampleRate(track.sampleRate)],
-    ['Source', track.source ?? 'local'],
-    ['ISRC', track.isrc ?? '—'],
-    ['MusicBrainz', track.mbid ?? '—'],
-    ['License', track.license ?? track.cloud?.license ?? '—'],
-    ['Attribution', track.attribution ?? '—'],
-    ['Enriched by', track.enrichmentSources && track.enrichmentSources.length > 0 ? track.enrichmentSources.join(', ') : '—'],
-    ['File', fileNameOf(track.path)]
+  const rows: Array<{ label: string; value: string; selectable?: boolean; isFile?: boolean }> = [
+    { label: t('now.info.artist'), value: track.artist },
+    { label: t('now.info.album'), value: track.album },
+    { label: t('now.info.albumArtist'), value: track.albumArtist || '—' },
+    { label: t('now.info.year'), value: track.year ? String(track.year) : '—' },
+    { label: t('now.info.releaseDate'), value: track.releaseDate ?? '—' },
+    { label: t('now.info.albumType'), value: track.albumType ?? '—' },
+    { label: t('now.info.genre'), value: track.genre ?? (track.genres && track.genres.length > 0 ? track.genres.join(', ') : '—') },
+    { label: t('now.info.label'), value: track.label ?? '—' },
+    { label: t('now.info.format'), value: track.format || '—' },
+    { label: t('now.info.bitrate'), value: track.bitrate ? formatBitrate(track.bitrate) : '—' },
+    { label: t('now.info.sampleRate'), value: track.sampleRate ? formatSampleRate(track.sampleRate) : '—' },
+    { label: t('now.info.source'), value: localizeSourceName(t, track.source) },
+    { label: t('now.info.isrc'), value: track.isrc ?? '—' },
+    { label: t('now.info.musicbrainz'), value: track.mbid ?? '—' },
+    { label: t('now.info.license'), value: track.license ?? track.cloud?.license ?? '—' },
+    { label: t('now.info.attribution'), value: track.attribution ?? '—', selectable: true },
+    {
+      label: t('now.info.enrichedBy'),
+      value: track.enrichmentSources && track.enrichmentSources.length > 0 ? track.enrichmentSources.join(', ') : '—'
+    },
+    { label: t('now.info.file'), value: fileNameOf(t, track.path), selectable: true, isFile: true }
   ];
   return (
     <div className="info-tab">
       <dl className="info-list">
-        {rows.map(([label, value]) => (
-          <div key={label} className="info-list__row">
-            <dt>{label}</dt>
-            <dd className={label === 'File' || label === 'Attribution' ? 'selectable' : undefined} title={label === 'File' ? track.path : value}>
-              {value || '—'}
+        {rows.map((row) => (
+          <div key={row.label} className="info-list__row">
+            <dt>{row.label}</dt>
+            <dd className={row.selectable ? 'selectable' : undefined} title={row.isFile ? track.path : row.value}>
+              {row.value || '—'}
             </dd>
           </div>
         ))}
@@ -440,19 +450,16 @@ function InfoTab({ track }: { track: Track }) {
       {sourceLink ? (
         <button type="button" className="btn btn--outline btn--sm" onClick={() => safeWebLink(sourceLink)}>
           <ExternalLinkIcon size={15} />
-          Open source page
+          {t('now.info.openSource')}
         </button>
       ) : null}
-      <p className="info-note">
-        {track.path
-          ? 'Played from your local file or media cache. Muify doesn’t upload or share your files.'
-          : 'Metadata-only track — no audio is stored locally yet. Add audio from a licensed source, cloud archive or device.'}
-      </p>
+      <p className="info-note">{track.path ? t('now.info.localNote') : t('now.info.metadataNote')}</p>
     </div>
   );
 }
 
 export function NowPlayingPanel({ tab, onTabChange, onClose }: NowPlayingPanelProps) {
+  const { t, language } = useI18n();
   const { currentTrack, state, setSleepTimer, sleepTimerEndsAt, sleepTimerAtTrackEnd } = usePlayer();
   const { settings, updateSettings, isLiked, toggleLiked } = useLibrary();
   const { navigate } = useNavigation();
@@ -467,16 +474,19 @@ export function NowPlayingPanel({ tab, onTabChange, onClose }: NowPlayingPanelPr
         : 'custom'
       : 'off';
 
+  const tabIds: NowPlayingTab[] = ['queue', 'lyrics', 'info'];
+
   const handleTabKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    const currentIndex = TABS.findIndex((item) => item.id === tab);
+    const currentIndex = tabIds.indexOf(tab);
     let nextIndex = currentIndex;
-    if (event.key === 'ArrowRight') nextIndex = (currentIndex + 1) % TABS.length;
-    else if (event.key === 'ArrowLeft') nextIndex = (currentIndex - 1 + TABS.length) % TABS.length;
+    const rtl = language === 'fa';
+    if (event.key === 'ArrowRight') nextIndex = (currentIndex + (rtl ? -1 : 1) + tabIds.length) % tabIds.length;
+    else if (event.key === 'ArrowLeft') nextIndex = (currentIndex + (rtl ? 1 : -1) + tabIds.length) % tabIds.length;
     else if (event.key === 'Home') nextIndex = 0;
-    else if (event.key === 'End') nextIndex = TABS.length - 1;
+    else if (event.key === 'End') nextIndex = tabIds.length - 1;
     else return;
     event.preventDefault();
-    onTabChange(TABS[nextIndex].id);
+    onTabChange(tabIds[nextIndex]);
     tabRefs.current[nextIndex]?.focus();
   };
 
@@ -494,15 +504,15 @@ export function NowPlayingPanel({ tab, onTabChange, onClose }: NowPlayingPanelPr
   };
 
   return (
-    <aside className="now-panel panel" aria-label="Now playing">
+    <aside className="now-panel panel" aria-label={t('now.aria')}>
       <header className="now-panel__head">
-        <span className="now-panel__eyebrow">Now playing</span>
+        <span className="now-panel__eyebrow">{t('now.eyebrow')}</span>
         <button
           type="button"
           className="icon-btn now-panel__close"
           onClick={onClose}
-          aria-label="Close now playing panel"
-          title="Close now playing panel"
+          aria-label={t('now.closePanel')}
+          title={t('now.closePanel')}
         >
           <CloseIcon size={20} />
         </button>
@@ -517,14 +527,14 @@ export function NowPlayingPanel({ tab, onTabChange, onClose }: NowPlayingPanelPr
               coverUrl={currentTrack.coverUrl}
               seed={currentTrack.album}
               className="now-panel__cover"
-              alt={`${currentTrack.album} cover`}
+              alt={t('now.albumCover', { album: currentTrack.album })}
             />
             <div className="now-panel__meta">
               <button
                 type="button"
                 className="now-panel__title"
                 onClick={() => navigate({ name: 'album', id: albumIdFor(currentTrack.albumArtist, currentTrack.album) })}
-                title={`${currentTrack.title} — go to album`}
+                title={t('now.titleGoToAlbum', { title: currentTrack.title })}
               >
                 {currentTrack.title}
               </button>
@@ -532,7 +542,7 @@ export function NowPlayingPanel({ tab, onTabChange, onClose }: NowPlayingPanelPr
                 type="button"
                 className="text-link now-panel__artist"
                 onClick={() => navigate({ name: 'artist', id: artistIdFor(currentTrack.artist) })}
-                title={`Go to artist: ${currentTrack.artist}`}
+                title={t('now.goToArtist', { artist: currentTrack.artist })}
               >
                 {currentTrack.artist}
               </button>
@@ -540,7 +550,7 @@ export function NowPlayingPanel({ tab, onTabChange, onClose }: NowPlayingPanelPr
                 type="button"
                 className="text-link now-panel__album"
                 onClick={() => navigate({ name: 'album', id: albumIdFor(currentTrack.albumArtist, currentTrack.album) })}
-                title={`Go to album: ${currentTrack.album}`}
+                title={t('now.goToAlbum', { album: currentTrack.album })}
               >
                 {currentTrack.album}
                 {currentTrack.year ? ` • ${currentTrack.year}` : ''}
@@ -551,17 +561,17 @@ export function NowPlayingPanel({ tab, onTabChange, onClose }: NowPlayingPanelPr
                   className={cx('icon-btn now-panel__like', liked && 'is-active')}
                   onClick={() => void toggleLiked(currentTrack.id)}
                   aria-pressed={liked}
-                  aria-label={liked ? 'Remove from Liked Songs' : 'Save to Liked Songs'}
-                  title={liked ? 'Remove from Liked Songs' : 'Save to Liked Songs'}
+                  aria-label={liked ? t('now.likeRemove') : t('now.likeSave')}
+                  title={liked ? t('now.likeRemove') : t('now.likeSave')}
                 >
                   <HeartIcon size={18} filled={liked} />
                 </button>
                 <label className="now-panel__select">
-                  <span>Speed</span>
+                  <span>{t('now.speed')}</span>
                   <select
                     value={String(settings.playbackSpeed)}
                     onChange={(event) => void updateSettings({ playbackSpeed: Number(event.target.value) })}
-                    aria-label="Playback speed"
+                    aria-label={t('now.speedAria')}
                   >
                     {SPEED_OPTIONS.map((speed) => (
                       <option key={speed} value={String(speed)}>
@@ -571,45 +581,47 @@ export function NowPlayingPanel({ tab, onTabChange, onClose }: NowPlayingPanelPr
                   </select>
                 </label>
                 <label className="now-panel__select">
-                  <span>Sleep</span>
-                  <select value={sleepValue} onChange={(event) => handleSleepChange(event.target.value)} aria-label="Sleep timer">
-                    <option value="off">Off</option>
-                    <option value="15">15 min</option>
-                    <option value="30">30 min</option>
-                    <option value="45">45 min</option>
-                    <option value="60">60 min</option>
-                    <option value="track">End of track</option>
+                  <span>{t('now.sleep')}</span>
+                  <select value={sleepValue} onChange={(event) => handleSleepChange(event.target.value)} aria-label={t('now.sleepAria')}>
+                    <option value="off">{t('now.sleep.off')}</option>
+                    <option value="15">{t('now.sleep.minutes', { count: formatNumber(language, 15) })}</option>
+                    <option value="30">{t('now.sleep.minutes', { count: formatNumber(language, 30) })}</option>
+                    <option value="45">{t('now.sleep.minutes', { count: formatNumber(language, 45) })}</option>
+                    <option value="60">{t('now.sleep.minutes', { count: formatNumber(language, 60) })}</option>
+                    <option value="track">{t('now.sleep.endOfTrack')}</option>
                     {sleepValue === 'custom' && sleepRemainingMin !== null ? (
-                      <option value="custom">Active ({sleepRemainingMin} min left)</option>
+                      <option value="custom">{t('now.sleep.active', { count: formatNumber(language, sleepRemainingMin) })}</option>
                     ) : null}
                   </select>
                 </label>
               </div>
               {currentTrack.source && currentTrack.source !== 'local' ? (
-                <span className="now-panel__source">Source: {currentTrack.source}</span>
+                <span className="now-panel__source">{t('now.sourceLine', { source: localizeSourceName(t, currentTrack.source) })}</span>
               ) : null}
             </div>
           </div>
 
-          <div className="now-panel__tabs" role="tablist" aria-label="Now playing details" onKeyDown={handleTabKeyDown}>
-            {TABS.map((item, index) => (
+          <div className="now-panel__tabs" role="tablist" aria-label={t('now.tabsAria')} onKeyDown={handleTabKeyDown}>
+            {tabIds.map((id, index) => (
               <button
-                key={item.id}
+                key={id}
                 ref={(node) => {
                   tabRefs.current[index] = node;
                 }}
                 type="button"
                 role="tab"
-                id={`now-tab-${item.id}`}
-                aria-selected={tab === item.id}
+                id={`now-tab-${id}`}
+                aria-selected={tab === id}
                 aria-controls="now-tabpanel"
-                tabIndex={tab === item.id ? 0 : -1}
-                className={cx('now-panel__tab', tab === item.id && 'is-active')}
-                onClick={() => onTabChange(item.id)}
+                tabIndex={tab === id ? 0 : -1}
+                className={cx('now-panel__tab', tab === id && 'is-active')}
+                onClick={() => onTabChange(id)}
               >
-                {item.label}
-                {item.id === 'queue' && state.queue.length - state.currentIndex - 1 > 0 ? (
-                  <span className="now-panel__tab-count">{state.queue.length - state.currentIndex - 1}</span>
+                {tabLabel(t, id)}
+                {id === 'queue' && state.queue.length - state.currentIndex - 1 > 0 ? (
+                  <span className="now-panel__tab-count">
+                    {formatNumber(language, state.queue.length - state.currentIndex - 1)}
+                  </span>
                 ) : null}
               </button>
             ))}
@@ -632,12 +644,10 @@ export function NowPlayingPanel({ tab, onTabChange, onClose }: NowPlayingPanelPr
           <span className="now-panel__empty-icon" aria-hidden="true">
             <HeadphonesIcon size={34} />
           </span>
-          <p className="now-panel__empty-title">Nothing playing</p>
-          <p className="now-panel__empty-text">
-            Pick a song from your library and its artwork, queue, lyrics and file details will show up here.
-          </p>
+          <p className="now-panel__empty-title">{t('now.emptyTitle')}</p>
+          <p className="now-panel__empty-text">{t('now.emptyText')}</p>
           <button type="button" className="btn btn--outline" onClick={() => navigate({ name: 'home' })}>
-            Go to Home
+            {t('now.goHome')}
           </button>
         </div>
       )}

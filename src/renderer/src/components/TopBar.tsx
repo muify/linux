@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { useLibrary } from '../state/library';
 import { useNavigation, useSearch } from '../state/navigation';
 import { cx } from '../utils';
+import { useI18n } from '../i18n';
 import { ChevronLeftIcon, ChevronRightIcon, CloseIcon, FolderPlusIcon, SearchIcon } from './Icons';
 
 function isTypingTarget(target: EventTarget | null): boolean {
@@ -12,6 +13,7 @@ function isTypingTarget(target: EventTarget | null): boolean {
 }
 
 export function TopBar() {
+  const { t } = useI18n();
   const { route, canGoBack, canGoForward, goBack, goForward, navigate } = useNavigation();
   const { searchQuery, setSearchQuery, focusSearchSignal } = useSearch();
   const { addFolders, isAddingFolder, addRecentSearch } = useLibrary();
@@ -55,20 +57,20 @@ export function TopBar() {
           className="round-btn"
           onClick={goBack}
           disabled={!canGoBack}
-          aria-label="Go back"
-          title="Go back"
+          aria-label={t('topbar.goBack')}
+          title={t('topbar.goBack')}
         >
-          <ChevronLeftIcon size={22} />
+          <ChevronLeftIcon size={22} className="rtl-flip" />
         </button>
         <button
           type="button"
           className="round-btn"
           onClick={goForward}
           disabled={!canGoForward}
-          aria-label="Go forward"
-          title="Go forward"
+          aria-label={t('topbar.goForward')}
+          title={t('topbar.goForward')}
         >
-          <ChevronRightIcon size={22} />
+          <ChevronRightIcon size={22} className="rtl-flip" />
         </button>
       </div>
 
@@ -91,9 +93,9 @@ export function TopBar() {
               if (q.length >= 2) void addRecentSearch(q);
             }
           }}
-          placeholder="What do you want to play?"
-          aria-label="Search your library"
-          title="Search (press / or Ctrl+K)"
+          placeholder={t('topbar.placeholder')}
+          aria-label={t('topbar.searchAria')}
+          title={t('topbar.searchTitle')}
           autoComplete="off"
           autoCorrect="off"
           spellCheck={false}
@@ -106,8 +108,8 @@ export function TopBar() {
               setSearchQuery('');
               inputRef.current?.focus();
             }}
-            aria-label="Clear search"
-            title="Clear search"
+            aria-label={t('topbar.clearSearch')}
+            title={t('topbar.clearSearch')}
           >
             <CloseIcon size={16} />
           </button>
@@ -126,18 +128,18 @@ export function TopBar() {
             if (!isAddingFolder) void addFolders();
           }}
           disabled={isAddingFolder}
-          title="Add a music folder — or drop one anywhere in this window"
+          title={t('topbar.addMusicTitle')}
         >
           <FolderPlusIcon size={18} />
-          <span>{isAddingFolder ? 'Opening…' : 'Add music'}</span>
+          <span>{isAddingFolder ? t('common.opening') : t('nav.addMusic')}</span>
         </button>
         <button
           type="button"
           className={cx('avatar-btn', route.name === 'settings' && 'is-active')}
           onClick={() => navigate({ name: 'settings' })}
-          aria-label="Open Settings"
+          aria-label={t('topbar.openSettings')}
           aria-current={route.name === 'settings' ? 'page' : undefined}
-          title="Settings and updates"
+          title={t('topbar.settingsTitle')}
         >
           <img src="./icons/muify-icon-64.png" alt="" width={34} height={34} draggable={false} />
         </button>

@@ -3,6 +3,7 @@ import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react';
 import { shouldDismissUpdateSwipe, shouldShowUpdatePrompt } from '../../../shared/update-core';
 import { useNavigation } from '../state/navigation';
 import { useUpdates } from '../state/updates';
+import { useT } from '../i18n';
 import { cx } from '../utils';
 import { CloseIcon, DownloadIcon } from './Icons';
 
@@ -101,6 +102,7 @@ function releaseVelocity(track: PointerTrack, x: number, y: number, now: number)
 }
 
 export function UpdatePrompt() {
+  const t = useT();
   const { updateState } = useUpdates();
   const { route, navigate } = useNavigation();
   const result = updateState.result;
@@ -359,17 +361,17 @@ export function UpdatePrompt() {
           <DownloadIcon size={19} />
         </span>
         <div className="update-prompt__copy" role="status" aria-live="polite" aria-atomic="true">
-          <strong className="update-prompt__title">Update available</strong>
-          <span className="update-prompt__detail">Muify v{activeVersion} is ready</span>
+          <strong className="update-prompt__title">{t('updatePrompt.title')}</strong>
+          <span className="update-prompt__detail">{t('updatePrompt.detail', { version: activeVersion })}</span>
         </div>
         <button type="button" className="btn btn--primary btn--sm update-prompt__action" onClick={handleUpdate}>
-          Update
+          {t('updatePrompt.update')}
         </button>
         <button
           type="button"
           className="update-prompt__dismiss"
-          aria-label="Dismiss update prompt"
-          title="Dismiss"
+          aria-label={t('updatePrompt.dismiss')}
+          title={t('updatePrompt.dismissTitle')}
           onClick={() => beginDismiss('down')}
         >
           <CloseIcon size={16} />

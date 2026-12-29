@@ -18,6 +18,8 @@ import type {
 import { MAX_PLAYLIST_DESCRIPTION, MAX_PLAYLIST_NAME, MAX_PLAYLISTS, MAX_PLAYLIST_TRACKS } from '../shared/playlists';
 import { defaultSettings, emptyLibrary, emptyPlaylists } from '../shared/types';
 import type { SettingsPatch } from '../shared/api';
+import { isAppLanguage } from '../shared/i18n';
+import type { AppLanguage } from '../shared/i18n';
 
 export class ValidationError extends Error {
   constructor(message: string) {
@@ -383,8 +385,11 @@ export function sanitizeSettingsForLoad(raw: unknown): Settings | null {
     typeof raw.playbackSpeed === 'number' && Number.isFinite(raw.playbackSpeed)
       ? Math.max(0.5, Math.min(2, raw.playbackSpeed))
       : defaults.playbackSpeed;
+  // Older settings.json files have no language field: migrate them to Persian.
+  const language: AppLanguage = isAppLanguage(raw.language) ? raw.language : defaults.language;
   return {
     version: 1,
+    language,
     autoCheckUpdates: raw.autoCheckUpdates,
     lastUpdateCheckAt: lastCheck,
     downloadQuality: quality,
@@ -410,6 +415,11 @@ export function sanitizeSettingsPatch(raw: unknown): SettingsPatch {
   }
   const patch: SettingsPatch = {};
   let count = 0;
+  if (raw.language !== undefined) {
+    if (!isAppLanguage(raw.language)) throw new ValidationError('language must be fa or en.');
+    patch.language = raw.language;
+    count += 1;
+  }
   if (raw.autoCheckUpdates !== undefined) {
     if (typeof raw.autoCheckUpdates !== 'boolean') throw new ValidationError('autoCheckUpdates must be a boolean.');
     patch.autoCheckUpdates = raw.autoCheckUpdates;
@@ -456,6 +466,20 @@ export function sanitizeSettingsPatch(raw: unknown): SettingsPatch {
   }
   if (count === 0) throw new ValidationError('No setting to update was provided.');
   return patch;
+}
+
+/**
+ * Applies a validated partial patch on top of the current persisted settings.
+ * Every field not present in the patch is preserved verbatim.
+ */
+export function applySettingsPatch(current: Settings, patch: SettingsPatch): Settings {
+  const next: Settings = { ...current };
+  for (const [key, value] of Object.entries(patch)) {
+    if (value !== undefined) {
+      (next as unknown as Record<string, unknown>)[key] = value;
+    }
+  }
+  return next;
 }
 
 // ---------------------------------------------------------------------------

@@ -1,11 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
-import {
-  compareText,
-  formatLongDuration,
-  normalizeText,
-  songCountLabel
-} from '../../../shared/library';
+import { compareText, normalizeText } from '../../../shared/library';
 import type { LibraryTab } from '../../../shared/types';
 import { EmptyState } from '../components/EmptyState';
 import { DownloadIcon, FilterIcon, FolderPlusIcon, MicIcon, AlbumIcon, PlusIcon, LibraryIcon, SearchIcon } from '../components/Icons';
@@ -14,19 +9,31 @@ import { useLibrary } from '../state/library';
 import { useNavigation } from '../state/navigation';
 import { useUI } from '../state/ui';
 import { cx } from '../utils';
+import { useI18n } from '../i18n';
+import type { TFunction } from '../i18n';
+import { albumCountLabel, artistCountLabel, formatLocalLongDuration, formatNumber, songCountLabel } from '../i18n/format';
 
-const TABS: Array<{ id: LibraryTab; label: string }> = [
-  { id: 'playlists', label: 'Playlists' },
-  { id: 'artists', label: 'Artists' },
-  { id: 'albums', label: 'Albums' },
-  { id: 'downloaded', label: 'Downloaded' }
-];
+const TAB_IDS: LibraryTab[] = ['playlists', 'artists', 'albums', 'downloaded'];
+
+function tabLabel(t: TFunction, id: LibraryTab): string {
+  switch (id) {
+    case 'playlists':
+      return t('library.tab.playlists');
+    case 'artists':
+      return t('library.tab.artists');
+    case 'albums':
+      return t('library.tab.albums');
+    default:
+      return t('library.tab.downloaded');
+  }
+}
 
 type SortMode = 'name' | 'added' | 'year' | 'tracks';
 
 const LIBRARY_PAGE_SIZE = 120;
 
 export function LibraryScreen() {
+  const { t, language } = useI18n();
   const { route, navigate } = useNavigation();
   const { playlists, albums, artists, stats, addFolders, isAddingFolder, tracksById } = useLibrary();
   const { openModal } = useUI();
@@ -56,15 +63,16 @@ export function LibraryScreen() {
   };
 
   const handleTabKeys = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    const currentIndex = TABS.findIndex((tab) => tab.id === activeTab);
+    const currentIndex = TAB_IDS.indexOf(activeTab);
     let nextIndex = currentIndex;
-    if (event.key === 'ArrowRight') nextIndex = (currentIndex + 1) % TABS.length;
-    else if (event.key === 'ArrowLeft') nextIndex = (currentIndex - 1 + TABS.length) % TABS.length;
+    const rtl = language === 'fa';
+    if (event.key === 'ArrowRight') nextIndex = (currentIndex + (rtl ? -1 : 1) + TAB_IDS.length) % TAB_IDS.length;
+    else if (event.key === 'ArrowLeft') nextIndex = (currentIndex + (rtl ? 1 : -1) + TAB_IDS.length) % TAB_IDS.length;
     else if (event.key === 'Home') nextIndex = 0;
-    else if (event.key === 'End') nextIndex = TABS.length - 1;
+    else if (event.key === 'End') nextIndex = TAB_IDS.length - 1;
     else return;
     event.preventDefault();
-    selectTab(TABS[nextIndex].id);
+    selectTab(TAB_IDS[nextIndex]);
     tabRefs.current[nextIndex]?.focus();
   };
 
@@ -118,7 +126,7 @@ export function LibraryScreen() {
       disabled={isAddingFolder}
     >
       <FolderPlusIcon size={18} />
-      {isAddingFolder ? 'Opening…' : 'Add music'}
+      {isAddingFolder ? t('common.opening') : t('library.addMusic')}
     </button>
   );
 
@@ -128,41 +136,41 @@ export function LibraryScreen() {
     <div className="screen library-screen">
       <header className="library-head">
         <div className="library-head__text">
-          <p className="eyebrow">Your collection</p>
-          <h1 className="page-title">Your Library</h1>
+          <p className="eyebrow">{t('library.eyebrow')}</p>
+          <h1 className="page-title">{t('library.title')}</h1>
           <p className="library-head__sub">
             {stats.trackCount > 0
-              ? `${songCountLabel(stats.trackCount)} • ${stats.albumCount} ${stats.albumCount === 1 ? 'album' : 'albums'} • ${stats.artistCount} ${stats.artistCount === 1 ? 'artist' : 'artists'} • ${formatLongDuration(stats.totalDurationMs)}`
-              : 'Add a folder of music to get started.'}
+              ? `${songCountLabel(t, language, stats.trackCount)} • ${albumCountLabel(t, language, stats.albumCount)} • ${artistCountLabel(t, language, stats.artistCount)} • ${formatLocalLongDuration(t, language, stats.totalDurationMs)}`
+              : t('library.subEmpty')}
           </p>
         </div>
         <div className="library-head__actions">
           <button type="button" className="btn btn--outline" onClick={() => openModal({ type: 'createPlaylist' })}>
             <PlusIcon size={18} />
-            Create playlist
+            {t('library.createPlaylist')}
           </button>
           {addMusicButton(stats.trackCount === 0 ? 'primary' : 'outline')}
         </div>
       </header>
 
-      <div className="pill-tabs" role="tablist" aria-label="Library views" onKeyDown={handleTabKeys}>
-        {TABS.map((tab, index) => (
+      <div className="pill-tabs" role="tablist" aria-label={t('library.views')} onKeyDown={handleTabKeys}>
+        {TAB_IDS.map((tab, index) => (
           <button
-            key={tab.id}
+            key={tab}
             ref={(node) => {
               tabRefs.current[index] = node;
             }}
             type="button"
             role="tab"
-            id={`library-tab-${tab.id}`}
-            aria-selected={activeTab === tab.id}
+            id={`library-tab-${tab}`}
+            aria-selected={activeTab === tab}
             aria-controls="library-tabpanel"
-            tabIndex={activeTab === tab.id ? 0 : -1}
-            className={cx('pill-tab', activeTab === tab.id && 'is-active')}
-            onClick={() => selectTab(tab.id)}
+            tabIndex={activeTab === tab ? 0 : -1}
+            className={cx('pill-tab', activeTab === tab && 'is-active')}
+            onClick={() => selectTab(tab)}
           >
-            {tab.label}
-            <span className="pill-tab__count">{counts[tab.id]}</span>
+            {tabLabel(t, tab)}
+            <span className="pill-tab__count">{formatNumber(language, counts[tab])}</span>
           </button>
         ))}
       </div>
@@ -175,27 +183,27 @@ export function LibraryScreen() {
             type="search"
             value={filter}
             onChange={(event) => setFilter(event.target.value)}
-            placeholder={`Search ${activeTab}`}
-            aria-label={`Search ${activeTab}`}
+            placeholder={t('library.searchPlaceholder', { tab: tabLabel(t, activeTab) })}
+            aria-label={t('library.searchPlaceholder', { tab: tabLabel(t, activeTab) })}
             spellCheck={false}
           />
         </div>
         <label className="library-toolbar__sort">
           <FilterIcon size={16} />
-          <span>Sort</span>
-          <select className="input input--compact" value={sort} onChange={(event) => setSort(event.target.value as SortMode)} aria-label="Sort library">
-            <option value="name">Name</option>
-            <option value="added">Recently added</option>
-            <option value="year">Year</option>
-            <option value="tracks">Track count</option>
+          <span>{t('library.sort')}</span>
+          <select className="input input--compact" value={sort} onChange={(event) => setSort(event.target.value as SortMode)} aria-label={t('library.sortAria')}>
+            <option value="name">{t('library.sort.name')}</option>
+            <option value="added">{t('library.sort.added')}</option>
+            <option value="year">{t('library.sort.year')}</option>
+            <option value="tracks">{t('library.sort.tracks')}</option>
           </select>
         </label>
-        <div className="view-toggle" role="group" aria-label="Layout">
+        <div className="view-toggle" role="group" aria-label={t('library.layout')}>
           <button type="button" className={cx('btn btn--sm', view === 'grid' ? 'btn--primary' : 'btn--ghost')} onClick={() => setView('grid')} aria-pressed={view === 'grid'}>
-            Grid
+            {t('library.grid')}
           </button>
           <button type="button" className={cx('btn btn--sm', view === 'list' ? 'btn--primary' : 'btn--ghost')} onClick={() => setView('list')} aria-pressed={view === 'list'}>
-            List
+            {t('library.list')}
           </button>
         </div>
       </div>
@@ -209,8 +217,8 @@ export function LibraryScreen() {
         {stats.trackCount === 0 ? (
           <EmptyState
             icon={<FolderPlusIcon size={30} />}
-            title="Your library is empty"
-            description="Add a music folder and your songs, albums, artists and playlists will show up here. Nothing is uploaded — Muify only reads the files you choose."
+            title={t('library.emptyTitle')}
+            description={t('library.emptyDescription')}
             actions={
               <>
                 {addMusicButton('primary')}
@@ -220,7 +228,7 @@ export function LibraryScreen() {
                   onClick={() => openModal({ type: 'createPlaylist' })}
                 >
                   <PlusIcon size={18} />
-                  Create a playlist
+                  {t('library.createPlaylist')}
                 </button>
               </>
             }
@@ -235,7 +243,7 @@ export function LibraryScreen() {
               {normalizedFilter.length === 0 ? <CreatePlaylistCard /> : null}
             </div>
           ) : (
-            <EmptyState compact icon={<SearchIcon size={26} />} title="No playlists match" description={`No playlists match “${filter.trim()}”.`} />
+            <EmptyState compact icon={<SearchIcon size={26} />} title={t('library.noPlaylistsMatchTitle')} description={t('library.noPlaylistsMatch', { query: filter.trim() })} />
           )
         ) : activeTab === 'artists' ? (
           filteredArtists.length > 0 ? (
@@ -248,11 +256,11 @@ export function LibraryScreen() {
             <EmptyState
               compact
               icon={<MicIcon size={26} />}
-              title={normalizedFilter.length > 0 ? 'No artists match' : 'No artists yet'}
+              title={normalizedFilter.length > 0 ? t('library.noArtistsMatchTitle') : t('library.noArtistsYet')}
               description={
                 normalizedFilter.length > 0
-                  ? `No artists match “${filter.trim()}”.`
-                  : 'Artists appear here as soon as your music has artist tags.'
+                  ? t('library.noArtistsMatch', { query: filter.trim() })
+                  : t('library.noArtistsYetDescription')
               }
             />
           )
@@ -266,8 +274,10 @@ export function LibraryScreen() {
             {filteredAlbums.length > visibleCount ? (
               <div className="library-more">
                 <button type="button" className="btn btn--outline" onClick={() => setVisibleCount((count) => count + LIBRARY_PAGE_SIZE)}>
-                  Show {Math.min(LIBRARY_PAGE_SIZE, filteredAlbums.length - visibleCount).toLocaleString()} more of{' '}
-                  {(filteredAlbums.length - visibleCount).toLocaleString()} remaining
+                  {t('library.showMore', {
+                    count: formatNumber(language, Math.min(LIBRARY_PAGE_SIZE, filteredAlbums.length - visibleCount)),
+                    remaining: formatNumber(language, filteredAlbums.length - visibleCount)
+                  })}
                 </button>
               </div>
             ) : null}
@@ -278,17 +288,17 @@ export function LibraryScreen() {
             icon={activeTab === 'downloaded' ? <DownloadIcon size={26} /> : <AlbumIcon size={26} />}
             title={
               normalizedFilter.length > 0
-                ? 'No albums match'
+                ? t('library.noAlbumsMatchTitle')
                 : activeTab === 'downloaded'
-                  ? 'Nothing downloaded yet'
-                  : 'No albums yet'
+                  ? t('library.nothingDownloaded')
+                  : t('library.noAlbumsYet')
             }
             description={
               normalizedFilter.length > 0
-                ? `No albums match “${filter.trim()}”.`
+                ? t('library.noAlbumsMatch', { query: filter.trim() })
                 : activeTab === 'downloaded'
-                  ? `${downloadedTrackCount > 0 ? `${downloadedTrackCount} downloaded tracks are available. ` : ''}Download tracks or add a music folder and albums with local audio will appear here.`
-                  : 'Albums are grouped from the album tags in your music files.'
+                  ? `${downloadedTrackCount > 0 ? `${t('library.downloadedAvailable', { count: formatNumber(language, downloadedTrackCount) })} ` : ''}${t('library.downloadedDescription')}`
+                  : t('library.albumsDescription')
             }
           />
         )}
@@ -296,7 +306,7 @@ export function LibraryScreen() {
 
       {stats.trackCount === 0 ? (
         <p className="library-footnote">
-          <LibraryIcon size={16} /> Tip: you can also drag and drop a folder anywhere in this window.
+          <LibraryIcon size={16} /> {t('library.tip')}
         </p>
       ) : null}
     </div>

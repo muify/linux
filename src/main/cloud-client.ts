@@ -14,6 +14,15 @@ export class CloudClientError extends Error {
   }
 }
 
+/** Friendly first-party copy for server entitlement errors, matched exactly by the renderer's localizer. */
+const ENTITLEMENT_MESSAGES: Record<string, string> = {
+  daily_stream_limit: 'You’ve reached today’s streaming limit. It resets at midnight.',
+  daily_download_limit: 'You’ve reached today’s download limit. It resets at midnight.',
+  daily_request_limit: 'You’ve reached today’s request limit. It resets at midnight.',
+  download_quota_exceeded: 'Your download allowance is used up.',
+  plan_required: 'This feature needs a Premium subscription.'
+};
+
 export interface CloudManifestResult<T = Record<string, unknown>> {
   items: T[];
   serverTime: number;
@@ -28,6 +37,9 @@ export interface CloudDownloadRequest {
   artistId?: string;
   albumId?: string;
   trackId?: string;
+  isrc?: string;
+  durationMs?: number;
+  artists?: string[];
 }
 
 export interface CloudDownloadRequestResult {
@@ -43,6 +55,9 @@ export interface CloudDownloadRequestResult {
   artistCreated?: boolean;
   albumCreated?: boolean;
   trackCreated?: boolean;
+  audioAvailable?: boolean;
+  reusedFrom?: string | null;
+  canonicalTrackId?: string | null;
 }
 
 export interface CloudTrackStatus {
@@ -140,6 +155,10 @@ export class CloudClient {
     const envelope = isRecord(body) && isRecord(body.error) ? body.error : null;
     const code = envelope && typeof envelope.code === 'string' ? envelope.code : null;
     const serverMessage = envelope && typeof envelope.message === 'string' ? envelope.message.trim().slice(0, 240) : '';
+    // Entitlement errors get stable, friendly copy localized by the renderer instead of
+    // surfacing raw server text or internal quota numbers.
+    const entitlementMessage = code ? ENTITLEMENT_MESSAGES[code] : undefined;
+    if (entitlementMessage) return new CloudClientError(entitlementMessage, status, code);
     if (status === 401) {
       return new CloudClientError('That cloud API token was rejected. Check the key from the admin panel and try again.', status, code ?? 'unauthorized');
     }

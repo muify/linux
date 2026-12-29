@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { createPortal } from 'react-dom';
 import type { ContextMenuState, MenuActionItem } from '../state/ui';
 import { cx } from '../utils';
+import { useT } from '../i18n';
 
 interface ContextMenuProps {
   menu: ContextMenuState;
@@ -9,6 +10,7 @@ interface ContextMenuProps {
 }
 
 export function ContextMenu({ menu, onClose }: ContextMenuProps) {
+  const t = useT();
   const menuRef = useRef<HTMLDivElement>(null);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [position, setPosition] = useState({ x: menu.x, y: menu.y, ready: false });
@@ -118,7 +120,7 @@ export function ContextMenu({ menu, onClose }: ContextMenuProps) {
         ref={menuRef}
         className="context-menu"
         role="menu"
-        aria-label="Options"
+        aria-label={t('common.options')}
         tabIndex={-1}
         style={{ left: position.x, top: position.y, visibility: position.ready ? 'visible' : 'hidden' }}
         onKeyDown={handleKeyDown}

@@ -1,35 +1,39 @@
-import { countTracks, formatLongDuration, songCountLabel } from '../../../shared/library';
+import { countTracks } from '../../../shared/library';
 import type { LibraryTab, Playlist } from '../../../shared/types';
 import { useActivity } from '../state/activity';
 import { useLibrary } from '../state/library';
 import { useNavigation } from '../state/navigation';
 import { useUI } from '../state/ui';
 import { cx } from '../utils';
+import { useI18n } from '../i18n';
+import type { AppLanguage, TFunction } from '../i18n';
+import { formatLocalLongDuration, formatNumber, songCountLabel } from '../i18n/format';
+import { localizePlaylist } from '../i18n/helpers';
 import { CoverArt } from './CoverArt';
 import { DownloadIcon, FolderPlusIcon, HomeIcon, LibraryIcon, MoreIcon, PinIcon, PlusIcon, SearchIcon } from './Icons';
 import { usePlaylistMenu } from './menus';
 
-const LIBRARY_TABS: Array<{ tab: LibraryTab; label: string }> = [
-  { tab: 'playlists', label: 'Playlists' },
-  { tab: 'albums', label: 'Albums' },
-  { tab: 'artists', label: 'Artists' }
-];
-
-function scanLabel(phase: string): string {
+function scanLabel(t: TFunction, phase: string): string {
   switch (phase) {
     case 'discovering':
-      return 'Finding music';
+      return t('nav.scan.discovering');
     case 'reading':
-      return 'Scanning library';
+      return t('nav.scan.reading');
     case 'saving':
-      return 'Finishing up';
+      return t('nav.scan.saving');
     default:
-      return 'Scanning';
+      return t('nav.scan.scanning');
   }
 }
 
 export function Sidebar() {
   const { route, navigate } = useNavigation();
+  const { t, language } = useI18n();
+  const libraryTabs: Array<{ tab: LibraryTab; label: string }> = [
+    { tab: 'playlists', label: t('library.tab.playlists') },
+    { tab: 'albums', label: t('library.tab.albums') },
+    { tab: 'artists', label: t('library.tab.artists') }
+  ];
   const {
     playlists,
     tracksById,
@@ -66,66 +70,66 @@ export function Sidebar() {
   };
 
   return (
-    <aside className="sidebar panel" aria-label="Sidebar">
-      <button type="button" className="brand" onClick={() => navigate({ name: 'home' })} aria-label="Muify — go to Home">
+    <aside className="sidebar panel" aria-label={t('nav.sidebarLabel')}>
+      <button type="button" className="brand" onClick={() => navigate({ name: 'home' })} aria-label={t('nav.brandHome')}>
         <img className="brand__icon" src="./icons/muify-icon.svg" alt="" width={30} height={30} draggable={false} />
         <span className="brand__word">Muify</span>
       </button>
 
-      <nav className="side-nav" aria-label="Primary">
+      <nav className="side-nav" aria-label={t('nav.primary')}>
         <button
           type="button"
           className={cx('side-nav__item', route.name === 'home' && 'is-active')}
           onClick={() => navigate({ name: 'home' })}
           aria-current={route.name === 'home' ? 'page' : undefined}
-          title="Home"
+          title={t('nav.home')}
         >
           <HomeIcon size={24} />
-          <span className="side-label">Home</span>
+          <span className="side-label">{t('nav.home')}</span>
         </button>
         <button
           type="button"
           className={cx('side-nav__item', route.name === 'search' && 'is-active')}
           onClick={() => navigate({ name: 'search' })}
           aria-current={route.name === 'search' ? 'page' : undefined}
-          title="Search"
+          title={t('nav.search')}
         >
           <SearchIcon size={24} />
-          <span className="side-label">Search</span>
+          <span className="side-label">{t('nav.search')}</span>
         </button>
         <button
           type="button"
           className={cx('side-nav__item', libraryActive && 'is-active')}
           onClick={() => navigate({ name: 'library' })}
           aria-current={libraryActive ? 'page' : undefined}
-          title="Your Library"
+          title={t('nav.library')}
         >
           <LibraryIcon size={24} />
-          <span className="side-label">Your Library</span>
+          <span className="side-label">{t('nav.library')}</span>
         </button>
         <button
           type="button"
           className={cx('side-nav__item', route.name === 'downloads' && 'is-active')}
           onClick={() => navigate({ name: 'downloads' })}
           aria-current={route.name === 'downloads' ? 'page' : undefined}
-          title="Downloads"
+          title={t('nav.downloads')}
         >
           <DownloadIcon size={24} />
-          <span className="side-label">{settings.torrentsEnabled ? 'Downloads & torrents' : 'Downloads'}</span>
+          <span className="side-label">{settings.torrentsEnabled ? t('nav.downloadsAndTorrents') : t('nav.downloads')}</span>
           {activeDownloads > 0 ? <span className="side-nav__badge">{activeDownloads}</span> : null}
         </button>
       </nav>
 
       <div className="side-library">
         <div className="side-library__head">
-          <span className="side-library__title side-label">Your Library</span>
+          <span className="side-library__title side-label">{t('nav.library')}</span>
           <div className="side-library__tools">
             <button
               type="button"
               className="icon-btn side-tool"
               onClick={handleCreate}
-              aria-label="Create playlist"
-              title="Create playlist"
+              aria-label={t('nav.createPlaylist')}
+              title={t('nav.createPlaylist')}
             >
               <PlusIcon size={20} />
             </button>
@@ -134,16 +138,16 @@ export function Sidebar() {
               className="icon-btn side-tool"
               onClick={handleAddMusic}
               disabled={isAddingFolder}
-              aria-label="Add music folder"
-              title="Add music folder"
+              aria-label={t('nav.addMusicFolder')}
+              title={t('nav.addMusicFolder')}
             >
               <FolderPlusIcon size={20} />
             </button>
           </div>
         </div>
 
-        <div className="side-chips" role="group" aria-label="Browse your library">
-          {LIBRARY_TABS.map(({ tab, label }) => {
+        <div className="side-chips" role="group" aria-label={t('nav.browseLibrary')}>
+          {libraryTabs.map(({ tab, label }) => {
             const active = route.name === 'library' && (route.tab ?? 'playlists') === tab;
             return (
               <button
@@ -159,19 +163,19 @@ export function Sidebar() {
           })}
         </div>
 
-        <ul className="side-list" aria-label="Playlists">
+        <ul className="side-list" aria-label={t('nav.playlists')}>
           <li className={cx('side-item', route.name === 'liked' && 'is-active')}>
             <button
               type="button"
               className="side-item__btn"
               onClick={() => navigate({ name: 'liked' })}
-              title="Liked Songs"
+              title={t('nav.likedSongs')}
             >
               <CoverArt kind="liked" className="side-item__art" />
               <span className="side-item__text side-label">
-                <span className="side-item__title">Liked Songs</span>
+                <span className="side-item__title">{t('nav.likedSongs')}</span>
                 <span className="side-item__sub">
-                  Playlist • {songCountLabel(likedCount)}
+                  {t('common.playlist')} • {songCountLabel(t, language, likedCount)}
                 </span>
               </span>
             </button>
@@ -179,6 +183,7 @@ export function Sidebar() {
           {playlists.map((playlist: Playlist) => {
             const active = route.name === 'playlist' && route.id === playlist.id;
             const count = countTracks(playlist.trackIds, tracksById);
+            const display = localizePlaylist(playlist, t);
             return (
               <li
                 key={playlist.id}
@@ -189,7 +194,7 @@ export function Sidebar() {
                   type="button"
                   className="side-item__btn"
                   onClick={() => navigate({ name: 'playlist', id: playlist.id })}
-                  title={playlist.name}
+                  title={display.name}
                 >
                   <CoverArt
                     kind="playlist"
@@ -199,19 +204,19 @@ export function Sidebar() {
                   />
                   <span className="side-item__text side-label">
                     <span className="side-item__title">
-                      {playlist.name}
+                      {display.name}
                       {playlist.pinned ? <PinIcon size={12} className="side-item__pin" /> : null}
                     </span>
                     <span className="side-item__sub">
-                      {playlist.system ? 'Automatic' : 'Playlist'} • {songCountLabel(count)}
+                      {playlist.system ? t('common.automatic') : t('common.playlist')} • {songCountLabel(t, language, count)}
                     </span>
                   </span>
                 </button>
                 <button
                   type="button"
                   className="icon-btn side-item__more"
-                  aria-label={`More options for ${playlist.name}`}
-                  title="More options"
+                  aria-label={t('nav.moreForPlaylist', { name: display.name })}
+                  title={t('common.moreOptions')}
                   onClick={(event) => {
                     event.stopPropagation();
                     openPlaylistMenuFromButton(event.currentTarget, playlist.id);
@@ -226,9 +231,9 @@ export function Sidebar() {
 
         {playlists.length === 0 ? (
           <div className="side-empty side-label">
-            <p>No playlists yet. Gather your favourite tracks in one place.</p>
+            <p>{t('nav.noPlaylists')}</p>
             <button type="button" className="side-empty__link" onClick={handleCreate}>
-              Create your first playlist
+              {t('nav.createFirstPlaylist')}
             </button>
           </div>
         ) : null}
@@ -239,11 +244,11 @@ export function Sidebar() {
           <div className="side-scan" role="status" aria-live="polite">
             <div className="side-scan__row side-label">
               <span className="side-scan__label">
-                {scanLabel(scan.phase)}
+                {scanLabel(t, scan.phase)}
                 {scan.phase === 'discovering'
-                  ? ` · ${scan.found} found`
+                  ? ` · ${t('nav.scan.found', { count: formatNumber(language, scan.found) })}`
                   : scan.total > 0
-                    ? ` · ${scan.processed}/${scan.total}`
+                    ? ` · ${formatNumber(language, scan.processed)}/${formatNumber(language, scan.total)}`
                     : ''}
               </span>
               <span className="side-scan__percent">{scan.phase === 'discovering' ? '' : `${scanPercent}%`}</span>
@@ -251,7 +256,7 @@ export function Sidebar() {
             <div
               className="progress-bar side-label"
               role="progressbar"
-              aria-label="Library scan progress"
+              aria-label={t('nav.libraryScanProgress')}
               aria-valuemin={0}
               aria-valuemax={100}
               aria-valuenow={scan.phase === 'discovering' ? undefined : scanPercent}
@@ -265,18 +270,21 @@ export function Sidebar() {
         ) : null}
         <div className="side-footer__stats side-label">
           {stats.trackCount > 0
-            ? `${songCountLabel(stats.trackCount)} • ${formatLongDuration(stats.totalDurationMs)}`
-            : 'Your library is empty'}
+            ? t('nav.libraryStats', {
+                songs: songCountLabel(t, language, stats.trackCount),
+                duration: formatLocalLongDuration(t, language, stats.totalDurationMs)
+              })
+            : t('nav.libraryEmpty')}
         </div>
         <button
           type="button"
           className="side-add"
           onClick={handleAddMusic}
           disabled={isAddingFolder}
-          title="Add a music folder to your library"
+          title={t('nav.addMusicTitle')}
         >
           <FolderPlusIcon size={20} />
-          <span className="side-label">{isAddingFolder ? 'Opening…' : 'Add music'}</span>
+          <span className="side-label">{isAddingFolder ? t('common.opening') : t('nav.addMusic')}</span>
         </button>
       </div>
     </aside>

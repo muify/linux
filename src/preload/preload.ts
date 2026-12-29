@@ -12,6 +12,15 @@ import type {
 import type { LibraryData, PersistedPlaybackState, PlaylistsData, ScanProgress, Settings } from '../shared/types';
 import type { DownloadInfo, UpdateUiState } from '../shared/update-core';
 import type { CloudOfflineDownloadResult, CloudRequestResult, CloudStatus, CloudSyncResult, StreamCacheStatus } from '../shared/cloud';
+import type {
+  AccountAuthResult,
+  AccountCaptchaResult,
+  AccountDeviceStartResult,
+  AccountLoginInput,
+  AccountRegisterInput,
+  AccountStatus,
+  AccountStatusResult
+} from '../shared/account';
 import type { TelegramStatus, TelegramSyncResult } from '../shared/telegram';
 import type { ImportResult, ImportStatus } from '../shared/spotify-import';
 import type { HistoryState } from '../shared/history';
@@ -61,6 +70,16 @@ const CHANNELS = {
   cloudStreamCacheStatus: 'cloud:stream-cache-status',
   cloudClearStreamCache: 'cloud:stream-cache-clear',
   cloudState: 'cloud:state',
+  accountSetBaseUrl: 'account:set-base-url',
+  accountGetCaptcha: 'account:get-captcha',
+  accountRegister: 'account:register',
+  accountLogin: 'account:login',
+  accountDeviceStart: 'account:device-start',
+  accountDeviceCancel: 'account:device-cancel',
+  accountOpenDevicePage: 'account:open-device-page',
+  accountSignOut: 'account:sign-out',
+  accountRefresh: 'account:refresh',
+  accountState: 'account:state',
   telegramConnect: 'telegram:connect',
   telegramSetServerUrl: 'telegram:set-server-url',
   telegramSetProxyUrl: 'telegram:set-proxy-url',
@@ -186,6 +205,19 @@ const api: MuifyApi = {
   cloudStreamCacheStatus: (): Promise<StreamCacheStatus> => ipcRenderer.invoke(CHANNELS.cloudStreamCacheStatus),
   cloudClearStreamCache: (): Promise<boolean> => ipcRenderer.invoke(CHANNELS.cloudClearStreamCache),
 
+  accountSetBaseUrl: (url: string): Promise<AccountStatusResult> =>
+    ipcRenderer.invoke(CHANNELS.accountSetBaseUrl, url),
+  accountGetCaptcha: (): Promise<AccountCaptchaResult> => ipcRenderer.invoke(CHANNELS.accountGetCaptcha),
+  accountRegister: (input: AccountRegisterInput): Promise<AccountAuthResult> =>
+    ipcRenderer.invoke(CHANNELS.accountRegister, input),
+  accountLogin: (input: AccountLoginInput): Promise<AccountAuthResult> =>
+    ipcRenderer.invoke(CHANNELS.accountLogin, input),
+  accountDeviceStart: (): Promise<AccountDeviceStartResult> => ipcRenderer.invoke(CHANNELS.accountDeviceStart),
+  accountDeviceCancel: (): Promise<AccountStatus> => ipcRenderer.invoke(CHANNELS.accountDeviceCancel),
+  accountOpenDevicePage: (): Promise<boolean> => ipcRenderer.invoke(CHANNELS.accountOpenDevicePage),
+  accountSignOut: (): Promise<AccountStatus> => ipcRenderer.invoke(CHANNELS.accountSignOut),
+  accountRefresh: (): Promise<AccountStatus> => ipcRenderer.invoke(CHANNELS.accountRefresh),
+
   telegramConnect: (token: string): Promise<TelegramStatus> => ipcRenderer.invoke(CHANNELS.telegramConnect, token),
   telegramSetServerUrl: (url: string): Promise<TelegramStatus> =>
     ipcRenderer.invoke(CHANNELS.telegramSetServerUrl, url),
@@ -283,6 +315,8 @@ const api: MuifyApi = {
     subscribe<DownloadInfo>(CHANNELS.updateProgress, callback),
   onMediaKey: (callback: (key: MediaKey) => void) => subscribe<MediaKey>(CHANNELS.mediaKey, callback),
   onCloudState: (callback: (status: CloudStatus) => void) => subscribe<CloudStatus>(CHANNELS.cloudState, callback),
+  onAccountState: (callback: (status: AccountStatus) => void) =>
+    subscribe<AccountStatus>(CHANNELS.accountState, callback),
   onTelegramState: (callback: (status: TelegramStatus) => void) =>
     subscribe<TelegramStatus>(CHANNELS.telegramState, callback),
   onImportsState: (callback: (status: ImportStatus) => void) =>

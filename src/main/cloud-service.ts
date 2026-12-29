@@ -25,7 +25,7 @@ import type { CloudTrackLink, PlaylistsData, Track } from '../shared/types';
 import type { JsonStore } from './store';
 import type { LibraryService } from './library';
 import type { PlaylistService } from './playlists';
-import { CloudClient } from './cloud-client';
+import { CloudClient, CloudClientError } from './cloud-client';
 import type { CloudDownloadRequestResult, CloudTrackStatus } from './cloud-client';
 
 export class CloudServiceError extends Error {
@@ -44,6 +44,10 @@ export interface CloudServiceDeps {
   onState?: (status: CloudStatus) => void;
   onProgress?: (progress: CloudSyncProgress) => void;
   now?: () => number;
+  /** Active session token (account first, then legacy stored token). */
+  tokenProvider?: () => string | null;
+  /** Called when the cloud API rejects the active token with 401. */
+  onUnauthorized?: () => void | Promise<void>;
 }
 
 export interface CloudConfigureInput {
@@ -159,7 +163,15 @@ export class CloudService {
       }
       this.linkedCountCache = { library, count: linkedTrackCount };
     }
-    return cloudStatusFromState(this.getState(), linkedTrackCount, this.syncing, this.progress, this.offlineDownloads);
+    const status = cloudStatusFromState(
+      this.getState(),
+      linkedTrackCount,
+      this.syncing,
+      this.progress,
+      this.offlineDownloads
+    );
+    const hasToken = this.getState().enabled && this.hasActiveToken();
+    return status.hasToken === hasToken ? status : { ...status, hasToken };
   }
 
   private emitState(): void {
@@ -178,13 +190,36 @@ export class CloudService {
     this.emitState();
   }
 
+  private activeToken(state: CloudState = this.getState()): string {
+    const provided = this.deps.tokenProvider?.() ?? '';
+    return provided.length > 0 ? provided : state.token;
+  }
+
+  private hasActiveToken(state: CloudState = this.getState()): boolean {
+    return this.activeToken(state).length > 0;
+  }
+
   private client(state: CloudState, signal: AbortSignal | null = null): CloudClient {
-    return new CloudClient(state.baseUrl, state.token, this.fetchImpl, signal);
+    return new CloudClient(state.baseUrl, this.activeToken(state), this.fetchImpl, signal);
+  }
+
+  private async handleUnauthorized(): Promise<void> {
+    try {
+      await this.deps.onUnauthorized?.();
+    } catch {
+      // Expiring the account session is best-effort and must not mask the API error.
+    }
+    this.emitState();
+  }
+
+  /** Re-publishes status after the account session token changes (sign in/out/expiry). */
+  notifyAuthChanged(): void {
+    this.emitState();
   }
 
   isCloudConfigured(): boolean {
     const state = this.getState();
-    return state.enabled && state.token.length > 0;
+    return state.enabled && this.hasActiveToken(state);
   }
 
   pendingStatusIds(): string[] {
@@ -285,9 +320,14 @@ export class CloudService {
 
   async fetchTrackStatuses(ids: string[]): Promise<CloudTrackStatus[]> {
     const state = this.getState();
-    if (!state.enabled || !state.token) throw new CloudServiceError('Connect your cloud archive first.');
+    if (!state.enabled || !this.hasActiveToken(state)) throw new CloudServiceError('Connect your cloud archive first.');
     if (ids.length === 0) return [];
-    return this.client(state).fetchTrackStatuses(ids);
+    try {
+      return await this.client(state).fetchTrackStatuses(ids);
+    } catch (error) {
+      if (error instanceof CloudClientError && error.status === 401) await this.handleUnauthorized();
+      throw error;
+    }
   }
 
   private async updatePending(
@@ -483,16 +523,24 @@ export class CloudService {
     const baseUrl = normalizeCloudBaseUrl(input.baseUrl);
     if (!baseUrl) throw new CloudServiceError('Enter a valid http(s) cloud archive server URL.');
     const current = this.getState();
-    let token = current.token;
+    let manualToken: string | null = null;
     const rawToken = typeof input.token === 'string' ? input.token : '';
     if (rawToken.trim().length > 0) {
       const cleaned = cleanCloudToken(rawToken);
       if (!cleaned) throw new CloudServiceError('That cloud API token contains invalid characters.');
-      token = cleaned;
+      manualToken = cleaned;
     }
-    if (!token) throw new CloudServiceError('Paste your cloud API token first.');
-    const client = new CloudClient(baseUrl, token, this.fetchImpl);
-    const stats = await client.getStats();
+    const providerToken = manualToken ? null : this.deps.tokenProvider?.() ?? null;
+    const effectiveToken = manualToken ?? providerToken ?? (current.token.length > 0 ? current.token : null);
+    if (!effectiveToken) throw new CloudServiceError('Paste your cloud API token first.');
+    const client = new CloudClient(baseUrl, effectiveToken, this.fetchImpl);
+    let stats;
+    try {
+      stats = await client.getStats();
+    } catch (error) {
+      if (providerToken && error instanceof CloudClientError && error.status === 401) await this.handleUnauthorized();
+      throw error;
+    }
     const baseChanged = current.baseUrl !== baseUrl;
     if (baseChanged) this.offlineDownloads = {};
     this.pollingAuthError = null;
@@ -500,7 +548,8 @@ export class CloudService {
       ...current,
       enabled: true,
       baseUrl,
-      token,
+      // Never persist an account session token in cloud.json; clear any stale legacy token.
+      token: manualToken ?? (providerToken ? '' : current.token),
       stats,
       lastError: '',
       lastSyncAt: baseChanged ? null : current.lastSyncAt,
@@ -580,7 +629,7 @@ export class CloudService {
   async syncNow(): Promise<CloudSyncResult> {
     if (this.syncing) throw new CloudServiceError('A cloud sync is already running.');
     const current = this.getState();
-    if (!current.enabled || !current.token) throw new CloudServiceError('Connect your cloud archive first.');
+    if (!current.enabled || !this.hasActiveToken(current)) throw new CloudServiceError('Connect your cloud archive first.');
     this.syncing = true;
     const controller = new AbortController();
     this.syncController = controller;
@@ -698,6 +747,7 @@ export class CloudService {
       };
     } catch (error) {
       const stopped = controller.signal.aborted;
+      if (!stopped && error instanceof CloudClientError && error.status === 401) await this.handleUnauthorized();
       const message = stopped ? 'Cloud sync stopped.' : error instanceof Error ? error.message : 'Cloud archive sync failed.';
       const latest = this.getState();
       await this.deps.store.save({ ...latest, lastError: stopped ? '' : message });
@@ -716,13 +766,15 @@ export class CloudService {
     options: { range?: string | null; method?: 'GET' | 'HEAD'; signal?: AbortSignal | null } = {}
   ): Promise<Response | null> {
     const state = this.getState();
-    if (!state.enabled || !state.token) return null;
+    if (!state.enabled || !this.hasActiveToken(state)) return null;
     if (!track.cloud?.trackId || !track.cloud.audioAvailable) return null;
     const streamPath =
       track.cloud.streamPath && track.cloud.streamPath.startsWith('/v1/')
         ? track.cloud.streamPath
         : `/v1/tracks/${encodeURIComponent(track.cloud.trackId)}/audio`;
-    return this.client(state).fetchAudioPath(streamPath, options);
+    const response = await this.client(state).fetchAudioPath(streamPath, options);
+    if (response.status === 401) await this.handleUnauthorized();
+    return response;
   }
 
   async downloadTrack(trackId: string): Promise<CloudDownloadResult> {
@@ -730,7 +782,7 @@ export class CloudService {
     if (existing) return existing;
     const operation = (async () => {
       const state = this.getState();
-      if (!state.enabled || !state.token) throw new CloudServiceError('Connect your cloud archive first.');
+      if (!state.enabled || !this.hasActiveToken(state)) throw new CloudServiceError('Connect your cloud archive first.');
       const track = this.deps.libraryService.getLibrary().tracks[trackId];
       if (!track) throw new CloudServiceError('That track is no longer in your library.');
       return await this.downloadCloudAudioForTrack(track, state);
@@ -799,7 +851,10 @@ export class CloudService {
       throw new CloudServiceError(error instanceof Error ? error.message : "Couldn't reach the cloud archive.");
     }
     if (response.status === 404) throw new CloudServiceError('Cloud audio is not available for this track yet.');
-    if (response.status === 401) throw new CloudServiceError('That cloud API token was rejected. Reconnect your cloud archive.');
+    if (response.status === 401) {
+      await this.handleUnauthorized();
+      throw new CloudServiceError('That cloud API token was rejected. Reconnect your cloud archive.');
+    }
     if (!response.ok) throw new CloudServiceError(`Cloud audio download failed (${response.status}).`);
     const body = response.body;
     if (!body) throw new CloudServiceError('The cloud archive returned an empty audio file.');
@@ -848,12 +903,16 @@ export class CloudService {
     artistId?: string;
     albumId?: string;
     trackId?: string;
+    isrc?: string;
+    durationMs?: number;
+    artists?: string[];
   }): Promise<CloudDownloadRequestResult> {
     const state = this.getState();
-    if (!state.enabled || !state.token) throw new CloudServiceError('Connect your cloud archive first.');
+    if (!state.enabled || !this.hasActiveToken(state)) throw new CloudServiceError('Connect your cloud archive first.');
     try {
       return await this.client(state).requestDownload(body);
     } catch (error) {
+      if (error instanceof CloudClientError && error.status === 401) await this.handleUnauthorized();
       throw new CloudServiceError(error instanceof Error ? error.message : 'Cloud request failed.');
     }
   }
@@ -873,20 +932,36 @@ export class CloudService {
     const resultIds = [...new Set(rawIds)];
     const resultIdSet = new Set(resultIds);
     const targetSet = new Set(targets);
+    // A track request that the server resolved to already-archived audio returns
+    // immediately playable instead of waiting for a poll.
+    const requestTrackId =
+      typeof result.trackId === 'string' && result.trackId.length > 0
+        ? result.trackId
+        : result.kind === 'track' && resultIds.length === 1
+          ? resultIds[0]
+          : null;
+    const allAvailable =
+      result.kind === 'track' &&
+      requestTrackId !== null &&
+      (result.audioAvailable === true ||
+        (result.alreadyAvailable > 0 && result.queued === 0 && result.alreadyQueued === 0));
+    const availableIds = new Set<string>(allAvailable && requestTrackId ? [requestTrackId] : []);
     const pendingAdd: string[] = [];
     const pendingSeen = new Set<string>();
     for (const id of resultIds) {
-      if (pendingSeen.has(id)) continue;
+      if (pendingSeen.has(id) || availableIds.has(id)) continue;
       pendingSeen.add(id);
       pendingAdd.push(id);
     }
     await this.deps.libraryService.mutateLibrary((library) => {
       let nextTracks: Record<string, Track> | null = null;
+      const now = this.now();
       for (const track of Object.values(library.tracks)) {
         const existing = track.cloud;
         if (!existing?.trackId) {
           if (!linkTarget || linkTarget.trackId !== track.id) continue;
-          if (!pendingSeen.has(linkTarget.cloudTrackId)) {
+          const available = availableIds.has(linkTarget.cloudTrackId);
+          if (!available && !pendingSeen.has(linkTarget.cloudTrackId)) {
             pendingSeen.add(linkTarget.cloudTrackId);
             pendingAdd.push(linkTarget.cloudTrackId);
           }
@@ -897,9 +972,11 @@ export class CloudService {
               trackId: linkTarget.cloudTrackId,
               artistId: linkTarget.artistId,
               albumId: linkTarget.albumId,
-              streamPath: null,
-              audioAvailable: false,
-              audioStatus: 'queued',
+              streamPath: available
+                ? `/v1/tracks/${encodeURIComponent(linkTarget.cloudTrackId)}/audio`
+                : null,
+              audioAvailable: available,
+              audioStatus: available ? 'available' : 'queued',
               sha256: null,
               sizeBytes: 0,
               downloadedAt: null,
@@ -907,15 +984,33 @@ export class CloudService {
               provider: null,
               license: null,
               sourceUrl: null,
-              updatedAt: this.now()
+              updatedAt: now
             }
           };
           continue;
         }
         if (!resultIdSet.has(existing.trackId) && !targetSet.has(track.id)) continue;
-        if (!pendingSeen.has(existing.trackId)) {
+        const available = availableIds.has(existing.trackId);
+        if (!available && !pendingSeen.has(existing.trackId)) {
           pendingSeen.add(existing.trackId);
           pendingAdd.push(existing.trackId);
+        }
+        if (available) {
+          if (existing.audioAvailable === true && existing.audioStatus === 'available' && existing.streamPath) {
+            continue;
+          }
+          if (!nextTracks) nextTracks = { ...library.tracks };
+          nextTracks[track.id] = {
+            ...track,
+            cloud: {
+              ...existing,
+              streamPath: `/v1/tracks/${encodeURIComponent(existing.trackId)}/audio`,
+              audioAvailable: true,
+              audioStatus: 'available',
+              updatedAt: now
+            }
+          };
+          continue;
         }
         if (existing.audioAvailable === true || existing.audioStatus === 'available') continue;
         if (existing.audioStatus === 'queued' && existing.audioAvailable === false && existing.streamPath === null) {
@@ -963,7 +1058,7 @@ export class CloudService {
     const state = this.getState();
     const cloudReady =
       state.enabled &&
-      state.token.length > 0 &&
+      this.hasActiveToken(state) &&
       Boolean(track.cloud?.trackId) &&
       (track.cloud!.audioAvailable || track.cloud!.audioStatus === 'available');
     if (cloudReady) {
@@ -986,6 +1081,15 @@ export class CloudService {
       }
     }
     await this.requestTrack(trackId);
+    const refreshed = this.deps.libraryService.getLibrary().tracks[trackId];
+    if (
+      refreshed?.cloud?.trackId &&
+      (refreshed.cloud.audioAvailable || refreshed.cloud.audioStatus === 'available')
+    ) {
+      // The cloud already had this recording: download it right away instead of
+      // leaving it queued for a future poll.
+      return await this.requestOfflineDownloadInternal(trackId);
+    }
     this.offlineDownloads[trackId] = { phase: 'queued', progress: null };
     await this.updatePending({ offline: [trackId] });
     this.emitState();
@@ -1003,6 +1107,8 @@ export class CloudService {
       artistId?: string;
       albumId?: string;
       trackId?: string;
+      isrc?: string;
+      durationMs?: number;
     } = {
       kind: 'track',
       artist: track.artist,
@@ -1012,6 +1118,11 @@ export class CloudService {
     if (track.cloud?.artistId) body.artistId = track.cloud.artistId;
     if (track.cloud?.albumId) body.albumId = track.cloud.albumId;
     if (track.cloud?.trackId) body.trackId = track.cloud.trackId;
+    const isrc = typeof track.isrc === 'string' ? track.isrc.trim() : '';
+    if (isrc) body.isrc = isrc;
+    if (typeof track.durationMs === 'number' && Number.isFinite(track.durationMs) && track.durationMs > 0) {
+      body.durationMs = Math.round(track.durationMs);
+    }
     const result = await this.submitRequest(body);
     const cloudTrackId =
       (typeof result.trackId === 'string' && result.trackId.length > 0 ? result.trackId : undefined) ??
@@ -1027,6 +1138,14 @@ export class CloudService {
         }
       : undefined;
     return this.markQueuedAndPending(result, [trackId], linkTarget);
+  }
+
+  /** Called after a local Spotify backup import/restore to link restored
+   * tracks to already-archived cloud audio without waiting for the next sync. */
+  notifyLibraryImported(): void {
+    const state = this.getState();
+    if (!state.enabled || !this.hasActiveToken(state) || this.syncing) return;
+    void this.syncNow().catch(() => undefined);
   }
 
   async requestAlbum(albumId: string): Promise<CloudDownloadRequestResult> {

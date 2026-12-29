@@ -8,8 +8,12 @@ import { useLibrary } from '../state/library';
 import { useNavigation } from '../state/navigation';
 import { useToast } from '../state/toast';
 import { cleanErrorMessage } from '../utils';
+import { useI18n } from '../i18n';
+import { formatNumber } from '../i18n/format';
+import { localizeBackendMessage } from '../i18n/backend';
 
 export function ArchiveSearchScreen({ initialQuery }: { initialQuery?: string }) {
+  const { t, language } = useI18n();
   const { settings } = useLibrary();
   const { navigate } = useNavigation();
   const { toast } = useToast();
@@ -20,13 +24,13 @@ export function ArchiveSearchScreen({ initialQuery }: { initialQuery?: string })
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    document.title = 'Internet Archive • Muify';
-  }, []);
+    document.title = t('title.archive');
+  }, [t]);
 
   const search = async (rawQuery: string, pageNumber: number, append = false) => {
     const q = rawQuery.trim();
     if (q.length < 2) {
-      toast('Type at least 2 characters to search the Internet Archive.', 'info');
+      toast(t('archiveSearch.minChars'), 'info');
       return;
     }
     setLoading(true);
@@ -36,7 +40,7 @@ export function ArchiveSearchScreen({ initialQuery }: { initialQuery?: string })
       setResults((current) => (append && current ? [...current, ...items] : items));
       setPage(pageNumber);
     } catch (reason) {
-      setError(cleanErrorMessage(reason, 'Internet Archive could not be searched right now.'));
+      setError(localizeBackendMessage(t, language, cleanErrorMessage(reason, t('archiveSearch.errorFallback'))));
       if (!append) setResults([]);
     } finally {
       setLoading(false);
@@ -57,16 +61,13 @@ export function ArchiveSearchScreen({ initialQuery }: { initialQuery?: string })
     <div className="screen archive-search-screen">
       <header className="page-head">
         <div>
-          <p className="eyebrow">Discover</p>
-          <h1 className="page-title">Internet Archive</h1>
-          <p className="page-sub">
-            Search Creative Commons and public-domain audio from netlabels and open collections. Only releases with a clear
-            licence URL are shown by default.
-          </p>
+          <p className="eyebrow">{t('archiveSearch.eyebrow')}</p>
+          <h1 className="page-title">{t('archiveSearch.title')}</h1>
+          <p className="page-sub">{t('archiveSearch.sub')}</p>
         </div>
         <span className="source-status source-status--connected">
           <span className="source-status__dot" aria-hidden="true" />
-          {settings.includeRestrictedLicenses ? 'Restricted licences allowed' : 'CC / public domain only'}
+          {settings.includeRestrictedLicenses ? t('archiveSearch.restrictedOn') : t('archiveSearch.ccOnly')}
         </span>
       </header>
 
@@ -77,13 +78,13 @@ export function ArchiveSearchScreen({ initialQuery }: { initialQuery?: string })
           type="search"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder="Search netlabels, artists, albums or moods"
-          aria-label="Search Internet Archive"
+          placeholder={t('archiveSearch.placeholder')}
+          aria-label={t('archiveSearch.aria')}
           spellCheck={false}
           data-autofocus
         />
         <button type="submit" className="btn btn--primary" disabled={loading || query.trim().length < 2}>
-          {loading ? 'Searching…' : 'Search'}
+          {loading ? t('common.searching') : t('archiveSearch.search')}
         </button>
       </form>
 
@@ -93,7 +94,7 @@ export function ArchiveSearchScreen({ initialQuery }: { initialQuery?: string })
             <AlertIcon size={20} />
           </span>
           <div>
-            <strong>Couldn’t search the Internet Archive</strong>
+            <strong>{t('archiveSearch.errorTitle')}</strong>
             <p>{error}</p>
           </div>
         </div>
@@ -102,8 +103,8 @@ export function ArchiveSearchScreen({ initialQuery }: { initialQuery?: string })
       {results === null && !loading && !error ? (
         <EmptyState
           icon={<ShieldIcon size={28} />}
-          title="Search open music collections"
-          description="Find freely licensed releases to stream or download. Try an artist, genre, netlabel or album name."
+          title={t('archiveSearch.emptyTitle')}
+          description={t('archiveSearch.emptyDescription')}
         />
       ) : null}
 
@@ -111,26 +112,26 @@ export function ArchiveSearchScreen({ initialQuery }: { initialQuery?: string })
         <EmptyState
           compact
           icon={<SearchIcon size={26} />}
-          title={`No releases for “${query.trim()}”`}
-          description="Try a broader search, or adjust licence filtering in Settings → Music sources."
+          title={t('archiveSearch.noResultsTitle', { query: query.trim() })}
+          description={t('archiveSearch.noResultsDescription')}
         />
       ) : null}
 
       {results && results.length > 0 ? (
         <>
-          <ul className="archive-search-results" aria-label="Internet Archive releases">
+          <ul className="archive-search-results" aria-label={t('search.archiveReleases')}>
             {results.map((item) => (
               <li key={item.identifier} className="archive-search-card">
                 <CoverArt kind="album" coverUrl={item.coverUrl} seed={item.identifier} className="archive-search-card__art" alt="" />
                 <div className="archive-search-card__body">
                   <strong>{item.title}</strong>
                   <span>
-                    {item.creator || 'Unknown creator'}
+                    {item.creator || t('common.unknownCreator')}
                     {item.year ? ` · ${item.year}` : ''}
                   </span>
                   <span className="archive-search-card__meta">
                     <span className="source-badge source-badge--archive">{item.licenseLabel}</span>
-                    {item.downloads > 0 ? `${item.downloads.toLocaleString()} downloads` : ''}
+                    {item.downloads > 0 ? t('archiveSearch.downloads', { count: formatNumber(language, item.downloads) }) : ''}
                   </span>
                 </div>
                 <div className="archive-search-card__actions">
@@ -139,14 +140,14 @@ export function ArchiveSearchScreen({ initialQuery }: { initialQuery?: string })
                     className="btn btn--primary btn--sm"
                     onClick={() => navigate({ name: 'archive', identifier: item.identifier })}
                   >
-                    View release
+                    {t('archiveSearch.viewRelease')}
                   </button>
                   <button
                     type="button"
                     className="btn btn--ghost btn--sm"
                     onClick={() => void window.muify.openWebUrl(item.pageUrl)}
-                    aria-label={`Open ${item.title} on Internet Archive`}
-                    title="Open on Internet Archive"
+                    aria-label={t('archiveSearch.openAria', { title: item.title })}
+                    title={t('archiveSearch.openTitle')}
                   >
                     <ExternalLinkIcon size={15} />
                   </button>
@@ -161,7 +162,7 @@ export function ArchiveSearchScreen({ initialQuery }: { initialQuery?: string })
               disabled={loading}
               onClick={() => void search(query, page + 1, true)}
             >
-              {loading ? 'Loading…' : 'Load more releases'}
+              {loading ? t('common.loading') : t('archiveSearch.loadMore')}
             </button>
           </div>
         </>

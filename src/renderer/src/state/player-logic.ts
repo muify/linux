@@ -188,9 +188,34 @@ export interface TrackActivationHandlers {
  * Resolves the action through `resolveTrackActivation` first so click sites can
  * never bypass in-progress guards and re-issue duplicate cloud requests.
  */
+export interface ActivationMessages {
+  paused: (title: string) => string;
+  waiting: (title: string) => string;
+  downloading: (title: string) => string;
+  looking: () => string;
+  offlineDownloading: (title: string) => string;
+  offlineQueued: (title: string) => string;
+  cloudAcquiring: (title: string) => string;
+  cloudQueued: (title: string) => string;
+  useDownload: () => string;
+}
+
+export const DEFAULT_ACTIVATION_MESSAGES: ActivationMessages = {
+  paused: (title) => `“${title}” is paused in Downloads. Resume it there to continue.`,
+  waiting: (title) => `“${title}” is waiting in Downloads.`,
+  downloading: (title) => `“${title}” is downloading in Downloads.`,
+  looking: () => 'Looking for a licensed source…',
+  offlineDownloading: (title) => `“${title}” is downloading for offline use.`,
+  offlineQueued: (title) => `“${title}” is queued for download.`,
+  cloudAcquiring: (title) => `“${title}” is being acquired in the Cloud archive.`,
+  cloudQueued: (title) => `“${title}” is already queued in the Cloud archive.`,
+  useDownload: () => 'Use Download to save this track to this computer.'
+};
+
 export function performTrackActivation(
   input: TrackActivationExecutionInput,
-  handlers: TrackActivationHandlers
+  handlers: TrackActivationHandlers,
+  messages: ActivationMessages = DEFAULT_ACTIVATION_MESSAGES
 ): TrackActivationAction {
   const action = resolveTrackActivation(input);
   switch (action) {
@@ -201,30 +226,32 @@ export function performTrackActivation(
     case 'download-in-progress':
       handlers.info(
         input.downloadStatus === 'paused'
-          ? `“${input.track.title}” is paused in Downloads. Resume it there to continue.`
-          : `“${input.track.title}” is ${input.downloadStatus === 'queued' ? 'waiting' : 'downloading'} in Downloads.`
+          ? messages.paused(input.track.title)
+          : input.downloadStatus === 'queued'
+            ? messages.waiting(input.track.title)
+            : messages.downloading(input.track.title)
       );
       return action;
     case 'smart-in-progress':
-      handlers.info(input.smartMessage || 'Looking for a licensed source…');
+      handlers.info(input.smartMessage || messages.looking());
       return action;
     case 'offline-downloading':
-      handlers.info(`“${input.track.title}” is downloading for offline use.`);
+      handlers.info(messages.offlineDownloading(input.track.title));
       return action;
     case 'offline-queued':
-      handlers.info(`“${input.track.title}” is queued for download.`);
+      handlers.info(messages.offlineQueued(input.track.title));
       return action;
     case 'cloud-acquiring':
-      handlers.info(`“${input.track.title}” is being acquired in the Cloud archive.`);
+      handlers.info(messages.cloudAcquiring(input.track.title));
       return action;
     case 'cloud-queued':
-      handlers.info(`“${input.track.title}” is already queued in the Cloud archive.`);
+      handlers.info(messages.cloudQueued(input.track.title));
       return action;
     case 'queue-cloud':
       handlers.requestCloudTrack();
       return action;
     default:
-      handlers.info('Use Download to save this track to this computer.');
+      handlers.info(messages.useDownload());
       return action;
   }
 }

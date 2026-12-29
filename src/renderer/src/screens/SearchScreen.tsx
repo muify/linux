@@ -1,5 +1,5 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { albumIdFor, compareText, formatDuration, resolveTracks, songCountLabel } from '../../../shared/library';
+import { compareText, formatDuration, resolveTracks } from '../../../shared/library';
 import { searchLibrary } from '../../../shared/search';
 import type { Album, Artist, Playlist, Track } from '../../../shared/types';
 import type { ArchiveSearchItem } from '../../../shared/archive';
@@ -34,6 +34,11 @@ import { performTrackActivation } from '../state/player-logic';
 import { useToast } from '../state/toast';
 import { useUI } from '../state/ui';
 import { cleanErrorMessage, cx, safeWebLink } from '../utils';
+import { useI18n, useT } from '../i18n';
+import type { TFunction } from '../i18n';
+import { albumCountLabel, artistCountLabel, formatNumber, playlistCountLabel, songCountLabel } from '../i18n/format';
+import { localizeBackendMessage } from '../i18n/backend';
+import { localizePlaylist } from '../i18n/helpers';
 
 type BrowseKind = 'all' | 'artists' | 'albums' | 'playlists';
 type ResultFilter = 'all' | 'songs' | 'artists' | 'albums' | 'playlists';
@@ -62,13 +67,15 @@ function tileStyle(index: number): { background: string } {
   return { background: `linear-gradient(135deg, ${from} 0%, ${to} 100%)` };
 }
 
-const FILTERS: Array<{ id: ResultFilter; label: string }> = [
-  { id: 'all', label: 'All' },
-  { id: 'songs', label: 'Songs' },
-  { id: 'artists', label: 'Artists' },
-  { id: 'albums', label: 'Albums' },
-  { id: 'playlists', label: 'Playlists' }
-];
+function filtersFor(t: TFunction): Array<{ id: ResultFilter; label: string }> {
+  return [
+    { id: 'all', label: t('search.filter.all') },
+    { id: 'songs', label: t('search.filter.songs') },
+    { id: 'artists', label: t('search.filter.artists') },
+    { id: 'albums', label: t('search.filter.albums') },
+    { id: 'playlists', label: t('search.filter.playlists') }
+  ];
+}
 
 interface RemoteState {
   loading: boolean;
@@ -87,6 +94,7 @@ const EMPTY_REMOTE: RemoteState = {
 };
 
 export function SearchScreen() {
+  const { t, language } = useI18n();
   const { navigate } = useNavigation();
   const { searchQuery, setSearchQuery, openSearch } = useSearch();
   const {
@@ -163,18 +171,18 @@ export function SearchScreen() {
         archive: archiveResult.status === 'fulfilled' ? archiveResult.value : [],
         catalogError:
           catalogResult.status === 'rejected'
-            ? cleanErrorMessage(catalogResult.reason, 'The online catalogue could not be reached.')
+            ? localizeBackendMessage(t, language, cleanErrorMessage(catalogResult.reason, t('search.catalogueError')))
             : null,
         archiveError:
           archiveResult.status === 'rejected'
-            ? cleanErrorMessage(archiveResult.reason, 'Internet Archive could not be reached.')
+            ? localizeBackendMessage(t, language, cleanErrorMessage(archiveResult.reason, t('search.archiveError')))
             : null
       });
     }, 220);
     return () => {
       window.clearTimeout(timer);
     };
-  }, [searchQuery]);
+  }, [searchQuery, t, language]);
 
   const handleClear = () => {
     setSearchQuery('');
@@ -195,9 +203,9 @@ export function SearchScreen() {
       <div className="screen search-screen">
         <EmptyState
           icon={<SearchIcon size={30} />}
-          eyebrow="Search"
-          title="Nothing to search yet"
-          description="Add a music folder and Muify will make your songs, albums, artists and playlists searchable in an instant — entirely on this computer."
+          eyebrow={t('search.eyebrow')}
+          title={t('search.nothingTitle')}
+          description={t('search.nothingDescription')}
           actions={
             <button
               type="button"
@@ -208,7 +216,7 @@ export function SearchScreen() {
               disabled={isAddingFolder}
             >
               <FolderPlusIcon size={20} />
-              {isAddingFolder ? 'Opening folder picker…' : 'Add music folder'}
+              {isAddingFolder ? t('home.firstRun.openingPicker') : t('search.addFolder')}
             </button>
           }
         />
@@ -237,6 +245,17 @@ export function SearchScreen() {
           void requestCloudTrack(track.id);
         },
         info: (message) => toast(message, 'info')
+      },
+      {
+        paused: (title) => t('player.activationPaused', { title }),
+        waiting: (title) => t('player.activationWaiting', { title }),
+        downloading: (title) => t('player.activationDownloading', { title }),
+        looking: () => t('player.activationLooking'),
+        offlineDownloading: (title) => t('player.activationOfflineDownloading', { title }),
+        offlineQueued: (title) => t('player.activationOfflineQueued', { title }),
+        cloudAcquiring: (title) => t('player.activationCloudAcquiring', { title }),
+        cloudQueued: (title) => t('player.activationCloudQueued', { title }),
+        useDownload: () => t('player.activationUseDownload')
       }
     );
   };
@@ -259,20 +278,20 @@ export function SearchScreen() {
       const listIds = results.songs.map((item) => item.id);
       const isThis = currentTrack?.id === track.id;
       title = track.title;
-      subtitle = `Song • ${track.artist}`;
-      cover = <CoverArt kind="track" coverId={track.coverId} coverUrl={track.coverUrl} seed={track.album} alt={`${track.title} cover`} />;
+      subtitle = t('search.songMeta', { artist: track.artist });
+      cover = <CoverArt kind="track" coverId={track.coverId} coverUrl={track.coverUrl} seed={track.album} alt={t('common.coverAlt', { name: track.title })} />;
       onOpen = () => activateTrack(track, listIds);
       onPlay = () => activateTrack(track, listIds);
       playing = isThis && state.isPlaying;
       onMore = (button) => trackMenu.openTrackMenuFromButton(button, track, { listIds });
       onContextMenu = (event) => trackMenu.openTrackMenuAt(event, track, { listIds });
-      menuLabel = `More options for ${track.title}`;
+      menuLabel = t('common.moreOptionsFor', { name: track.title });
     } else if (top.type === 'album') {
       const album: Album = top.album;
       const active = recent?.type === 'album' && recent.id === album.id && Boolean(currentTrack && album.trackIds.includes(currentTrack.id));
       title = album.title;
-      subtitle = `Album • ${album.artist}`;
-      cover = <CoverArt kind="album" coverId={album.coverId} seed={album.id} alt={`${album.title} cover`} />;
+      subtitle = t('search.albumMeta', { artist: album.artist });
+      cover = <CoverArt kind="album" coverId={album.coverId} seed={album.id} alt={t('common.coverAlt', { name: album.title })} />;
       onOpen = () => navigate({ name: 'album', id: album.id });
       onPlay = () => {
         const playable = album.trackIds.filter((id) => tracksById[id] && isTrackPlayable(tracksById[id]));
@@ -287,12 +306,12 @@ export function SearchScreen() {
       playing = active && state.isPlaying;
       onMore = (button) => albumMenu.openFromButton(button, album);
       onContextMenu = (event) => albumMenu.openAt(event, album);
-      menuLabel = `More options for ${album.title}`;
+      menuLabel = t('common.moreOptionsFor', { name: album.title });
     } else if (top.type === 'artist') {
       const artist: Artist = top.artist;
       const active = recent?.type === 'artist' && recent.id === artist.id && Boolean(currentTrack && artist.trackIds.includes(currentTrack.id));
       title = artist.name;
-      subtitle = 'Artist';
+      subtitle = t('common.artist');
       cover = <CoverArt kind="artist" coverId={artist.coverId} seed={artist.id} alt={`${artist.name}`} />;
       onOpen = () => navigate({ name: 'artist', id: artist.id });
       onPlay = () => {
@@ -307,20 +326,21 @@ export function SearchScreen() {
       playing = active && state.isPlaying;
       onMore = (button) => artistMenu.openFromButton(button, artist);
       onContextMenu = (event) => artistMenu.openAt(event, artist);
-      menuLabel = `More options for ${artist.name}`;
+      menuLabel = t('common.moreOptionsFor', { name: artist.name });
     } else {
       const playlist: Playlist = top.playlist;
       const ids = resolveTracks(playlist.trackIds, tracksById).map((track) => track.id);
       const playable = ids.filter((id) => tracksById[id] && isTrackPlayable(tracksById[id]));
       const active = recent?.type === 'playlist' && recent.id === playlist.id && Boolean(currentTrack && ids.includes(currentTrack.id));
-      title = playlist.name;
-      subtitle = `Playlist • ${songCountLabel(ids.length)}`;
+      const display = localizePlaylist(playlist, t);
+      title = display.name;
+      subtitle = t('search.playlistMeta', { songs: songCountLabel(t, language, ids.length) });
       cover = (
         <CoverArt
           kind="playlist"
           coverIds={coverIdsForPlaylist(playlist)}
           seed={playlist.id}
-          alt={`${playlist.name} cover`}
+          alt={t('common.coverAlt', { name: localizePlaylist(playlist, t).name })}
         />
       );
       onOpen = () => navigate({ name: 'playlist', id: playlist.id });
@@ -335,7 +355,7 @@ export function SearchScreen() {
       playing = active && state.isPlaying;
       onMore = (button) => playlistMenu.openFromButton(button, playlist.id);
       onContextMenu = (event) => playlistMenu.openAt(event, playlist);
-      menuLabel = `More options for ${playlist.name}`;
+      menuLabel = t('common.moreOptionsFor', { name: localizePlaylist(playlist, t).name });
     }
 
     return (
@@ -353,9 +373,9 @@ export function SearchScreen() {
                     const playable =
                       isTrackPlayable(topTrack) ||
                       Boolean(cloud.enabled && cloud.hasToken && topTrack.cloud?.trackId);
-                    return `${playable ? 'Play' : 'Open'} ${title}`;
+                    return playable ? t('common.playNamed', { name: title }) : t('common.openNamed', { name: title });
                   })()
-                : `Open ${title}`
+                : t('common.openNamed', { name: title })
             }
           >
             {cover}
@@ -364,8 +384,8 @@ export function SearchScreen() {
             type="button"
             className="top-card__play"
             onClick={onPlay}
-            aria-label={playing ? `Pause ${title}` : `Play ${title}`}
-            title={playing ? 'Pause' : 'Play'}
+            aria-label={playing ? t('common.pauseNamed', { name: title }) : t('common.playNamed', { name: title })}
+            title={playing ? t('common.pause') : t('common.play')}
           >
             {playing ? <PauseIcon size={26} /> : <PlayIcon size={26} />}
           </button>
@@ -384,7 +404,7 @@ export function SearchScreen() {
             className="icon-btn top-card__more"
             onClick={(event) => onMore?.(event.currentTarget)}
             aria-label={menuLabel}
-            title="More options"
+            title={t('common.moreOptions')}
           >
             <MoreIcon size={20} />
           </button>
@@ -412,10 +432,10 @@ export function SearchScreen() {
             showAlbum
             showDateAdded
             showCover
-            label="All songs in your library"
+            label={t('search.allSongsLabel')}
           />
         ) : (
-          <p className="browse-empty">No songs in your library yet.</p>
+          <p className="browse-empty">{t('search.browseEmpty')}</p>
         );
     } else if (active.kind === 'albums') {
       body = (
@@ -446,17 +466,17 @@ export function SearchScreen() {
     }
     const countLabel =
       active.kind === 'all'
-        ? songCountLabel(allTracksSorted.length)
+        ? songCountLabel(t, language, allTracksSorted.length)
         : active.kind === 'albums'
-          ? `${albums.length} ${albums.length === 1 ? 'album' : 'albums'}`
+          ? albumCountLabel(t, language, albums.length)
           : active.kind === 'artists'
-            ? `${artists.length} ${artists.length === 1 ? 'artist' : 'artists'}`
-            : `${allPlaylists.length + 1} ${allPlaylists.length === 0 ? 'playlist' : 'playlists'}`;
+            ? artistCountLabel(t, language, artists.length)
+            : playlistCountLabel(t, language, allPlaylists.length + 1);
     return (
       <div className="browse-view">
         <div className="browse-view__head">
           <button type="button" className="btn btn--outline btn--sm" onClick={() => setBrowse(null)}>
-            Back to Browse
+            {t('search.backToBrowse')}
           </button>
           <div>
             <h2 className="browse-view__title">{active.title}</h2>
@@ -473,9 +493,9 @@ export function SearchScreen() {
     setBusyRemoteKey(key);
     try {
       await materializeCatalogTrack(hit);
-      toast(`Added “${hit.track.title}” to your library as a metadata-only track.`, 'success');
+      toast(t('search.addedCatalogTrack', { title: hit.track.title }), 'success');
     } catch (reason) {
-      toast(cleanErrorMessage(reason, 'That catalogue track could not be added.'), 'error');
+      toast(localizeBackendMessage(t, language, cleanErrorMessage(reason, t('search.catalogueTrackError'))), 'error');
     } finally {
       setBusyRemoteKey(null);
     }
@@ -487,10 +507,10 @@ export function SearchScreen() {
     try {
       const albumId = await ensureCatalogAlbum(album);
       if (!albumId) return;
-      toast(`Opened “${album.title}” with its complete tracklist.`, 'success');
+      toast(t('search.openedAlbum', { title: album.title }), 'success');
       navigate({ name: 'album', id: albumId });
     } catch (reason) {
-      toast(cleanErrorMessage(reason, 'That catalogue album could not be loaded.'), 'error');
+      toast(localizeBackendMessage(t, language, cleanErrorMessage(reason, t('search.catalogueAlbumError'))), 'error');
     } finally {
       setBusyRemoteKey(null);
     }
@@ -504,7 +524,7 @@ export function SearchScreen() {
       if (!artistId) return;
       navigate({ name: 'artist', id: artistId });
     } catch (reason) {
-      toast(cleanErrorMessage(reason, 'That catalogue artist could not be loaded.'), 'error');
+      toast(localizeBackendMessage(t, language, cleanErrorMessage(reason, t('search.catalogueArtistError'))), 'error');
     } finally {
       setBusyRemoteKey(null);
     }
@@ -524,18 +544,18 @@ export function SearchScreen() {
     return (
       <div className="remote-results">
         {(remote.loading || remote.catalogError || (catalog && (showCatalogSongs || showCatalogAlbums || showCatalogArtists))) ? (
-          <section className="home-section" aria-label="From the catalogue">
-            <SectionHeader title="From the catalogue" />
+          <section className="home-section" aria-label={t('search.fromCatalogue')}>
+            <SectionHeader title={t('search.fromCatalogue')} />
             {remote.loading && !catalog ? (
               <div className="source-loading" role="status">
-                <span className="spinner" aria-hidden="true" /> Searching online music catalogues…
+                <span className="spinner" aria-hidden="true" /> {t('search.searchingCatalogues')}
               </div>
             ) : remote.catalogError ? (
               <p className="settings-note settings-note--warn">{remote.catalogError}</p>
             ) : catalog ? (
               <div className="remote-list">
                 {showCatalogSongs && catalog.tracks.length > 0 ? (
-                  <ul className="remote-rows" aria-label="Catalogue songs">
+                  <ul className="remote-rows" aria-label={t('search.catalogueSongs')}>
                     {catalog.tracks.slice(0, filter === 'songs' ? 15 : 5).map((hit, index) => {
                       const key = `cat-track-${hit.providerId}-${index}`;
                       return (
@@ -558,7 +578,7 @@ export function SearchScreen() {
                             onClick={() => void addCatalogTrack(hit, key)}
                           >
                             <DownloadIcon size={14} />
-                            {busyRemoteKey === key ? 'Adding…' : 'Add'}
+                            {busyRemoteKey === key ? t('common.adding') : t('search.add')}
                           </button>
                         </li>
                       );
@@ -566,7 +586,7 @@ export function SearchScreen() {
                   </ul>
                 ) : null}
                 {showCatalogAlbums && catalog.albums.length > 0 ? (
-                  <ul className="remote-rows" aria-label="Catalogue albums">
+                  <ul className="remote-rows" aria-label={t('search.catalogueAlbums')}>
                     {catalog.albums.slice(0, filter === 'albums' ? 12 : 4).map((album, index) => {
                       const key = `cat-album-${album.providerId}-${index}`;
                       return (
@@ -575,9 +595,9 @@ export function SearchScreen() {
                           <span className="remote-row__text">
                             <strong>{album.title}</strong>
                             <span>
-                              Album · {album.artistName}
+                              {t('common.album')} · {album.artistName}
                               {album.year ? ` · ${album.year}` : ''}
-                              {album.trackCount ? ` · ${album.trackCount} tracks` : ''}
+                              {album.trackCount ? ` · ${t('search.albumTracks', { count: formatNumber(language, album.trackCount) })}` : ''}
                             </span>
                           </span>
                           <button
@@ -587,7 +607,7 @@ export function SearchScreen() {
                             onClick={() => void openCatalogAlbum(album, key)}
                           >
                             <AlbumIcon size={14} />
-                            {busyRemoteKey === key ? 'Loading…' : 'Open'}
+                            {busyRemoteKey === key ? t('common.loading') : t('common.open')}
                           </button>
                         </li>
                       );
@@ -595,7 +615,7 @@ export function SearchScreen() {
                   </ul>
                 ) : null}
                 {showCatalogArtists && catalog.artists.length > 0 ? (
-                  <ul className="remote-rows" aria-label="Catalogue artists">
+                  <ul className="remote-rows" aria-label={t('search.catalogueArtists')}>
                     {catalog.artists.slice(0, filter === 'artists' ? 12 : 4).map((artist, index) => {
                       const key = `cat-artist-${artist.providerId}-${index}`;
                       return (
@@ -603,7 +623,7 @@ export function SearchScreen() {
                           <CoverArt kind="artist" coverUrl={artist.imageUrl ?? null} seed={artist.name} className="remote-row__art remote-row__art--round" alt="" />
                           <span className="remote-row__text">
                             <strong>{artist.name}</strong>
-                            <span>Artist{artist.genres.length > 0 ? ` · ${artist.genres.slice(0, 3).join(', ')}` : ''}</span>
+                            <span>{t('common.artist')}{artist.genres.length > 0 ? ` · ${artist.genres.slice(0, 3).join(', ')}` : ''}</span>
                           </span>
                           <button
                             type="button"
@@ -612,7 +632,7 @@ export function SearchScreen() {
                             onClick={() => void openCatalogArtist(artist, key)}
                           >
                             <MicIcon size={14} />
-                            Open
+                            {t('common.open')}
                           </button>
                         </li>
                       );
@@ -620,7 +640,7 @@ export function SearchScreen() {
                   </ul>
                 ) : null}
                 {catalog.tracks.length === 0 && catalog.albums.length === 0 && catalog.artists.length === 0 ? (
-                  <p className="browse-empty">No catalogue matches for “{query}”.</p>
+                  <p className="browse-empty">{t('search.noCatalogueMatches', { query })}</p>
                 ) : null}
               </div>
             ) : null}
@@ -628,27 +648,27 @@ export function SearchScreen() {
         ) : null}
 
         {showArchive ? (
-          <section className="home-section" aria-label="From the Internet Archive">
+          <section className="home-section" aria-label={t('search.fromArchive')}>
             <SectionHeader
-              title="From the Internet Archive"
-              actionLabel="View all"
+              title={t('search.fromArchive')}
+              actionLabel={t('search.viewAll')}
               onAction={() => navigate({ name: 'archiveSearch', query })}
             />
             {remote.loading && remote.archive.length === 0 && !remote.archiveError ? (
               <div className="source-loading" role="status">
-                <span className="spinner" aria-hidden="true" /> Searching Internet Archive releases…
+                <span className="spinner" aria-hidden="true" /> {t('search.searchingArchive')}
               </div>
             ) : remote.archiveError ? (
               <p className="settings-note settings-note--warn">{remote.archiveError}</p>
             ) : remote.archive.length > 0 ? (
-              <ul className="remote-rows" aria-label="Internet Archive releases">
+              <ul className="remote-rows" aria-label={t('search.archiveReleases')}>
                 {remote.archive.map((item) => (
                   <li key={item.identifier} className="remote-row">
                     <CoverArt kind="album" coverUrl={item.coverUrl} seed={item.identifier} className="remote-row__art" alt="" />
                     <span className="remote-row__text">
                       <strong>{item.title}</strong>
                       <span>
-                        {item.creator || 'Unknown creator'}
+                        {item.creator || t('common.unknownCreator')}
                         {item.year ? ` · ${item.year}` : ''} · {item.licenseLabel}
                       </span>
                     </span>
@@ -658,13 +678,13 @@ export function SearchScreen() {
                       onClick={() => navigate({ name: 'archive', identifier: item.identifier })}
                     >
                       <ExternalLinkIcon size={14} />
-                      View release
+                      {t('search.viewRelease')}
                     </button>
                   </li>
                 ))}
               </ul>
             ) : (
-              <p className="browse-empty">No permissively licensed Internet Archive matches for “{query}”.</p>
+              <p className="browse-empty">{t('search.noArchiveMatches', { query })}</p>
             )}
           </section>
         ) : null}
@@ -679,7 +699,7 @@ export function SearchScreen() {
     if (likedCount > 0) {
       categoryTiles.push({
         key: 'liked',
-        label: 'Liked Songs',
+        label: t('liked.title'),
         icon: <HeartIcon size={44} filled />,
         colorIndex: tileColor++,
         onClick: () => navigate({ name: 'liked' })
@@ -688,31 +708,31 @@ export function SearchScreen() {
     categoryTiles.push(
       {
         key: 'all',
-        label: 'All songs',
+        label: t('search.allSongs'),
         icon: <MusicNoteIcon size={44} />,
         colorIndex: tileColor++,
-        onClick: () => setBrowse({ kind: 'all', title: 'All songs', colorIndex: 0 })
+        onClick: () => setBrowse({ kind: 'all', title: t('search.allSongs'), colorIndex: 0 })
       },
       {
         key: 'artists',
-        label: 'Artists',
+        label: t('search.artists'),
         icon: <MicIcon size={44} />,
         colorIndex: tileColor++,
-        onClick: () => setBrowse({ kind: 'artists', title: 'Artists', colorIndex: 1 })
+        onClick: () => setBrowse({ kind: 'artists', title: t('search.artists'), colorIndex: 1 })
       },
       {
         key: 'albums',
-        label: 'Albums',
+        label: t('search.albums'),
         icon: <AlbumIcon size={44} />,
         colorIndex: tileColor++,
-        onClick: () => setBrowse({ kind: 'albums', title: 'Albums', colorIndex: 2 })
+        onClick: () => setBrowse({ kind: 'albums', title: t('search.albums'), colorIndex: 2 })
       },
       {
         key: 'playlists',
-        label: 'Playlists',
+        label: t('search.playlists'),
         icon: <LibraryIcon size={44} />,
         colorIndex: tileColor++,
-        onClick: () => setBrowse({ kind: 'playlists', title: 'Playlists', colorIndex: 3 })
+        onClick: () => setBrowse({ kind: 'playlists', title: t('search.playlists'), colorIndex: 3 })
       }
     );
     for (const genre of genres.slice(0, 8)) {
@@ -731,11 +751,11 @@ export function SearchScreen() {
     return (
       <div className="screen search-screen">
         {history.recentSearches.length > 0 ? (
-          <section className="recent-searches" aria-label="Recent searches">
+          <section className="recent-searches" aria-label={t('search.recent')}>
             <div className="recent-searches__head">
-              <h2 className="block-title">Recent searches</h2>
+              <h2 className="block-title">{t('search.recent')}</h2>
               <button type="button" className="btn btn--ghost btn--sm" onClick={() => void clearRecentSearches()}>
-                Clear all
+                {t('search.clearAll')}
               </button>
             </div>
             <div className="recent-search-chips">
@@ -749,7 +769,7 @@ export function SearchScreen() {
                     type="button"
                     className="recent-search-chip__remove"
                     onClick={() => void removeRecentSearch(entry)}
-                    aria-label={`Remove recent search ${entry}`}
+                    aria-label={t('search.removeRecent', { query: entry })}
                   >
                     <CloseIcon size={13} />
                   </button>
@@ -760,8 +780,8 @@ export function SearchScreen() {
         ) : null}
         <div className="browse">
           <div className="browse__head">
-            <h1 className="browse__title">Browse all</h1>
-            <p className="browse__sub">Jump into your library by songs, artists, albums, playlists and genres — or type to search online catalogues.</p>
+            <h1 className="browse__title">{t('search.browseTitle')}</h1>
+            <p className="browse__sub">{t('search.browseSub')}</p>
           </div>
           <div className="browse-grid">
             {categoryTiles.map((tile) => (
@@ -796,8 +816,8 @@ export function SearchScreen() {
 
   return (
     <div className="screen search-screen">
-      <div className="search-filters" role="tablist" aria-label="Filter search results">
-        {FILTERS.map((entry) => (
+      <div className="search-filters" role="tablist" aria-label={t('search.resultsFilter')}>
+        {filtersFor(t).map((entry) => (
           <button
             key={entry.id}
             type="button"
@@ -810,20 +830,20 @@ export function SearchScreen() {
           </button>
         ))}
         <button type="button" className="btn btn--ghost btn--sm search-filters__clear" onClick={handleClear}>
-          Clear search
+          {t('search.clear')}
         </button>
       </div>
 
       {filter === 'all' && !hasNoLocal ? (
         <div className="search-results">
           <div className={cx('search-results__top', results.songs.length === 0 && 'search-results__top--single')}>
-            <section aria-label="Top result">
-              <h2 className="block-title">Top result</h2>
+            <section aria-label={t('search.topResultAria')}>
+              <h2 className="block-title">{t('search.topResult')}</h2>
               {renderTopResult()}
             </section>
             {results.songs.length > 0 ? (
-              <section className="search-results__songs" aria-label="Songs">
-                <h2 className="block-title">Songs</h2>
+              <section className="search-results__songs" aria-label={t('search.songsAria')}>
+                <h2 className="block-title">{t('search.songs')}</h2>
                 <div className="search-songs-panel">
                   <TrackListSlice songs={results.songs} />
                 </div>
@@ -832,8 +852,8 @@ export function SearchScreen() {
           </div>
 
           {results.artists.length > 0 ? (
-            <section className="home-section" aria-label="Artists">
-              <SectionHeader title="Artists" />
+            <section className="home-section" aria-label={t('search.artistsAria')}>
+              <SectionHeader title={t('search.artists')} />
               <div className="card-grid">
                 {localArtists.map((artist) => (
                   <ArtistCard key={artist.id} artist={artist} />
@@ -843,8 +863,8 @@ export function SearchScreen() {
           ) : null}
 
           {results.albums.length > 0 ? (
-            <section className="home-section" aria-label="Albums">
-              <SectionHeader title="Albums" />
+            <section className="home-section" aria-label={t('search.albumsAria')}>
+              <SectionHeader title={t('search.albums')} />
               <div className="card-grid">
                 {localAlbums.map((album) => (
                   <AlbumCard key={album.id} album={album} />
@@ -854,8 +874,8 @@ export function SearchScreen() {
           ) : null}
 
           {results.playlists.length > 0 ? (
-            <section className="home-section" aria-label="Playlists">
-              <SectionHeader title="Playlists" />
+            <section className="home-section" aria-label={t('search.playlistsAria')}>
+              <SectionHeader title={t('search.playlists')} />
               <div className="card-grid">
                 {localPlaylists.map((playlist) => (
                   <PlaylistCard key={playlist.id} playlist={playlist} />
@@ -876,10 +896,10 @@ export function SearchScreen() {
                 showAlbum
                 showDateAdded
                 showCover
-                label="Song search results"
+                label={t('search.songSearchResults')}
               />
             ) : (
-              <p className="browse-empty">No songs in your library match “{query}”.</p>
+              <p className="browse-empty">{t('search.noSongsMatch', { query })}</p>
             )
           ) : null}
           {filter === 'artists' ? (
@@ -890,7 +910,7 @@ export function SearchScreen() {
                 ))}
               </div>
             ) : (
-              <p className="browse-empty">No artists in your library match “{query}”.</p>
+              <p className="browse-empty">{t('search.noArtistsMatch', { query })}</p>
             )
           ) : null}
           {filter === 'albums' ? (
@@ -901,7 +921,7 @@ export function SearchScreen() {
                 ))}
               </div>
             ) : (
-              <p className="browse-empty">No albums in your library match “{query}”.</p>
+              <p className="browse-empty">{t('search.noAlbumsMatch', { query })}</p>
             )
           ) : null}
           {filter === 'playlists' ? (
@@ -912,7 +932,7 @@ export function SearchScreen() {
                 ))}
               </div>
             ) : (
-              <p className="browse-empty">No playlists in your library match “{query}”.</p>
+              <p className="browse-empty">{t('search.noPlaylistsMatch', { query })}</p>
             )
           ) : null}
         </div>
@@ -921,10 +941,10 @@ export function SearchScreen() {
       {filter === 'all' && hasNoLocal ? (
         <div className="search-local-empty">
           <p>
-            <SearchIcon size={16} /> No matches for “{query}” in your library.
+            <SearchIcon size={16} /> {t('search.noLocalMatches', { query })}
           </p>
           <button type="button" className="btn btn--outline btn--sm" onClick={handleClear}>
-            Clear search
+            {t('search.clear')}
           </button>
         </div>
       ) : null}
@@ -935,6 +955,7 @@ export function SearchScreen() {
 }
 
 function TrackListSlice({ songs }: { songs: Track[] }) {
+  const t = useT();
   const contextIds = songs.map((track) => track.id);
   return (
     <TrackList
@@ -942,7 +963,7 @@ function TrackListSlice({ songs }: { songs: Track[] }) {
       contextIds={contextIds}
       showCover
       showHeader={false}
-      label="Song results"
+      label={t('search.songResults')}
     />
   );
 }

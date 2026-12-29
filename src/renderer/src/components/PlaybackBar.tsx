@@ -4,6 +4,8 @@ import { useLibrary } from '../state/library';
 import { useNavigation } from '../state/navigation';
 import { usePlayer } from '../state/player';
 import { cx } from '../utils';
+import { useI18n } from '../i18n';
+import { localizePlaybackError } from '../i18n/helpers';
 import { CoverArt } from './CoverArt';
 import {
   AlertIcon,
@@ -36,6 +38,7 @@ interface PlaybackBarProps {
 }
 
 export function PlaybackBar({ panelOpen, panelTab, onTogglePanel, onOpenQueue }: PlaybackBarProps) {
+  const { t } = useI18n();
   const {
     state,
     currentTrack,
@@ -88,17 +91,21 @@ export function PlaybackBar({ panelOpen, panelTab, onTogglePanel, onOpenQueue }:
   const VolumeIcon = effectiveVolume === 0 ? VolumeMuteIcon : effectiveVolume < 0.5 ? VolumeLowIcon : VolumeHighIcon;
 
   const repeatTitle =
-    state.repeat === 'off' ? 'Repeat: off' : state.repeat === 'all' ? 'Repeat: all songs' : 'Repeat: one song';
+    state.repeat === 'off' ? t('playbar.repeat.off') : state.repeat === 'all' ? t('playbar.repeat.all') : t('playbar.repeat.one');
   const repeatAction =
-    state.repeat === 'off' ? 'Turn on repeat' : state.repeat === 'all' ? 'Repeat this song' : 'Turn repeat off';
+    state.repeat === 'off'
+      ? t('playbar.repeat.turnOn')
+      : state.repeat === 'all'
+        ? t('playbar.repeat.thisSong')
+        : t('playbar.repeat.turnOff');
 
   return (
-    <footer className="playbar" aria-label="Playback controls">
+    <footer className="playbar" aria-label={t('playbar.controls')}>
       {state.error ? (
         <div className="playbar__error" role="alert">
           <AlertIcon size={16} />
-          <span>{state.error}</span>
-          <button type="button" className="icon-btn icon-btn--small" onClick={clearError} aria-label="Dismiss playback error">
+          <span>{localizePlaybackError(t, state.error)}</span>
+          <button type="button" className="icon-btn icon-btn--small" onClick={clearError} aria-label={t('playbar.dismissError')}>
             <CloseIcon size={14} />
           </button>
         </div>
@@ -111,8 +118,8 @@ export function PlaybackBar({ panelOpen, panelTab, onTogglePanel, onOpenQueue }:
               type="button"
               className="playbar__art-btn"
               onClick={() => navigate({ name: 'album', id: albumIdFor(currentTrack.albumArtist, currentTrack.album) })}
-              aria-label={`Open album ${currentTrack.album}`}
-              title={`${currentTrack.album} — open album`}
+              aria-label={t('playbar.openAlbumAria', { album: currentTrack.album })}
+              title={t('playbar.openAlbumTitle', { album: currentTrack.album })}
             >
               <CoverArt kind="track" coverId={currentTrack.coverId} seed={currentTrack.album} className="playbar__art" />
             </button>
@@ -129,7 +136,7 @@ export function PlaybackBar({ panelOpen, panelTab, onTogglePanel, onOpenQueue }:
                 type="button"
                 className="text-link playbar__artist"
                 onClick={() => navigate({ name: 'artist', id: artistIdFor(currentTrack.artist) })}
-                title={`Go to artist: ${currentTrack.artist}`}
+                title={t('playbar.goToArtist', { artist: currentTrack.artist })}
               >
                 {currentTrack.artist}
               </button>
@@ -139,8 +146,8 @@ export function PlaybackBar({ panelOpen, panelTab, onTogglePanel, onOpenQueue }:
               className={cx('icon-btn playbar__like', liked && 'is-active')}
               onClick={() => void toggleLiked(currentTrack.id)}
               aria-pressed={liked}
-              aria-label={liked ? 'Remove from Liked Songs' : 'Save to Liked Songs'}
-              title={liked ? 'Remove from Liked Songs' : 'Save to Liked Songs'}
+              aria-label={liked ? t('playbar.likeRemove') : t('playbar.likeSave')}
+              title={liked ? t('playbar.likeRemove') : t('playbar.likeSave')}
             >
               <HeartIcon size={20} filled={liked} />
             </button>
@@ -151,23 +158,23 @@ export function PlaybackBar({ panelOpen, panelTab, onTogglePanel, onOpenQueue }:
               <MusicNoteIcon size={22} />
             </span>
             <div className="playbar__meta">
-              <span className="playbar__title playbar__title--muted">Nothing playing</span>
-              <span className="playbar__artist playbar__artist--muted">Pick a song to begin</span>
+              <span className="playbar__title playbar__title--muted">{t('playbar.nothingPlaying')}</span>
+              <span className="playbar__artist playbar__artist--muted">{t('playbar.pickSong')}</span>
             </div>
           </>
         )}
       </div>
 
       <div className="playbar__center">
-        <div className="playbar__controls" role="group" aria-label="Playback">
+        <div className="playbar__controls" role="group" aria-label={t('playbar.playbackAria')}>
           <button
             type="button"
             className={cx('player-btn', state.shuffle && 'player-btn--active')}
             onClick={toggleShuffle}
             disabled={!hasTrack}
             aria-pressed={state.shuffle}
-            aria-label={state.shuffle ? 'Turn shuffle off' : 'Turn shuffle on'}
-            title={state.shuffle ? 'Shuffle: on' : 'Shuffle: off'}
+            aria-label={state.shuffle ? t('playbar.shuffleOn') : t('playbar.shuffleOff')}
+            title={state.shuffle ? t('playbar.shuffleOnTitle') : t('playbar.shuffleOffTitle')}
           >
             <ShuffleIcon size={20} />
           </button>
@@ -176,8 +183,8 @@ export function PlaybackBar({ panelOpen, panelTab, onTogglePanel, onOpenQueue }:
             className="player-btn"
             onClick={prev}
             disabled={!hasTrack}
-            aria-label="Previous song"
-            title="Previous"
+            aria-label={t('playbar.previousSong')}
+            title={t('playbar.previous')}
           >
             <PrevIcon size={22} />
           </button>
@@ -186,8 +193,8 @@ export function PlaybackBar({ panelOpen, panelTab, onTogglePanel, onOpenQueue }:
             className="play-btn"
             onClick={togglePlay}
             disabled={!hasTrack}
-            aria-label={state.isPlaying ? 'Pause' : 'Play'}
-            title={state.isPlaying ? 'Pause (Space)' : 'Play (Space)'}
+            aria-label={state.isPlaying ? t('playbar.pause') : t('playbar.play')}
+            title={state.isPlaying ? t('playbar.pauseTitle') : t('playbar.playTitle')}
           >
             {state.isPlaying ? <PauseIcon size={19} /> : <PlayIcon size={19} className="play-btn__icon" />}
           </button>
@@ -196,8 +203,8 @@ export function PlaybackBar({ panelOpen, panelTab, onTogglePanel, onOpenQueue }:
             className="player-btn"
             onClick={next}
             disabled={!hasTrack || !canNext}
-            aria-label="Next song"
-            title="Next"
+            aria-label={t('playbar.nextSong')}
+            title={t('playbar.next')}
           >
             <NextIcon size={22} />
           </button>
@@ -207,7 +214,7 @@ export function PlaybackBar({ panelOpen, panelTab, onTogglePanel, onOpenQueue }:
             onClick={cycleRepeat}
             disabled={!hasTrack}
             aria-label={`${repeatTitle}. ${repeatAction}`}
-            title={`${repeatTitle} — click for: ${repeatAction}`}
+            title={`${repeatTitle}${t('playbar.repeat.clickFor')}${repeatAction}`}
           >
             {state.repeat === 'one' ? <RepeatOneIcon size={20} /> : <RepeatIcon size={20} />}
           </button>
@@ -222,8 +229,8 @@ export function PlaybackBar({ panelOpen, panelTab, onTogglePanel, onOpenQueue }:
             max={hasTrack ? sliderMax : 1}
             step={1000}
             onChange={(value) => seek(value)}
-            label="Seek"
-            valueText={`${formatDuration(position)} of ${formatDuration(duration)}`}
+            label={t('playbar.seek')}
+            valueText={t('playbar.seekValue', { position: formatDuration(position), duration: formatDuration(duration) })}
             disabled={!hasTrack || duration <= 0}
           />
           <span className="playbar__time" aria-hidden="true">
@@ -238,8 +245,8 @@ export function PlaybackBar({ panelOpen, panelTab, onTogglePanel, onOpenQueue }:
           className={cx('icon-btn playbar__toggle', panelOpen && panelTab === 'queue' && 'is-active')}
           onClick={onOpenQueue}
           aria-pressed={panelOpen && panelTab === 'queue'}
-          aria-label="Queue"
-          title="Queue"
+          aria-label={t('playbar.queue')}
+          title={t('playbar.queue')}
         >
           <QueueIcon size={20} />
         </button>
@@ -248,10 +255,10 @@ export function PlaybackBar({ panelOpen, panelTab, onTogglePanel, onOpenQueue }:
           className={cx('icon-btn playbar__toggle', panelOpen && 'is-active')}
           onClick={onTogglePanel}
           aria-pressed={panelOpen}
-          aria-label={panelOpen ? 'Close now playing view' : 'Open now playing view'}
-          title={panelOpen ? 'Hide now playing view' : 'Show now playing view'}
+          aria-label={panelOpen ? t('playbar.closeNowPlaying') : t('playbar.openNowPlaying')}
+          title={panelOpen ? t('playbar.hideNowPlaying') : t('playbar.showNowPlaying')}
         >
-          <PanelRightIcon size={20} />
+          <PanelRightIcon size={20} className="rtl-flip" />
         </button>
 
         <div className="playbar__device" ref={deviceWrapRef}>
@@ -262,8 +269,8 @@ export function PlaybackBar({ panelOpen, panelTab, onTogglePanel, onOpenQueue }:
             onClick={() => setDeviceOpen((open) => !open)}
             aria-haspopup="dialog"
             aria-expanded={deviceOpen}
-            aria-label="Audio output device"
-            title="Audio output"
+            aria-label={t('playbar.audioOutputDevice')}
+            title={t('playbar.audioOutput')}
           >
             <SpeakerIcon size={20} />
           </button>
@@ -272,7 +279,7 @@ export function PlaybackBar({ panelOpen, panelTab, onTogglePanel, onOpenQueue }:
               ref={devicePopoverRef}
               className="device-popover"
               role="dialog"
-              aria-label="Audio output"
+              aria-label={t('playbar.audioOutput')}
               tabIndex={-1}
               onKeyDown={(event) => {
                 if (event.key === 'Escape') {
@@ -282,21 +289,18 @@ export function PlaybackBar({ panelOpen, panelTab, onTogglePanel, onOpenQueue }:
                 }
               }}
             >
-              <p className="device-popover__eyebrow">Audio output</p>
+              <p className="device-popover__eyebrow">{t('playbar.audioOutput')}</p>
               <div className="device-popover__device">
                 <span className="device-popover__check" aria-hidden="true">
                   <CheckIcon size={16} />
                 </span>
                 <span className="device-popover__device-text">
-                  <strong>System audio output</strong>
-                  <span>This computer</span>
+                  <strong>{t('playbar.systemOutput')}</strong>
+                  <span>{t('playbar.thisComputer')}</span>
                 </span>
-                <span className="device-popover__badge">Active</span>
+                <span className="device-popover__badge">{t('playbar.active')}</span>
               </div>
-              <p className="device-popover__note">
-                Muify plays straight from your disk through your computer’s default sound output. To switch speakers or
-                headphones, change the output device in your system sound settings.
-              </p>
+              <p className="device-popover__note">{t('playbar.outputNote')}</p>
             </div>
           ) : null}
         </div>
@@ -307,8 +311,8 @@ export function PlaybackBar({ panelOpen, panelTab, onTogglePanel, onOpenQueue }:
             className="icon-btn playbar__toggle"
             onClick={toggleMute}
             aria-pressed={state.muted}
-            aria-label={state.muted ? 'Unmute' : 'Mute'}
-            title={state.muted ? 'Unmute' : 'Mute'}
+            aria-label={state.muted ? t('playbar.unmute') : t('playbar.mute')}
+            title={state.muted ? t('playbar.unmute') : t('playbar.mute')}
           >
             <VolumeIcon size={20} />
           </button>
@@ -318,7 +322,7 @@ export function PlaybackBar({ panelOpen, panelTab, onTogglePanel, onOpenQueue }:
             max={100}
             step={1}
             onChange={(value) => setVolume(value / 100)}
-            label="Volume"
+            label={t('playbar.volume')}
             valueText={`${volumePercent}%`}
           />
         </div>
