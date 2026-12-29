@@ -288,7 +288,7 @@ export function PlayerProvider({ initial, children }: { initial: PersistedPlayba
   }, [getSeamlessEngine, getStreamEngine]);
 
   const appliedLosslessAudioRef = useRef(effectiveLosslessAudio);
-  const skipNextSyncRef = useRef(false);
+  const restartPositionRef = useRef<number | null>(null);
 
   // Toggling "Lossless audio quality" or moving between uniform and mixed-format queues updates
   // both engines and restarts the current track from its live position so the newly selected
@@ -308,19 +308,20 @@ export function PlayerProvider({ initial, children }: { initial: PersistedPlayba
     const activeEngine = kind === 'local' ? seamless : stream;
     const livePositionMs =
       activeEngine.activeUid === entry.uid ? activeEngine.getPositionMs() : s.positionMs;
-    dispatch({ type: 'SET_POSITION', positionMs: Math.max(0, Math.round(livePositionMs)) });
+    const restartPositionMs = Math.max(0, Math.round(livePositionMs));
+    dispatch({ type: 'SET_POSITION', positionMs: restartPositionMs });
     activeEngine.stop();
-    skipNextSyncRef.current = true;
+    // The sync effect runs on the revision render (or in this same commit if the queue also
+    // changed), so hand it the live position instead of the possibly stale state position.
+    restartPositionRef.current = restartPositionMs;
     failStreakRef.current = 0;
     setEngineRevision((value) => value + 1);
   }, [effectiveLosslessAudio, getSeamlessEngine, getStreamEngine]);
 
   // Synchronise the active engine with queue/playback state (one engine per track kind).
   useEffect(() => {
-    if (skipNextSyncRef.current) {
-      skipNextSyncRef.current = false;
-      return;
-    }
+    const restartPositionMs = restartPositionRef.current;
+    restartPositionRef.current = null;
     const seamless = getSeamlessEngine();
     const stream = getStreamEngine();
     const s = stateRef.current;
@@ -344,7 +345,7 @@ export function PlayerProvider({ initial, children }: { initial: PersistedPlayba
     const active = engine.activeUid === entry.uid;
     if (s.isPlaying) {
       if (active) engine.resume();
-      else engine.start(entry, track, s.positionMs);
+      else engine.start(entry, track, restartPositionMs ?? s.positionMs);
     } else if (active) {
       engine.pause();
     } else {
