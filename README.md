@@ -8,7 +8,7 @@ It works fully offline; metadata enrichment, Internet Archive discovery, contain
 are optional features you configure or invoke yourself. Implementation-neutral client specs
 live in [`docs/specs/`](docs/specs/README.md).
 
-Built with Electron, React, TypeScript and Vite. Version **1.1.1**.
+Built with Electron, React, TypeScript and Vite. Version **1.2.0**.
 
 ![Muify home screen with the sample library playing](docs/screenshots/home.png)
 
@@ -27,18 +27,21 @@ Built with Electron, React, TypeScript and Vite. Version **1.1.1**.
   Artist detail + artist Liked/Downloaded collections, Internet Archive search and release
   screens, Downloads, Liked Songs, generated mixes and Settings (Music sources, Playback &
   downloads, Music library, Software updates, About).
-- **Playback** — Android-matched sample-continuous gapless engine (always on, not a
-  setting): tracks are decoded to PCM, folded to 48 kHz stereo with the Android downmix
-  matrices, edge-only near-silence is trimmed (no leading pre-roll, 35 ms tail, internal
-  pauses untouched) and consecutive tracks are scheduled on one shared Web Audio timeline
-  so the next source starts at the exact end of the previous one with no pause, fade or
-  crossfade. Audio is served through the `muify://` protocol with HTTP Range support and
-  CORS headers for Web Audio. Includes playback speed (0.5–2×), equalizer presets,
-  optional volume normalisation, sleep timer (including end-of-track), play/pause,
-  next/previous, seek, shuffle, repeat off/all/one, volume/mute, play next, add to queue,
-  queue reorder/remove, Liked Songs, Space to toggle playback, hardware media keys
-  (globalShortcut with a `before-input-event` fallback), OS media-session metadata/actions,
-  recent-play recording, and graceful decode/play error handling with auto-skip.
+- **Playback** — Lossless audio quality is on by default: same-format queues decode FLAC/PCM at
+  their native sample rate with channels and bit depth preserved, and same-rate consecutive
+  tracks are scheduled sample-continuously on one Web Audio timeline. Mixed-format or
+  mixed-rate queues automatically switch to the Android-matched normalized medley pipeline
+  (48 kHz 16-bit stereo, edge-only silence trimming) so they stay seamless; turning the setting
+  off uses that normalized pipeline for every queue. Long decoded tracks are protected by a
+  projected-PCM memory budget that
+  skips next-track prefetch and falls back to streaming through the same Web Audio chain.
+  Audio is served through the `muify://` protocol with HTTP Range support and CORS headers for
+  Web Audio. Includes playback speed (0.5–2×), equalizer presets, optional volume normalisation,
+  sleep timer (including end-of-track), play/pause, next/previous, seek, shuffle, repeat
+  off/all/one, volume/mute, play next, add to queue, queue reorder/remove, Liked Songs, Space to
+  toggle playback, hardware media keys (globalShortcut with a `before-input-event` fallback), OS
+  media-session metadata/actions, recent-play recording, and graceful decode/play error handling
+  with auto-skip.
 - **Lyrics** — embedded lyrics (synced LRC or plain) plus LRCLIB lookup with duration-aware
   matching, synced line highlighting, tap-a-line-to-seek, plain fallback, instrumental
   detection and an in-memory LRU cache; embedded lyrics work offline.
@@ -179,28 +182,28 @@ curl -fsSL https://raw.githubusercontent.com/muify/linux/main/install.sh | bash
 This downloads the latest GitHub Release AppImage, verifies its SHA-256 checksum, installs
 it as `~/.local/bin/muify`, and adds the Muify desktop entry (`com.muify.linux.desktop`)
 and icons under `~/.local/share`. Re-run the same command to update. It never touches your
-library (`~/.config/Muify`). Pass `MUIFY_VERSION=v1.1.1` to pin a release, or
+library (`~/.config/Muify`). Pass `MUIFY_VERSION=v1.2.0` to pin a release, or
 `MUIFY_INSTALL_DIR=~/bin` to choose another location.
 
 The desktop entry identity matches Electron's Wayland app ID and X11 `WM_CLASS`
 (`com.muify.linux`), so Ubuntu/GNOME groups the running window with the launcher icon and
 lets you pin Muify to the Dash. Release builds ship raster icons from 16 to 512 px plus a
 vector fallback, and upgrades/removes the legacy v1.0.0 `muify.desktop` entry. If you
-installed v1.0.0, re-run the installer (or reinstall the 1.1.1 `.deb`) and refresh the
+installed v1.0.0, re-run the installer (or reinstall the 1.2.0 `.deb`) and refresh the
 desktop database with `update-desktop-database ~/.local/share/applications` if your
 launcher still shows the old entry.
 
 ### Manual AppImage
 
 ```bash
-chmod +x muify-linux-v1.1.1.AppImage
-./muify-linux-v1.1.1.AppImage
+chmod +x muify-linux-v1.2.0.AppImage
+./muify-linux-v1.2.0.AppImage
 ```
 
 ### Debian / Ubuntu (.deb)
 
 ```bash
-sudo apt install ./muify-linux-v1.1.1.deb
+sudo apt install ./muify-linux-v1.2.0.deb
 muify
 ```
 
@@ -208,7 +211,7 @@ Release checksums are published alongside every build as `sha256sums.txt` and pe
 `.sha256` files:
 
 ```bash
-sha256sum -c muify-linux-v1.1.1.AppImage.sha256
+sha256sum -c muify-linux-v1.2.0.AppImage.sha256
 ```
 
 ### From source
@@ -406,17 +409,23 @@ playback state and covers are never touched by an update check or install.
   and update logic with no DOM or Node APIs, so the same code powers UI and tests and serves
   as the portable contract documented in [`docs/specs/`](docs/specs/README.md).
 - **Playback**: `src/renderer/src/state/player.tsx` owns the queue/UI state while
-  `seamless-engine.ts` runs the Android-matched gapless pipeline: each track is fetched and
-  decoded to PCM, folded to 48 kHz stereo, edge-silence trimmed, and its `AudioBufferSourceNode`
-  is scheduled on one shared AudioContext bus through the volume/EQ/optional-normalisation
-  chain. The next track is decoded and pre-scheduled at the previous source's exact end time
-  so medleys are sample-continuous with no fades or crossfade option; pause suspends the
-  AudioContext, seek and queue changes reschedule cleanly, and repeat one/all remain seamless.
-  Queue entries carry stable `uid`s so duplicates are allowed. Shuffle keeps the current track
-  first and randomizes what's next; failures are reported via toast + player banner and skipped
-  up to the queue length so a broken folder cannot loop forever. Queue, current entry, position,
-  shuffle, repeat, volume, mute and recently played persist to `state.json` (structural changes
-  immediately, position throttled to ~2.5 s, flushed on pause/unload).
+  `seamless-engine.ts` runs local playback: in lossless mode each track is decoded in an
+  AudioContext matching its native rate (FLAC STREAMINFO first, then metadata, else system
+  default), channels are preserved, edge silence is untouched, and same-rate tracks are
+  scheduled on one shared AudioContext bus through the volume/EQ/optional-normalisation chain.
+  Over-budget tracks stream through an `HTMLAudioElement` routed into that chain instead of
+  materializing a huge `AudioBuffer`, and next-track prefetch respects the combined PCM budget.
+  Same-format queues stay in this native lossless path; mixed-format or mixed-rate queues (or
+  turning lossless audio off) automatically use the normalized 48 kHz stereo, edge-trimmed
+  seamless medley pipeline. `streaming-engine.ts` handles cloud tracks progressively, using
+  sniffed native sample-rate contexts for FLAC in uniform-format lossless queues. Pause suspends the AudioContext, seek and
+  queue changes reschedule cleanly, and repeat one/all remain seamless; toggling the quality
+  setting restarts the current track at its position in the new mode. Queue entries carry stable
+  `uid`s so duplicates are allowed. Shuffle keeps the current track first and randomizes what's
+  next; failures are reported via toast + player banner and skipped up to the queue length so a
+  broken folder cannot loop forever. Queue, current entry, position, shuffle, repeat, volume,
+  mute and recently played persist to `state.json` (structural changes immediately, position
+  throttled to ~2.5 s, flushed on pause/unload).
 - **Media protocol**: `muify://audio/<trackId>` and `muify://cover/<coverId>` are served by
   `protocol.handle` with Range (206) support for audio seeking, CORS headers so Web Audio can
   decode/play without tainting, cloud bearer streaming and lazy HTTPS remote-cover
@@ -446,14 +455,14 @@ tests/                  Vitest unit tests
 
 ## Releasing
 
-The version lives in `package.json` (`1.1.1`). Pushing a tag `v1.1.1` runs
+The version lives in `package.json` (`1.2.0`). Pushing a tag `v1.2.0` runs
 `.github/workflows/release.yml`, which:
 
 1. verifies the tag matches `package.json`,
 2. runs `npm test`,
 3. builds main + renderer,
 4. packages the AppImage and `.deb` with electron-builder,
-5. renames them to `muify-linux-v1.1.1.AppImage` and `muify-linux-v1.1.1.deb`, writes
+5. renames them to `muify-linux-v1.2.0.AppImage` and `muify-linux-v1.2.0.deb`, writes
    `sha256sums.txt` plus per-asset `.sha256` files,
 6. creates the GitHub Release with `gh release create` and uploads the artifacts.
 

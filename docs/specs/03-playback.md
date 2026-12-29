@@ -44,34 +44,45 @@
 - **PLAY-10** Queue size limit accommodates very large libraries (at least 100,000
   entries) with bounded render cost in UI.
 
-## Gapless playback (always on, Android-matched)
+## Gapless playback and lossless audio quality
 
-- **PLAY-11** Gapless playback is always on for every queue and is not a user setting.
-  There is no crossfade, fade-in/out or overlap option. Consecutive playable tracks MUST
-  transition sample-continuously so medleys have no pause, fade or millisecond cut.
-- **PLAY-12** Normalise every track into one continuous PCM pipeline before playback:
-  48 kHz, stereo. Fold mono to both channels and fold 3–16 channel layouts down to stereo
-  with the Android matrix (front L/R at 1.0, center and surrounds at −3 dB 0.70710677, LFE
-  at 0.5, extra channels split 0.5/0.5), clamping to full scale. Source decoder gapless
-  metadata (LAME/Xing/Opus) trims encoder delay/padding first.
-- **PLAY-13** Trim only edge near-silence at each track boundary (threshold −45 dBFS /
-  184 in signed 16-bit): remove leading near-silence completely with **no** pre-roll
-  (0 ms); shorten trailing near-silence only when the run is at least 120 ms, keeping a
-  35 ms tail; preserve every internal silence unchanged. All-silent streams report no
-  playable frames.
-- **PLAY-14** Schedule consecutive tracks on one shared output timeline with identical
-  output format: decode/preload the next queue entry ahead of time and start its audio
-  source at the exact context time the current source ends, with no pause/prepare/flush
-  or gain fade between items. The next item stays pre-scheduled until its boundary; seek,
-  queue edits, pause/resume and speed changes cancel and reschedule without breaking
-  position/state. Repeat-one and repeat-all transitions are equally seamless. If the next
-  entry is unplayable, report the error and skip it with a bounded loop guard.
+- **PLAY-11** Gapless playback is on by default and has no crossfade, fade-in/out or overlap
+  option. **Lossless audio quality** (Settings → Playback & downloads, default on) decodes
+  each track at its native sample rate, preserving channels and bit depth when the queue shares
+  one format and sample rate; consecutive tracks transition sample-continuously. A
+  mixed-format or mixed-rate queue automatically uses the normalized seamless medley pipeline
+  below so every transition stays sample-continuous. Turning Lossless audio quality off uses
+  that normalized pipeline for every queue.
+- **PLAY-12** In normalized mode (Lossless audio quality off or mixed-format queue), fold mono to both channels
+  and fold 3–16 channel layouts down to stereo with the Android matrix (front L/R at 1.0,
+  center and surrounds at −3 dB 0.70710677, LFE at 0.5, extra channels split 0.5/0.5),
+  clamping to full scale. Source decoder gapless metadata (LAME/Xing/Opus) trims encoder
+  delay/padding first. In lossless mode, mono and stereo stay untouched; >2-channel sources
+  are folded to stereo only when the destination cannot expose all channels, and no
+  edge-silence trimming is applied.
+- **PLAY-13** Trim only edge near-silence at each track boundary in normalized mode
+  (threshold −45 dBFS / 184 in signed 16-bit): remove leading near-silence completely with
+  **no** pre-roll (0 ms); shorten trailing near-silence only when the run is at least
+  120 ms, keeping a 35 ms tail; preserve every internal silence unchanged. All-silent
+  streams report no playable frames.
+- **PLAY-14** Schedule consecutive same-format tracks on one shared output timeline: decode/
+  preload the next queue entry ahead of time and start its audio source at the exact context
+  time the current source ends, with no pause/prepare/flush or gain fade between items. A
+  different sample rate or channel layout starts a fresh context/timeline at the boundary.
+  The next item stays pre-scheduled until its boundary; seek, queue edits, pause/resume and
+  speed changes cancel and reschedule without breaking position/state. Repeat-one and
+  repeat-all transitions remain seamless within the same format. If the next entry is
+  unplayable, report the error and skip it with a bounded loop guard.
 - **PLAY-15** Gapless scheduling MUST NOT break seeking, accurate position display, queue
   skip/previous, sleep-timer end-of-track pause, or track-end history recording. Position
   resets for the newly active track at the boundary. One audio-engine abstraction owns
   current/next sources, shared volume/equalizer/normalisation chain, speed and output;
   the UI binds to it, not raw media elements. Media protocol responses used by Web Audio
   MUST include CORS headers so decoded playback is never silenced as cross-origin tainted.
+- **PLAY-15a** Track projected decoded float32 PCM (duration × sample rate × channels × 4).
+  When the active plus next track would exceed the 512 MB budget, skip early next-track
+  prefetch; when one track alone exceeds it, stream that track through an HTMLAudioElement
+  routed into the same Web Audio chain instead of materializing a full decoded buffer.
 
 ## Sound controls
 

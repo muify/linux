@@ -84,6 +84,7 @@ export interface SettingsPatch {
   includeRestrictedLicenses?: boolean;
   autoEnrichOnImport?: boolean;
   torrentsEnabled?: boolean;
+  losslessAudio?: boolean;
   normalizeVolume?: boolean;
   equalizerPreset?: EqualizerPreset;
   playbackSpeed?: number;

@@ -392,6 +392,7 @@ export function sanitizeSettingsForLoad(raw: unknown): Settings | null {
       typeof raw.includeRestrictedLicenses === 'boolean' ? raw.includeRestrictedLicenses : defaults.includeRestrictedLicenses,
     autoEnrichOnImport: typeof raw.autoEnrichOnImport === 'boolean' ? raw.autoEnrichOnImport : defaults.autoEnrichOnImport,
     torrentsEnabled: typeof raw.torrentsEnabled === 'boolean' ? raw.torrentsEnabled : defaults.torrentsEnabled,
+    losslessAudio: typeof raw.losslessAudio === 'boolean' ? raw.losslessAudio : defaults.losslessAudio,
     normalizeVolume: typeof raw.normalizeVolume === 'boolean' ? raw.normalizeVolume : defaults.normalizeVolume,
     equalizerPreset: preset,
     playbackSpeed: speed,
@@ -421,7 +422,14 @@ export function sanitizeSettingsPatch(raw: unknown): SettingsPatch {
     patch.downloadQuality = raw.downloadQuality as DownloadQuality;
     count += 1;
   }
-  for (const key of ['includeRestrictedLicenses', 'autoEnrichOnImport', 'torrentsEnabled', 'normalizeVolume', 'autoWatchFolders'] as const) {
+  for (const key of [
+    'includeRestrictedLicenses',
+    'autoEnrichOnImport',
+    'torrentsEnabled',
+    'losslessAudio',
+    'normalizeVolume',
+    'autoWatchFolders'
+  ] as const) {
     if (raw[key] === undefined) continue;
     if (typeof raw[key] !== 'boolean') throw new ValidationError(`${key} must be a boolean.`);
     patch[key] = raw[key] as boolean;

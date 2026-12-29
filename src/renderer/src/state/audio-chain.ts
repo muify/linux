@@ -9,6 +9,11 @@ export interface AudioChain {
   input: GainNode;
   setVolume(volume: number, muted: boolean): void;
   setAudioChain(equalizerPreset: EqualizerPreset, normalizeVolume: boolean): void;
+  /**
+   * Updates the source channel count. DynamicsCompressorNode only accepts mono/stereo, so the
+   * normalize-volume stage is bypassed for >2-channel sources to avoid folding surround to stereo.
+   */
+  setSourceChannels(channels: number): void;
   dispose(): void;
 }
 
@@ -69,6 +74,7 @@ export function createAudioChain(ctx: AudioContext): AudioChain {
 
   let equalizerPreset: EqualizerPreset = 'flat';
   let normalizeVolume = false;
+  let sourceChannels = 2;
   let chainNodes: AudioNode[] = [];
   let disposed = false;
 
@@ -88,7 +94,7 @@ export function createAudioChain(ctx: AudioContext): AudioChain {
       node = filter;
       chainNodes.push(filter);
     }
-    if (normalizeVolume) {
+    if (normalizeVolume && sourceChannels <= 2) {
       const compressor = ctx.createDynamicsCompressor();
       compressor.threshold.value = NORMALIZE_COMPRESSOR.threshold;
       compressor.knee.value = NORMALIZE_COMPRESSOR.knee;
@@ -117,6 +123,15 @@ export function createAudioChain(ctx: AudioContext): AudioChain {
       equalizerPreset = nextPreset;
       normalizeVolume = nextNormalize;
       rebuild();
+    },
+    setSourceChannels(channels: number): void {
+      if (disposed) return;
+      const next = Number.isFinite(channels) && channels >= 1 ? Math.floor(channels) : 2;
+      if (next === sourceChannels) return;
+      const wasCompressed = normalizeVolume && sourceChannels <= 2;
+      sourceChannels = next;
+      const nowCompressed = normalizeVolume && sourceChannels <= 2;
+      if (wasCompressed !== nowCompressed) rebuild();
     },
     dispose(): void {
       if (disposed) return;

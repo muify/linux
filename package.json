@@ -2,7 +2,7 @@
   "name": "muify-linux",
   "productName": "Muify",
   "desktopName": "com.muify.linux.desktop",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "description": "A polished, local-first desktop music client for Linux.",
   "license": "MIT",
   "author": "Muify contributors <muify@users.noreply.github.com>",

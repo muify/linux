@@ -3,7 +3,7 @@
  * the renderer and the unit tests. Keep this file free of Node or DOM APIs.
  */
 
-export const APP_VERSION = '1.1.1';
+export const APP_VERSION = '1.2.0';
 export const GITHUB_OWNER = 'muify';
 export const GITHUB_REPO = 'linux';
 export const GITHUB_RELEASES_API = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest`;
@@ -126,6 +126,8 @@ export interface Settings {
   includeRestrictedLicenses: boolean;
   autoEnrichOnImport: boolean;
   torrentsEnabled: boolean;
+  /** Keep FLAC/PCM at native sample rate, channels and bit depth; false = normalized seamless. */
+  losslessAudio: boolean;
   normalizeVolume: boolean;
   equalizerPreset: EqualizerPreset;
   playbackSpeed: number;
@@ -243,6 +245,7 @@ export const DEFAULT_SETTINGS: Settings = {
   includeRestrictedLicenses: false,
   autoEnrichOnImport: true,
   torrentsEnabled: false,
+  losslessAudio: true,
   normalizeVolume: false,
   equalizerPreset: 'flat',
   playbackSpeed: 1,

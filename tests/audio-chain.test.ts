@@ -130,4 +130,29 @@ describe('createAudioChain', () => {
     expect(() => chain.setAudioChain('rock', false)).not.toThrow();
     expect(ctx.biquads).toHaveLength(3);
   });
+
+  it('bypasses the stereo normalize compressor for multichannel sources while keeping EQ', () => {
+    const { ctx, chain } = setup();
+    const input = chain.input as unknown as FakeGainNode;
+    const master = ctx.gains[1]!;
+    chain.setSourceChannels(6);
+    chain.setAudioChain('rock', true);
+    expect(ctx.biquads).toHaveLength(3);
+    expect(ctx.compressors).toHaveLength(0);
+    expect(input.connections).toEqual([ctx.biquads[0]]);
+    expect(ctx.biquads[2]!.connections).toEqual([master]);
+
+    chain.setSourceChannels(2);
+    expect(ctx.compressors).toHaveLength(1);
+    const compressor = ctx.compressors[0]!;
+    expect(ctx.biquads[ctx.biquads.length - 1]!.connections).toEqual([compressor]);
+    expect(compressor.connections).toEqual([master]);
+
+    chain.setSourceChannels(6);
+    expect(ctx.compressors).toHaveLength(1);
+    expect(compressor.disconnectCalls).toBe(1);
+    expect(compressor.connections).toEqual([]);
+    expect(ctx.biquads[ctx.biquads.length - 1]!.connections).toEqual([master]);
+    expect(input.connections).toEqual([ctx.biquads[ctx.biquads.length - 3]!]);
+  });
 });

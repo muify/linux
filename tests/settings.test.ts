@@ -13,6 +13,7 @@ describe('settings model', () => {
       includeRestrictedLicenses: false,
       autoEnrichOnImport: true,
       torrentsEnabled: false,
+      losslessAudio: true,
       normalizeVolume: false,
       equalizerPreset: 'flat',
       playbackSpeed: 1,
@@ -35,6 +36,7 @@ describe('settings model', () => {
       includeRestrictedLicenses: false,
       autoEnrichOnImport: true,
       torrentsEnabled: false,
+      losslessAudio: true,
       normalizeVolume: false,
       equalizerPreset: 'flat',
       playbackSpeed: 1,
@@ -45,6 +47,16 @@ describe('settings model', () => {
     expect(sanitizeSettingsForLoad({ version: 1 })).toBeNull();
   });
 
+  it('preserves an explicitly disabled lossless setting across reload', () => {
+    const loaded = sanitizeSettingsForLoad({
+      version: 1,
+      autoCheckUpdates: true,
+      lastUpdateCheckAt: null,
+      losslessAudio: false
+    })!;
+    expect(loaded.losslessAudio).toBe(false);
+  });
+
   it('recovers gracefully from out-of-range stored values', () => {
     const loaded = sanitizeSettingsForLoad({
       version: 1,
@@ -52,10 +64,12 @@ describe('settings model', () => {
       lastUpdateCheckAt: null,
       downloadQuality: 'ultra',
       crossfadeSeconds: 999,
+      losslessAudio: 'yes',
       playbackSpeed: 0.1,
       equalizerPreset: 'unknown'
     })!;
     expect(loaded.downloadQuality).toBe('high');
+    expect(loaded.losslessAudio).toBe(true);
     expect(loaded.playbackSpeed).toBe(0.5);
     expect(loaded.equalizerPreset).toBe('flat');
     expect('crossfadeSeconds' in loaded).toBe(false);
@@ -69,6 +83,7 @@ describe('settings model', () => {
         includeRestrictedLicenses: true,
         autoEnrichOnImport: false,
         torrentsEnabled: true,
+        losslessAudio: false,
         normalizeVolume: true,
         equalizerPreset: 'bass',
         playbackSpeed: 1.25,
@@ -79,6 +94,7 @@ describe('settings model', () => {
       includeRestrictedLicenses: true,
       autoEnrichOnImport: false,
       torrentsEnabled: true,
+      losslessAudio: false,
       normalizeVolume: true,
       equalizerPreset: 'bass',
       playbackSpeed: 1.25,
@@ -89,6 +105,7 @@ describe('settings model', () => {
     expect(() => sanitizeSettingsPatch({ crossfadeSeconds: 3 })).toThrow(/setting/i);
     expect(() => sanitizeSettingsPatch({ downloadQuality: 'ultra' })).toThrow(/quality/i);
     expect(() => sanitizeSettingsPatch({ torrentsEnabled: 'yes' })).toThrow(/boolean/i);
+    expect(() => sanitizeSettingsPatch({ losslessAudio: 'no' })).toThrow(/boolean/i);
     expect(() => sanitizeSettingsPatch({ playbackSpeed: 3 })).toThrow(/speed/i);
     expect(() => sanitizeSettingsPatch({ equalizerPreset: 'mud' })).toThrow(/equalizer/i);
   });

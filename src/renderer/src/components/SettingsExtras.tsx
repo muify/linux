@@ -77,21 +77,29 @@ export function PlaybackDownloadsSettings() {
         <div>
           <h2 id="settings-downloads-title">Playback &amp; downloads</h2>
           <p>
-            Tune loudness and source quality. Gapless playback is always on, matching the Android player.
+            Tune loudness and source quality. Same-format songs stay gapless in both modes, matching the Android player.
           </p>
         </div>
       </header>
       <div className="settings-card__body">
-        <div className="switch-row">
+        <label className="switch-row">
           <span className="switch-row__text">
-            <strong>Gapless playback</strong>
+            <strong>Lossless audio quality</strong>
             <span>
-              Always on — sample-continuous transitions trim edge silence and pre-schedule the next track with no pause or
-              fade between songs.
+              When on, same-format queues keep FLAC/PCM native sample rate, channels and bit depth, and same-rate songs
+              stay sample-continuous. Mixed-format or mixed-rate queues automatically use the normalized 48 kHz / 16-bit
+              stereo seamless medley chain. When off, every queue uses that normalized chain.
             </span>
           </span>
-          <span className="settings-summary">Always on</span>
-        </div>
+          <input
+            type="checkbox"
+            role="switch"
+            className="switch"
+            checked={settings.losslessAudio}
+            onChange={(event) => void updateSettings({ losslessAudio: event.target.checked })}
+            aria-label="Lossless audio quality"
+          />
+        </label>
 
         <label className="switch-row">
           <span className="switch-row__text">

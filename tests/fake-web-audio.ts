@@ -54,6 +54,54 @@ export class FakeDynamicsCompressorNode extends FakeAudioNode {
   release = new FakeAudioParam(0.25);
 }
 
+export class FakeAudioDestinationNode extends FakeAudioNode {
+  channelCount = 2;
+  maxChannelCount = 2;
+}
+
+export class FakeAudioBuffer {
+  readonly duration: number;
+  private readonly channels: Float32Array[];
+
+  constructor(
+    readonly numberOfChannels: number,
+    readonly length: number,
+    readonly sampleRate: number
+  ) {
+    this.duration = length / sampleRate;
+    this.channels = Array.from({ length: numberOfChannels }, () => new Float32Array(length));
+  }
+
+  getChannelData(channel: number): Float32Array {
+    return this.channels[channel]!;
+  }
+
+  copyToChannel(source: ArrayLike<number>, channelNumber: number, bufferOffset = 0): void {
+    this.channels[channelNumber]!.set(source, bufferOffset);
+  }
+}
+
+export class FakeAudioBufferSourceNode extends FakeAudioNode {
+  kind = 'buffer-source';
+  buffer: FakeAudioBuffer | null = null;
+  playbackRate = new FakeAudioParam(1);
+  onended: (() => void) | null = null;
+  startCalls: Array<{ when: number; offset: number; duration?: number }> = [];
+  stopCalls = 0;
+
+  start(when = 0, offset = 0, duration?: number): void {
+    this.startCalls.push(duration === undefined ? { when, offset } : { when, offset, duration });
+  }
+
+  stop(): void {
+    this.stopCalls += 1;
+  }
+
+  emitEnded(): void {
+    this.onended?.();
+  }
+}
+
 export class FakeMediaElementSourceNode extends FakeAudioNode {
   kind = 'media-source';
 
@@ -184,11 +232,16 @@ export class FakeAudioElement {
 export class FakeAudioContext {
   state: 'suspended' | 'running' | 'closed' = 'suspended';
   currentTime = 0;
-  destination = new FakeAudioNode();
+  sampleRate = 48_000;
+  destination = new FakeAudioDestinationNode();
   gains: FakeGainNode[] = [];
   biquads: FakeBiquadFilterNode[] = [];
   compressors: FakeDynamicsCompressorNode[] = [];
   sources: FakeMediaElementSourceNode[] = [];
+  bufferSources: FakeAudioBufferSourceNode[] = [];
+  buffers: FakeAudioBuffer[] = [];
+  decodeCalls: ArrayBuffer[] = [];
+  decodeHandler: ((bytes: ArrayBuffer, ctx: FakeAudioContext) => FakeAudioBuffer | Promise<FakeAudioBuffer>) | null = null;
   resumeCalls = 0;
   suspendCalls = 0;
   closeCalls = 0;
@@ -215,6 +268,24 @@ export class FakeAudioContext {
     const node = new FakeMediaElementSourceNode(audio);
     this.sources.push(node);
     return node;
+  }
+
+  createBufferSource(): FakeAudioBufferSourceNode {
+    const node = new FakeAudioBufferSourceNode();
+    this.bufferSources.push(node);
+    return node;
+  }
+
+  createBuffer(numberOfChannels: number, length: number, sampleRate: number): FakeAudioBuffer {
+    const buffer = new FakeAudioBuffer(numberOfChannels, length, sampleRate);
+    this.buffers.push(buffer);
+    return buffer;
+  }
+
+  decodeAudioData(bytes: ArrayBuffer): Promise<FakeAudioBuffer> {
+    this.decodeCalls.push(bytes);
+    if (!this.decodeHandler) return Promise.reject(new Error('No decode handler configured'));
+    return Promise.resolve().then(() => this.decodeHandler!(bytes, this));
   }
 
   resume(): Promise<void> {

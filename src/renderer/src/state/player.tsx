@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { computeNext, computePrevious, snapshotOf, upcomingEntries } from '../../../shared/queue';
+import { queueUsesUniformFormat } from '../../../shared/seamless-audio';
 import type { PersistedPlaybackState, QueueEntry, Track } from '../../../shared/types';
 import { useLibrary } from './library';
 import { useToast } from './toast';
@@ -107,6 +108,21 @@ export function PlayerProvider({ initial, children }: { initial: PersistedPlayba
   const currentTrack = currentEntry ? tracksById[currentEntry.trackId] ?? null : null;
   const currentUid = currentEntry?.uid ?? null;
   const currentTrackId = currentTrack?.id ?? null;
+  const queueTracks = useMemo(
+    () =>
+      state.queue
+        .map((entry) => tracksById[entry.trackId])
+        .filter((track): track is Track => Boolean(track)),
+    [state.queue, tracksById]
+  );
+  // Uniform-format queues keep native-rate lossless output; mixed-format or mixed-rate
+  // queues automatically use the normalized 48 kHz seamless medley pipeline.
+  const effectiveLosslessAudio = useMemo(
+    () => settings.losslessAudio && queueUsesUniformFormat(queueTracks),
+    [settings.losslessAudio, queueTracks]
+  );
+  const effectiveLosslessAudioRef = useRef(effectiveLosslessAudio);
+  effectiveLosslessAudioRef.current = effectiveLosslessAudio;
 
   const seamlessEngineRef = useRef<SeamlessAudioEngine | null>(null);
   const streamEngineRef = useRef<StreamingAudioEngine | null>(null);
@@ -256,6 +272,8 @@ export function PlayerProvider({ initial, children }: { initial: PersistedPlayba
   useEffect(() => {
     const seamless = getSeamlessEngine();
     const stream = getStreamEngine();
+    seamless.setLosslessAudio(effectiveLosslessAudioRef.current);
+    stream.setLosslessAudio(effectiveLosslessAudioRef.current);
     for (const engine of [seamless, stream]) {
       engine.setVolume(stateRef.current.volume, stateRef.current.muted);
       engine.setAudioChain(settingsRef.current.equalizerPreset, settingsRef.current.normalizeVolume);
@@ -269,8 +287,40 @@ export function PlayerProvider({ initial, children }: { initial: PersistedPlayba
     };
   }, [getSeamlessEngine, getStreamEngine]);
 
+  const appliedLosslessAudioRef = useRef(effectiveLosslessAudio);
+  const skipNextSyncRef = useRef(false);
+
+  // Toggling "Lossless audio quality" or moving between uniform and mixed-format queues updates
+  // both engines and restarts the current track from its live position so the newly selected
+  // pipeline takes effect immediately.
+  useEffect(() => {
+    if (appliedLosslessAudioRef.current === effectiveLosslessAudio) return;
+    appliedLosslessAudioRef.current = effectiveLosslessAudio;
+    const seamless = getSeamlessEngine();
+    const stream = getStreamEngine();
+    seamless.setLosslessAudio(effectiveLosslessAudio);
+    stream.setLosslessAudio(effectiveLosslessAudio);
+    const s = stateRef.current;
+    const entry = s.queue[s.currentIndex];
+    const track = entry ? tracksRef.current[entry.trackId] : undefined;
+    const kind = entry && track ? playbackEngineKind(track, cloudRef.current) : null;
+    if (!entry || !track || !kind) return;
+    const activeEngine = kind === 'local' ? seamless : stream;
+    const livePositionMs =
+      activeEngine.activeUid === entry.uid ? activeEngine.getPositionMs() : s.positionMs;
+    dispatch({ type: 'SET_POSITION', positionMs: Math.max(0, Math.round(livePositionMs)) });
+    activeEngine.stop();
+    skipNextSyncRef.current = true;
+    failStreakRef.current = 0;
+    setEngineRevision((value) => value + 1);
+  }, [effectiveLosslessAudio, getSeamlessEngine, getStreamEngine]);
+
   // Synchronise the active engine with queue/playback state (one engine per track kind).
   useEffect(() => {
+    if (skipNextSyncRef.current) {
+      skipNextSyncRef.current = false;
+      return;
+    }
     const seamless = getSeamlessEngine();
     const stream = getStreamEngine();
     const s = stateRef.current;

@@ -1,4 +1,11 @@
 import type { EqualizerPreset, QueueEntry, Track } from '../../../shared/types';
+import {
+  FLAC_STREAMINFO_HEADER_BYTES,
+  isValidSampleRate,
+  parseFlacStreamInfo,
+  resolvePlaybackSampleRate
+} from '../../../shared/seamless-audio';
+import type { FlacStreamInfo } from '../../../shared/seamless-audio';
 import { createAudioChain } from './audio-chain';
 import type { AudioChain } from './audio-chain';
 import type { SeamlessEngineCallbacks } from './seamless-engine';
@@ -18,7 +25,18 @@ export interface StreamingEngineCallbacks extends SeamlessEngineCallbacks {
 
 export interface StreamingEngineOptions {
   createAudio?: () => HTMLAudioElement;
-  createContext?: () => AudioContext;
+  /** Creates an AudioContext for the requested sample rate, or no args for the system default. */
+  createContext?: (sampleRate?: number | null) => AudioContext;
+  /** Fetch implementation used for FLAC header range sniffing (injectable for tests). */
+  fetchAudio?: typeof fetch;
+  /**
+   * When true (player sets this from the "Lossless audio quality" setting), FLAC streams use a
+   * context at their native sample rate. Defaults to false so callers that don't configure it
+   * keep the original default-rate behavior.
+   */
+  losslessAudio?: boolean;
+  /** Upper bound for a FLAC header sniff request before falling back (default 2500 ms). */
+  sniffTimeoutMs?: number;
 }
 
 interface HandleListener {
@@ -39,6 +57,8 @@ interface AudioHandle {
 }
 
 const DEFAULT_VOLUME = 0.8;
+const RANGE_SNIFF_BYTES = 64;
+const SNIFF_TIMEOUT_MS = 2_500;
 
 function clampSpeed(value: number): number {
   if (!Number.isFinite(value)) return 1;
@@ -57,6 +77,73 @@ function nextPlanKey(entry: QueueEntry): string {
   return `${entry.uid}|${entry.trackId}`;
 }
 
+function rateCacheKey(track: Track): string {
+  return `${track.id}|${track.updatedAt ?? 0}|${track.cloud?.updatedAt ?? 0}`;
+}
+
+function looksLikeFlac(track: Track): boolean {
+  if (track.format && /flac/i.test(track.format)) return true;
+  if (track.path && /\.flac(?:$|[?#])/i.test(track.path)) return true;
+  return Boolean(track.cloud?.contentType && /flac/i.test(track.cloud.contentType));
+}
+
+/** Formats that are definitely not FLAC, so an unknown-rate track of this type needs no sniff. */
+function isKnownNonFlac(track: Track): boolean {
+  const hints = [track.format, track.path, track.cloud?.contentType ?? ''];
+  for (const hint of hints) {
+    if (!hint) continue;
+    const lower = hint.toLowerCase();
+    if (/flac/.test(lower)) return false;
+    if (/(mp3|mpeg|m4a|mp4|aac|ogg|oga|opus|wav|webm|matroska)/.test(lower)) return true;
+  }
+  return false;
+}
+
+async function readResponsePrefix(response: Response, maxBytes: number): Promise<Uint8Array> {
+  const body = response.body as (ReadableStream<Uint8Array> & { getReader?: () => ReadableStreamDefaultReader<Uint8Array> }) | null;
+  if (body && typeof body.getReader === 'function') {
+    const reader = body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    try {
+      while (total < maxBytes) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value || value.byteLength === 0) continue;
+        const remaining = maxBytes - total;
+        const chunk = value.byteLength > remaining ? value.subarray(0, remaining) : value;
+        chunks.push(chunk);
+        total += chunk.byteLength;
+        if (chunk.byteLength < value.byteLength) break;
+      }
+    } finally {
+      try {
+        await reader.cancel();
+      } catch {
+        // ignore
+      }
+    }
+    const out = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      out.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return out;
+  }
+  const buffer = await response.arrayBuffer();
+  return new Uint8Array(buffer, 0, Math.min(buffer.byteLength, maxBytes));
+}
+
+async function cancelSniffBody(response: Response): Promise<void> {
+  try {
+    const body = response.body as (ReadableStream<Uint8Array> & { cancel?: () => Promise<void> }) | null;
+    if (body && typeof body.cancel === 'function') await body.cancel();
+  } catch {
+    // Best-effort cleanup of an ignored range response.
+  }
+}
+
 function errorMessage(error: unknown, fallback: string): string {
   if (error instanceof Error && error.message) return error.message;
   if (typeof error === 'object' && error !== null && 'message' in error) {
@@ -70,19 +157,21 @@ function defaultCreateAudio(): HTMLAudioElement {
   return new Audio();
 }
 
-function defaultCreateContext(): AudioContext {
+function defaultCreateContext(sampleRate?: number | null): AudioContext {
   const AudioCtor =
     typeof window !== 'undefined'
       ? window.AudioContext ??
         (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
       : undefined;
   if (!AudioCtor) throw new Error('Web Audio is unavailable on this system.');
-  return new AudioCtor();
+  if (sampleRate === null || sampleRate === undefined) return new AudioCtor();
+  return new AudioCtor({ sampleRate, latencyHint: 'playback' });
 }
 
 export class StreamingAudioEngine {
   private ctx: AudioContext | null = null;
   private chain: AudioChain | null = null;
+  private ctxRateKey: number | null = null;
   private handles: AudioHandle[] = [];
   private activeHandle: AudioHandle | null = null;
   private nextHandle: AudioHandle | null = null;
@@ -96,8 +185,21 @@ export class StreamingAudioEngine {
   private playRequested = false;
   private buffering = false;
   private disposed = false;
+  private losslessAudio = false;
+  private rateCache = new Map<string, number | null>();
+  private rateSniffs = new Map<string, Promise<number | null>>();
+  private pendingStart: {
+    entry: QueueEntry;
+    track: Track;
+    positionMs: number;
+    token: number;
+    abort: AbortController;
+  } | null = null;
+  private startToken = 0;
+  private readonly sniffTimeoutMs: number;
   private readonly audioFactory: () => HTMLAudioElement;
-  private readonly contextFactory: () => AudioContext;
+  private readonly contextFactory: (sampleRate?: number | null) => AudioContext;
+  private readonly fetchAudio: typeof fetch;
 
   constructor(
     private readonly callbacks: StreamingEngineCallbacks,
@@ -105,14 +207,37 @@ export class StreamingAudioEngine {
   ) {
     this.audioFactory = options.createAudio ?? defaultCreateAudio;
     this.contextFactory = options.createContext ?? defaultCreateContext;
+    this.fetchAudio =
+      options.fetchAudio ??
+      ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
+    this.losslessAudio = options.losslessAudio ?? false;
+    this.sniffTimeoutMs = options.sniffTimeoutMs ?? SNIFF_TIMEOUT_MS;
   }
 
   get activeUid(): string | null {
-    return this.activeHandle?.entry?.uid ?? null;
+    return this.activeHandle?.entry?.uid ?? this.pendingStart?.entry.uid ?? null;
   }
 
   get isPlaying(): boolean {
-    return this.playRequested && this.ctx?.state === 'running';
+    return this.playRequested && !this.pendingStart && this.ctx?.state === 'running';
+  }
+
+  /** Best available live position for a clean pipeline restart (e.g. lossless toggle). */
+  getPositionMs(): number {
+    if (this.pendingStart) return Math.max(0, Math.round(this.pendingStart.positionMs));
+    const handle = this.activeHandle;
+    if (!handle) return 0;
+    if (handle.audio.readyState >= 1) {
+      return Math.max(0, Math.round(handle.audio.currentTime * 1000));
+    }
+    return Math.max(0, Math.round(handle.pendingSeekMs ?? 0));
+  }
+
+  /** Enables native-rate FLAC streaming for subsequent starts; restart active playback to apply. */
+  setLosslessAudio(lossless: boolean): void {
+    if (this.losslessAudio === lossless) return;
+    this.losslessAudio = lossless;
+    this.clearNext();
   }
 
   setVolume(volume: number, muted: boolean): void {
@@ -152,20 +277,60 @@ export class StreamingAudioEngine {
 
   start(entry: QueueEntry, track: Track, positionMs: number): void {
     if (this.disposed) return;
-    const preloaded = this.takeMatchingPreload(entry, track);
-    if (!preloaded) this.clearNext();
+    this.clearPendingStart();
+    const safePositionMs = Math.max(0, Number.isFinite(positionMs) ? positionMs : 0);
+    const immediateRate = this.cachedOrStaticRate(track);
+    if (immediateRate === undefined) {
+      this.beginPendingStart(entry, track, safePositionMs);
+      return;
+    }
+    this.startResolved(entry, track, safePositionMs, immediateRate);
+  }
+
+  private beginPendingStart(entry: QueueEntry, track: Track, positionMs: number): void {
     this.clearActive();
+    this.clearNext();
+    this.suspendContextQuietly();
     this.playRequested = true;
-    const ctx = this.ensureContext();
+    this.setBuffering(false);
+    const token = ++this.startToken;
+    const abort = new AbortController();
+    this.pendingStart = { entry, track, positionMs, token, abort };
+    void this.sniffTrackRate(track, abort.signal).then((rate) => {
+      if (this.disposed || !this.pendingStart || this.pendingStart.token !== token) return;
+      const pending = this.pendingStart;
+      this.pendingStart = null;
+      if (!this.playRequested) return;
+      this.startResolved(pending.entry, pending.track, pending.positionMs, rate, true);
+    });
+  }
+
+  private startResolved(
+    entry: QueueEntry,
+    track: Track,
+    positionMs: number,
+    rate: number | null,
+    preserveNextPreload = false
+  ): void {
+    this.playRequested = true;
+    const ctx = this.ensureContext(rate);
     if (!ctx) {
+      this.clearNext();
+      this.clearActive();
       this.playRequested = false;
-      if (preloaded) this.resetHandle(preloaded);
+      this.setBuffering(false);
       this.callbacks.onPlaybackError(entry, track, 'Web Audio is unavailable on this system.');
       return;
     }
+    // A pending async start must not discard a preload the player scheduled while the sniff was
+    // in flight (including repeat-one); synchronous starts still consume a matching preload.
+    const preloaded = preserveNextPreload ? null : this.takeMatchingPreload(entry, track);
+    if (!preloaded && !preserveNextPreload) this.clearNext();
+    this.clearActive();
     const handle = preloaded ?? this.acquireHandle();
     if (!handle) {
       this.playRequested = false;
+      this.setBuffering(false);
       this.callbacks.onPlaybackError(entry, track, 'Audio playback could not be initialized.');
       return;
     }
@@ -173,12 +338,13 @@ export class StreamingAudioEngine {
     if (!this.ensureHandleSource(handle)) {
       this.playRequested = false;
       this.resetHandle(handle);
+      this.setBuffering(false);
       this.callbacks.onPlaybackError(entry, track, 'Audio playback could not be initialized.');
       return;
     }
     handle.entry = entry;
     handle.track = track;
-    handle.pendingSeekMs = Math.max(0, Number.isFinite(positionMs) ? positionMs : 0);
+    handle.pendingSeekMs = positionMs;
     handle.errorReported = false;
     this.activeHandle = handle;
     this.setBuffering(false);
@@ -204,9 +370,79 @@ export class StreamingAudioEngine {
     this.playHandle(handle);
   }
 
+  private clearPendingStart(): void {
+    const pending = this.pendingStart;
+    this.pendingStart = null;
+    this.startToken += 1;
+    if (pending && !pending.abort.signal.aborted) pending.abort.abort();
+  }
+
+  private cachedOrStaticRate(track: Track): number | null | undefined {
+    if (!this.losslessAudio) return null;
+    const key = rateCacheKey(track);
+    if (this.rateCache.has(key)) return this.rateCache.get(key) ?? null;
+    if (looksLikeFlac(track)) return undefined;
+    if (!isValidSampleRate(track.sampleRate) && !isKnownNonFlac(track)) return undefined;
+    return isValidSampleRate(track.sampleRate) ? track.sampleRate : null;
+  }
+
+  private sniffTrackRate(track: Track, signal?: AbortSignal): Promise<number | null> {
+    const key = rateCacheKey(track);
+    if (this.rateCache.has(key)) return Promise.resolve(this.rateCache.get(key) ?? null);
+    const inFlight = this.rateSniffs.get(key);
+    if (inFlight) return inFlight;
+    const promise = this.fetchFlacStreamInfo(track, signal).then(
+      (info) => {
+        const rate = resolvePlaybackSampleRate(info, track.sampleRate);
+        this.rateCache.set(key, rate);
+        this.rateSniffs.delete(key);
+        return rate;
+      },
+      () => {
+        // Transport errors/timeouts are not cached so a later start can retry the sniff.
+        this.rateSniffs.delete(key);
+        return resolvePlaybackSampleRate(null, track.sampleRate);
+      }
+    );
+    this.rateSniffs.set(key, promise);
+    return promise;
+  }
+
+  private async fetchFlacStreamInfo(track: Track, signal?: AbortSignal): Promise<FlacStreamInfo | null> {
+    const controller = new AbortController();
+    const onExternalAbort = (): void => controller.abort();
+    if (signal) {
+      if (signal.aborted) controller.abort();
+      else signal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+    const timer = setTimeout(() => controller.abort(), this.sniffTimeoutMs);
+    try {
+      const response = await this.fetchAudio(streamUrl(track.id), {
+        headers: { Range: `bytes=0-${RANGE_SNIFF_BYTES - 1}` },
+        signal: controller.signal
+      });
+      if (!response.ok) {
+        await cancelSniffBody(response);
+        throw new Error(`FLAC header sniff failed (${response.status}).`);
+      }
+      const bytes = await readResponsePrefix(response, RANGE_SNIFF_BYTES);
+      if (bytes.byteLength < FLAC_STREAMINFO_HEADER_BYTES) {
+        throw new Error('FLAC header sniff returned too few bytes.');
+      }
+      return parseFlacStreamInfo(bytes);
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onExternalAbort);
+    }
+  }
+
   resume(): void {
     if (this.disposed) return;
-    const ctx = this.ensureContext();
+    if (this.pendingStart) {
+      this.playRequested = true;
+      return;
+    }
+    const ctx = this.ensureContext(this.ctxRateKey);
     if (!ctx) return;
     this.playRequested = true;
     this.resumeContextQuietly();
@@ -242,6 +478,7 @@ export class StreamingAudioEngine {
 
   stop(): void {
     if (this.disposed) return;
+    this.clearPendingStart();
     this.playRequested = false;
     this.clearActive();
     this.clearNext();
@@ -251,9 +488,15 @@ export class StreamingAudioEngine {
 
   seek(positionMs: number): void {
     if (this.disposed) return;
+    const target = Math.max(0, Number.isFinite(positionMs) ? positionMs : 0);
+    if (this.pendingStart) {
+      this.pendingStart.positionMs = target;
+      const duration = Math.max(0, Math.round(this.pendingStart.track.durationMs || 0));
+      this.callbacks.onPosition(Math.round(duration > 0 ? Math.min(target, duration) : target), duration);
+      return;
+    }
     const handle = this.activeHandle;
     if (!handle) return;
-    const target = Math.max(0, Number.isFinite(positionMs) ? positionMs : 0);
     const durationMs = this.durationMs(handle);
     const clamped = durationMs > 0 ? Math.min(target, durationMs) : target;
     if (handle.audio.readyState >= 1) {
@@ -278,6 +521,14 @@ export class StreamingAudioEngine {
     const key = nextPlanKey(entry);
     if (this.nextHandle && this.nextKey === key) return;
     this.clearNext();
+    if (this.losslessAudio) {
+      const desired = this.cachedOrStaticRate(track);
+      if (desired !== undefined) {
+        if (this.ctx && desired !== this.ctxRateKey) return;
+      } else {
+        void this.sniffTrackRate(track);
+      }
+    }
     // Preloading deliberately does not create or resume an AudioContext: the element
     // buffers in the background and its MediaElementSource is attached only on start/promotion.
     const handle = this.acquireHandle();
@@ -302,6 +553,7 @@ export class StreamingAudioEngine {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.clearPendingStart();
     this.playRequested = false;
     this.buffering = false;
     this.activeHandle = null;
@@ -330,6 +582,7 @@ export class StreamingAudioEngine {
     }
     const ctx = this.ctx;
     this.ctx = null;
+    this.ctxRateKey = null;
     if (ctx) {
       try {
         const result = ctx.close();
@@ -342,15 +595,31 @@ export class StreamingAudioEngine {
     }
   }
 
-  private ensureContext(): AudioContext | null {
-    if (this.ctx) return this.ctx;
+  private ensureContext(rate: number | null = null): AudioContext | null {
+    const requested = this.losslessAudio ? rate : null;
+    if (this.ctx && this.ctxRateKey === requested) return this.ctx;
+    if (this.ctx) this.resetContextForRateChange();
     let ctx: AudioContext;
+    let actualKey: number | null = requested;
     try {
-      ctx = this.contextFactory();
+      ctx = requested === null ? this.contextFactory() : this.contextFactory(requested);
     } catch {
-      this.ctx = null;
-      this.chain = null;
-      return null;
+      if (requested !== null) {
+        try {
+          ctx = this.contextFactory();
+          actualKey = null;
+        } catch {
+          this.ctx = null;
+          this.chain = null;
+          this.ctxRateKey = null;
+          return null;
+        }
+      } else {
+        this.ctx = null;
+        this.chain = null;
+        this.ctxRateKey = null;
+        return null;
+      }
     }
     let chain: AudioChain;
     try {
@@ -366,14 +635,73 @@ export class StreamingAudioEngine {
       }
       this.ctx = null;
       this.chain = null;
+      this.ctxRateKey = null;
       return null;
     }
     this.ctx = ctx;
     this.chain = chain;
+    this.ctxRateKey = actualKey;
     chain.setVolume(this.volume, this.muted);
     chain.setAudioChain(this.equalizerPreset, this.normalizeVolume);
     if (!this.playRequested) this.suspendContextQuietly();
     return ctx;
+  }
+
+  private resetContextForRateChange(): void {
+    this.resetAllHandles(/* preserveNextPreload= */ true);
+    const chain = this.chain;
+    this.chain = null;
+    if (chain) {
+      try {
+        chain.dispose();
+      } catch {
+        // ignore
+      }
+    }
+    const ctx = this.ctx;
+    this.ctx = null;
+    this.ctxRateKey = null;
+    if (ctx) {
+      try {
+        const result = ctx.close();
+        if (result && typeof (result as Promise<void>).catch === 'function') {
+          void (result as Promise<void>).catch(() => undefined);
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  private resetAllHandles(preserveNextPreload = false): void {
+    // A preloaded next element whose MediaElementSource was never attached is independent of the
+    // old AudioContext and can be reused after the rate change without reloading its media.
+    const preservedNext =
+      preserveNextPreload && this.nextHandle?.source === null ? this.nextHandle : null;
+    const preservedKey = preservedNext ? this.nextKey : null;
+    if (preservedNext) {
+      this.nextHandle = null;
+      this.nextKey = null;
+    }
+    this.clearActive();
+    this.clearNext();
+    for (const handle of this.handles) {
+      if (handle === preservedNext) continue;
+      this.resetHandle(handle);
+      if (handle.source) {
+        try {
+          handle.source.disconnect();
+        } catch {
+          // ignore
+        }
+        handle.source = null;
+      }
+    }
+    this.handles = preservedNext ? [preservedNext] : [];
+    if (preservedNext) {
+      this.nextHandle = preservedNext;
+      this.nextKey = preservedKey;
+    }
   }
 
   private acquireHandle(): AudioHandle | null {
@@ -551,7 +879,13 @@ export class StreamingAudioEngine {
     if (!fromEntry) return;
     const next = this.nextHandle;
     this.setBuffering(false);
-    if (next?.entry && next.track && !this.stopAtTrackEnd && this.ensureHandleSource(next)) {
+    if (
+      next?.entry &&
+      next.track &&
+      !this.stopAtTrackEnd &&
+      this.canPromotePreloaded(next.track) &&
+      this.ensureHandleSource(next)
+    ) {
       const nextEntry = next.entry;
       this.nextHandle = null;
       this.nextKey = null;
@@ -582,6 +916,13 @@ export class StreamingAudioEngine {
     this.playRequested = false;
     this.suspendContextQuietly();
     this.callbacks.onEnded();
+  }
+
+  private canPromotePreloaded(track: Track): boolean {
+    if (!this.losslessAudio) return true;
+    const desired = this.cachedOrStaticRate(track);
+    if (desired === undefined) return false;
+    return desired === this.ctxRateKey;
   }
 
   private onAudioError(handle: AudioHandle): void {
@@ -695,9 +1036,14 @@ export class StreamingAudioEngine {
 
   private playbackErrorMessage(track: Track, error: unknown): string {
     const raw = errorMessage(error, '');
-    const detail = /decode|encoding|unsupported|audible|empty|not supported|no supported source/i.test(raw)
-      ? 'The file may be missing, damaged or in a format this system can’t play.'
-      : 'This track could not be streamed from the cloud archive. Check your connection and try again.';
+    const codecLike = /decode|encoding|unsupported|audible|empty|not supported|no supported source/i.test(raw);
+    const detail = track.path
+      ? codecLike
+        ? 'The file may be missing, damaged or in a format this system can’t play.'
+        : 'The file may have moved or become unavailable.'
+      : codecLike
+        ? 'The file may be missing, damaged or in a format this system can’t play.'
+        : 'This track could not be streamed from the cloud archive. Check your connection and try again.';
     return `Couldn’t play “${track.title}”. ${detail}`;
   }
 }
