@@ -24,6 +24,11 @@ const EXACT_MESSAGES: Record<string, TranslationKey> = {
   'A cloud sync is already running.': 'backend.cloud.syncRunning',
   'Cloud archive is not enabled. Connect an archive in Settings → Music sources.': 'backend.cloud.notEnabled',
   'Connect your cloud archive first.': 'backend.cloud.notEnabled',
+  'You’ve reached today’s streaming limit. It resets at midnight.': 'account.error.daily_stream_limit',
+  'You’ve reached today’s download limit. It resets at midnight.': 'account.error.daily_download_limit',
+  'You’ve reached today’s request limit. It resets at midnight.': 'account.error.daily_request_limit',
+  'Your download allowance is used up.': 'account.error.download_quota',
+  'This feature needs a Premium subscription.': 'account.error.plan_required',
   // Shared entity errors
   'That track is no longer in your library.': 'backend.cloud.trackMissing',
   'That album was not found in your library.': 'backend.cloud.albumMissing',

@@ -1586,6 +1586,7 @@ export const en = {
   'account.error.bad_request': 'The Cloud server could not accept that request.',
   'account.error.forbidden': 'The Cloud server refused that request.',
   'account.error.plan_required': 'This feature needs a Premium subscription.',
+  'account.error.download_quota': 'Your download allowance is used up.',
   'account.error.daily_stream_limit': 'You’ve reached today’s streaming limit. It resets at midnight.',
   'account.error.daily_download_limit': 'You’ve reached today’s download limit. It resets at midnight.',
   'account.error.daily_request_limit': 'You’ve reached today’s request limit. It resets at midnight.',

@@ -1590,6 +1590,7 @@ export const fa: Record<TranslationKey, string> = {
   'account.error.bad_request': 'سرور Cloud نتوانست آن درخواست را بپذیرد.',
   'account.error.forbidden': 'سرور Cloud آن درخواست را رد کرد.',
   'account.error.plan_required': 'این قابلیت به اشتراک پریمیوم نیاز دارد.',
+  'account.error.download_quota': 'سهمیهٔ دانلود شما تمام شده است.',
   'account.error.daily_stream_limit': 'به محدودیت پخش امروز رسیده‌اید. نیمه‌شب بازنشانی می‌شود.',
   'account.error.daily_download_limit': 'به محدودیت دانلود امروز رسیده‌اید. نیمه‌شب بازنشانی می‌شود.',
   'account.error.daily_request_limit': 'به محدودیت درخواست امروز رسیده‌اید. نیمه‌شب بازنشانی می‌شود.',
