@@ -11,7 +11,9 @@ export function cleanErrorMessage(error: unknown, fallback = 'Something went wro
   else if (error && typeof error === 'object' && 'message' in error && typeof (error as { message: unknown }).message === 'string') {
     message = (error as { message: string }).message;
   }
-  message = message.replace(/^Error invoking remote method '[^']+':\s*/, '').replace(/^(Error|ValidationError|UpdateError):\s*/, '');
+  message = message
+    .replace(/^Error invoking remote method '[^']+':\s*/, '')
+    .replace(/^(?:[A-Za-z][A-Za-z0-9]*Error|ValidationError):\s*/, '');
   return message.trim() || fallback;
 }
 
