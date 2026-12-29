@@ -6,6 +6,7 @@ import {
   estimatePcmBytes,
   estimateTrackPcmBytes,
   findSeamlessTrimRange,
+  findSeamlessTrimRangeForChannels,
   isValidSampleRate,
   mixToStereo,
   parseFlacStreamInfo,
@@ -26,10 +27,12 @@ import type { StreamingEngineCallbacks } from './streaming-engine';
  *
  * In lossless mode (default) each track is decoded in an AudioContext whose sample rate matches
  * the source (FLAC STREAMINFO first, then track metadata, else the system default context). Mono
- * and stereo layouts are left untouched, edge silence is not trimmed, and >2-channel sources are
- * only folded to stereo when the output cannot expose all channels. Same-rate consecutive tracks
- * share one context and are scheduled sample-continuously; a rate change swaps contexts at the
- * boundary (a brief, expected reconfiguration).
+ * and stereo layouts are left untouched, >2-channel sources are only folded to stereo when the
+ * output cannot expose all channels, and edge-only near-silence is trimmed at the buffer's native
+ * rate (zero leading pre-roll, internal pauses preserved) so medleys join without dead air. No
+ * resampling or channel-layout changes are applied. Same-rate consecutive tracks share one
+ * context and are scheduled sample-continuously; a rate change swaps contexts at the boundary (a
+ * brief, expected reconfiguration).
  *
  * In normalized mode ([SEAMLESS_TARGET_SAMPLE_RATE], stereo, edge-trimmed) every track is decoded
  * into the same 48 kHz context and scheduled gaplessly, preserving the legacy medley behavior.
@@ -69,7 +72,7 @@ const MAX_SNIFF_RESPONSE_BYTES = 4096;
 
 interface DecodedTrack {
   buffer: AudioBuffer;
-  /** Start offset into the decoded buffer (leading-edge trim in normalized mode; 0 in lossless). */
+  /** Start offset into the decoded buffer (leading-edge trim; 0 when no silence was trimmed). */
   offsetSec: number;
   /** End of the trimmed buffer in buffer time (exclusive). */
   endSec: number;
@@ -705,11 +708,26 @@ export class SeamlessAudioEngine {
       buffer = this.downmixToStereo(ctx, decoded);
     }
     const durationSec = buffer.duration;
+    const channels: Float32Array[] = [];
+    for (let channel = 0; channel < buffer.numberOfChannels; channel += 1) {
+      channels.push(buffer.getChannelData(channel));
+    }
+    const trim = findSeamlessTrimRangeForChannels(channels, buffer.sampleRate);
+    if (trim.keptFrames <= 0) {
+      // Do not slice an entirely silent lossless track down to zero frames.
+      return {
+        buffer,
+        offsetSec: 0,
+        endSec: durationSec,
+        keptDurationSec: durationSec,
+        sourceDurationSec: decoded.duration
+      };
+    }
     return {
       buffer,
-      offsetSec: 0,
-      endSec: durationSec,
-      keptDurationSec: durationSec,
+      offsetSec: trim.startFrame / buffer.sampleRate,
+      endSec: trim.endFrame / buffer.sampleRate,
+      keptDurationSec: trim.keptFrames / buffer.sampleRate,
       sourceDurationSec: decoded.duration
     };
   }
@@ -719,13 +737,15 @@ export class SeamlessAudioEngine {
    * so decoding/prefetching a surround track cannot change the layout of the active stereo track.
    * Normalized/legacy playback always returns to a stereo destination and a stereo-safe chain.
    */
+  private outputChannelTarget(buffer: AudioBuffer): number {
+    return this.losslessAudio && buffer.numberOfChannels > SEAMLESS_TARGET_CHANNELS
+      ? buffer.numberOfChannels
+      : SEAMLESS_TARGET_CHANNELS;
+  }
+
   private applyOutputChannelLayout(ctx: AudioContext, buffer: AudioBuffer): void {
     const channels = buffer.numberOfChannels;
-    const target =
-      this.losslessAudio && channels > SEAMLESS_TARGET_CHANNELS
-        ? channels
-        : SEAMLESS_TARGET_CHANNELS;
-    trySetDestinationChannels(ctx, target);
+    trySetDestinationChannels(ctx, this.outputChannelTarget(buffer));
     this.chain?.setSourceChannels(channels);
   }
 
@@ -777,7 +797,9 @@ export class SeamlessAudioEngine {
     if (!this.canPrefetchOnCurrentContext(plan.track)) return;
     if (!this.canAffordPrefetch(plan.track)) return;
     const remainingMs = (active.scheduled.endWhen - ctx.currentTime) * 1000;
-    if (remainingMs > NEXT_DECODE_LEAD_MS) return;
+    // Cloud tracks must be fetched in full before decoding; start their prefetch right away so a
+    // slow network cannot delay the boundary (local files stay in the 30 s lead window).
+    if (plan.track.path && remainingMs > NEXT_DECODE_LEAD_MS) return;
 
     plan.decodeStarted = true;
     const abort = new AbortController();
@@ -806,8 +828,16 @@ export class SeamlessAudioEngine {
   private async decodeNextOnContext(ctx: AudioContext, track: Track, signal: AbortSignal): Promise<DecodedTrack> {
     const bytes = await this.fetchTrackBytes(track, signal);
     const flacInfo = parseFlacStreamInfo(new Uint8Array(bytes));
-    if (this.losslessAudio && flacInfo && flacInfo.sampleRate !== ctx.sampleRate) {
-      throw new ContextMismatchError();
+    if (this.losslessAudio) {
+      if (flacInfo) {
+        if (flacInfo.sampleRate !== ctx.sampleRate) throw new ContextMismatchError();
+      } else if (!isValidSampleRate(track.sampleRate)) {
+        // Preserve the existing default-context behavior for unknown-rate non-FLAC audio, but
+        // never silently resample it on an explicit-rate context.
+        if (!this.ctxUsesDefaultRate) throw new ContextMismatchError();
+      } else if (track.sampleRate !== ctx.sampleRate) {
+        throw new ContextMismatchError();
+      }
     }
     if (!this.canAffordDecodedPrefetch(track, flacInfo)) {
       throw new PrefetchBudgetError();
@@ -862,9 +892,10 @@ export class SeamlessAudioEngine {
     const ctx = this.ctx;
     if (!ctx) return false;
     if (!isValidSampleRate(track.sampleRate)) {
-      // Unknown metadata can still be prefetched on a default-rate context; decodeNextOnContext
-      // rejects the prefetch if a FLAC header reveals a genuinely different sample rate.
-      return this.ctxUsesDefaultRate;
+      // Missing metadata is common for local files. Let decodeNextOnContext inspect the actual
+      // FLAC STREAMINFO (or reject non-FLAC unknown-rate audio) instead of skipping prefetch,
+      // which would leave a gap at every medley boundary.
+      return true;
     }
     return track.sampleRate === ctx.sampleRate;
   }
@@ -966,10 +997,11 @@ export class SeamlessAudioEngine {
     if (
       this.losslessAudio &&
       active.decoded &&
-      plan.decoded.buffer.numberOfChannels !== active.decoded.buffer.numberOfChannels
+      this.outputChannelTarget(plan.decoded.buffer) !== this.outputChannelTarget(active.decoded.buffer)
     ) {
-      // Different channel layouts share one Web Audio destination; let the boundary go through
-      // onEnded -> start so the destination layout is applied when the next track begins.
+      // Mono and stereo share the standard stereo destination and can be scheduled back-to-back;
+      // only a genuinely different multichannel layout must stop at the boundary so the
+      // destination layout is applied when the next track begins.
       return;
     }
     const when = active.scheduled.endWhen;
@@ -990,17 +1022,21 @@ export class SeamlessAudioEngine {
     if (plan && !plan.cancelled && plan.scheduled && plan.decoded) {
       this.nextPlan = null;
       const nextScheduled = plan.scheduled;
+      const nextDecoded = plan.decoded;
       active.scheduled = null;
       const promoted: ActiveState = {
         entry: plan.entry,
         track: plan.track,
         token: active.token,
-        decoded: plan.decoded,
+        decoded: nextDecoded,
         scheduled: nextScheduled,
         pendingPositionMs: nextScheduled.timelineStartMs,
         abort: null
       };
       this.active = promoted;
+      // Keep chain source-channel state in sync when a mono/stereo sibling was pre-scheduled.
+      const ctx = this.ctx;
+      if (ctx) this.applyOutputChannelLayout(ctx, nextDecoded.buffer);
       this.callbacks.onDuration(Math.round(nextScheduled.durationMs));
       this.callbacks.onStarted(promoted.entry);
       this.startTicker();

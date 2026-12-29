@@ -5,6 +5,7 @@ import {
   audioFormatSignature,
   estimatePcmBytes,
   estimateTrackPcmBytes,
+  findSeamlessTrimRangeForChannels,
   isValidSampleRate,
   parseFlacStreamInfo,
   queueUsesUniformFormat,

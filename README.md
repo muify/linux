@@ -28,13 +28,17 @@ Built with Electron, React, TypeScript and Vite. Version **1.2.1**.
   screens, Downloads, Liked Songs, generated mixes and Settings (Music sources, Playback &
   downloads, Music library, Software updates, About).
 - **Playback** — Lossless audio quality is on by default: same-format queues decode FLAC/PCM at
-  their native sample rate with channels and bit depth preserved, and same-rate consecutive
-  tracks are scheduled sample-continuously on one Web Audio timeline. Mixed-format or
-  mixed-rate queues automatically switch to the Android-matched normalized medley pipeline
-  (48 kHz 16-bit stereo, edge-only silence trimming) so they stay seamless; turning the setting
-  off uses that normalized pipeline for every queue. Long decoded tracks are protected by a
-  projected-PCM memory budget that
-  skips next-track prefetch and falls back to streaming through the same Web Audio chain.
+  their native sample rate with channels and bit depth preserved, trim only edge near-silence at
+  the native format (zero leading pre-roll, internal pauses untouched), and schedule same-rate
+  consecutive tracks sample-continuously on one Web Audio timeline so medleys join without dead
+  air. Mixed-format or mixed-rate queues automatically switch to the Android-matched normalized
+  medley pipeline (48 kHz 16-bit stereo, edge-only silence trimming); turning the setting off
+  uses that normalized pipeline for every queue. When a queue mixes downloaded tracks with
+  cloud-streamed tracks, the streamed tracks are fetched/decoded into the same Web Audio timeline
+  so cloud → downloaded boundaries are sample-continuous rather than cut by an engine switch;
+  cloud-only queues keep progressive HTMLAudio streaming. Long decoded tracks are protected by a
+  projected-PCM memory budget that skips next-track prefetch and falls back to streaming through
+  the same Web Audio chain.
   Audio is served through the `muify://` protocol with HTTP Range support and CORS headers for
   Web Audio. Includes playback speed (0.5–2×), equalizer presets, optional volume normalisation,
   sleep timer (including end-of-track), play/pause, next/previous, seek, shuffle, repeat
@@ -423,14 +427,19 @@ update check or install.
 - **Playback**: `src/renderer/src/state/player.tsx` owns the queue/UI state while
   `seamless-engine.ts` runs local playback: in lossless mode each track is decoded in an
   AudioContext matching its native rate (FLAC STREAMINFO first, then metadata, else system
-  default), channels are preserved, edge silence is untouched, and same-rate tracks are
-  scheduled on one shared AudioContext bus through the volume/EQ/optional-normalisation chain.
-  Over-budget tracks stream through an `HTMLAudioElement` routed into that chain instead of
-  materializing a huge `AudioBuffer`, and next-track prefetch respects the combined PCM budget.
-  Same-format queues stay in this native lossless path; mixed-format or mixed-rate queues (or
-  turning lossless audio off) automatically use the normalized 48 kHz stereo, edge-trimmed
-  seamless medley pipeline. `streaming-engine.ts` handles cloud tracks progressively, using
-  sniffed native sample-rate contexts for FLAC in uniform-format lossless queues. Pause suspends the AudioContext, seek and
+  default), channels are preserved, only edge near-silence is trimmed at the native rate (zero
+  leading pre-roll; internal pauses kept), and same-rate tracks including mono/stereo siblings
+  are scheduled on one shared AudioContext bus through the volume/EQ/optional-normalisation
+  chain. Over-budget tracks stream through an `HTMLAudioElement` routed into that chain instead
+  of materializing a huge `AudioBuffer`, and next-track prefetch respects the combined PCM
+  budget. Same-format queues stay in this native lossless path; mixed-format or mixed-rate
+  queues (or turning lossless audio off) automatically use the normalized 48 kHz stereo,
+  edge-trimmed seamless medley pipeline. A queue containing both downloaded and cloud-streamed
+  tracks routes every track through this decoded timeline (cloud tracks are fetched through
+  `muify://audio` and prefetched immediately), so downloaded ↔ cloud medley boundaries stay
+  sample-continuous; cloud-only queues and over-budget tracks use `streaming-engine.ts`, which
+  streams progressively and sniffs native sample-rate contexts for FLAC in uniform-format
+  lossless queues. Pause suspends the AudioContext, seek and
   queue changes reschedule cleanly, and repeat one/all remain seamless; toggling the quality
   setting restarts the current track at its position in the new mode. Queue entries carry stable
   `uid`s so duplicates are allowed. Shuffle keeps the current track first and randomizes what's

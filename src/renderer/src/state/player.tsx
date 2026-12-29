@@ -7,9 +7,10 @@ import { useLibrary } from './library';
 import { useToast } from './toast';
 import {
   createInitialPlayerState,
+  effectivePlaybackEngineKind,
   planNextPreload,
   planPlaybackTrack,
-  playbackEngineKind,
+  queueNeedsUnifiedSeamlessEngine,
   reducePlayer,
   shouldStopInactiveEngine
 } from './player-logic';
@@ -123,6 +124,15 @@ export function PlayerProvider({ initial, children }: { initial: PersistedPlayba
   );
   const effectiveLosslessAudioRef = useRef(effectiveLosslessAudio);
   effectiveLosslessAudioRef.current = effectiveLosslessAudio;
+  // A queue with both downloaded and cloud-streamed tracks runs entirely on the decoded
+  // Web Audio engine so cloud → downloaded and downloaded → cloud medley boundaries stay on
+  // one sample-continuous timeline instead of switching engines at the boundary.
+  const unifiedSeamlessQueue = useMemo(
+    () => queueNeedsUnifiedSeamlessEngine(state.queue, tracksById, cloud),
+    [state.queue, tracksById, cloud]
+  );
+  const unifiedSeamlessRef = useRef(unifiedSeamlessQueue);
+  unifiedSeamlessRef.current = unifiedSeamlessQueue;
 
   const seamlessEngineRef = useRef<SeamlessAudioEngine | null>(null);
   const streamEngineRef = useRef<StreamingAudioEngine | null>(null);
@@ -215,7 +225,7 @@ export function PlayerProvider({ initial, children }: { initial: PersistedPlayba
       if (index < 0) return;
       failStreakRef.current = 0;
       const toTrack = tracksRef.current[to.trackId];
-      const kind = playbackEngineKind(toTrack, cloudRef.current);
+      const kind = effectivePlaybackEngineKind(toTrack, cloudRef.current, unifiedSeamlessRef.current);
       const stream = getStreamEngine();
       const seamless = getSeamlessEngine();
       dispatch({ type: 'JUMP', index, play: true });
@@ -228,7 +238,8 @@ export function PlayerProvider({ initial, children }: { initial: PersistedPlayba
         currentKind: kind,
         nextEntry,
         nextTrack,
-        cloud: cloudRef.current
+        cloud: cloudRef.current,
+        unifiedSeamless: unifiedSeamlessRef.current
       });
       applyNextPreload(preload, stream, seamless);
     },
@@ -303,7 +314,9 @@ export function PlayerProvider({ initial, children }: { initial: PersistedPlayba
     const s = stateRef.current;
     const entry = s.queue[s.currentIndex];
     const track = entry ? tracksRef.current[entry.trackId] : undefined;
-    const kind = entry && track ? playbackEngineKind(track, cloudRef.current) : null;
+    const kind = entry && track
+        ? effectivePlaybackEngineKind(track, cloudRef.current, unifiedSeamlessRef.current)
+        : null;
     if (!entry || !track || !kind) return;
     const activeEngine = kind === 'local' ? seamless : stream;
     const livePositionMs =
@@ -327,7 +340,7 @@ export function PlayerProvider({ initial, children }: { initial: PersistedPlayba
     const s = stateRef.current;
     const entry = s.queue[s.currentIndex] ?? null;
     const track = entry ? tracksRef.current[entry.trackId] : undefined;
-    const plan = planPlaybackTrack(track, cloudRef.current, s.isPlaying);
+    const plan = planPlaybackTrack(track, cloudRef.current, s.isPlaying, unifiedSeamlessRef.current);
     const kind = plan.engineKind;
     if (!entry || !track || !kind) {
       seamless.stop();
@@ -359,7 +372,8 @@ export function PlayerProvider({ initial, children }: { initial: PersistedPlayba
       currentKind: kind,
       nextEntry,
       nextTrack,
-      cloud: cloudRef.current
+      cloud: cloudRef.current,
+      unifiedSeamless: unifiedSeamlessRef.current
     });
     applyNextPreload(preload, stream, seamless);
   }, [
@@ -370,8 +384,8 @@ export function PlayerProvider({ initial, children }: { initial: PersistedPlayba
     state.isPlaying,
     engineRevision,
     tracksById,
-    cloud.enabled,
-    cloud.hasToken,
+    cloud,
+    unifiedSeamlessQueue,
     getSeamlessEngine,
     getStreamEngine
   ]);
@@ -467,7 +481,9 @@ export function PlayerProvider({ initial, children }: { initial: PersistedPlayba
     const entry = s.queue[s.currentIndex];
     if (!entry) return;
     const track = tracksRef.current[entry.trackId];
-    const engine = engineForKind(playbackEngineKind(track, cloudRef.current));
+    const engine = engineForKind(
+      effectivePlaybackEngineKind(track, cloudRef.current, unifiedSeamlessRef.current)
+    );
     if (engine) {
       if (s.isPlaying) {
         engine.seek(0);
@@ -539,7 +555,9 @@ export function PlayerProvider({ initial, children }: { initial: PersistedPlayba
       const max = s.durationMs > 0 ? s.durationMs : Math.max(0, positionMs);
       const target = Math.max(0, Math.min(max, Math.round(positionMs)));
       const track = tracksRef.current[entry.trackId];
-      const engine = engineForKind(playbackEngineKind(track, cloudRef.current));
+      const engine = engineForKind(
+      effectivePlaybackEngineKind(track, cloudRef.current, unifiedSeamlessRef.current)
+    );
       if (engine && engine.activeUid === entry.uid) {
         if (s.isPlaying) engine.seek(target);
         else engine.stop();

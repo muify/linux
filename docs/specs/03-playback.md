@@ -49,30 +49,40 @@
 - **PLAY-11** Gapless playback is on by default and has no crossfade, fade-in/out or overlap
   option. **Lossless audio quality** (Settings → Playback & downloads, default on) decodes
   each track at its native sample rate, preserving channels and bit depth when the queue shares
-  one format and sample rate; consecutive tracks transition sample-continuously. A
-  mixed-format or mixed-rate queue automatically uses the normalized seamless medley pipeline
-  below so every transition stays sample-continuous. Turning Lossless audio quality off uses
-  that normalized pipeline for every queue.
+  one format and sample rate; consecutive tracks trim edge near-silence at the native format and
+  transition sample-continuously so medleys join without dead air. A mixed-format or mixed-rate
+  queue automatically uses the normalized seamless medley pipeline below so every transition
+  stays sample-continuous. A queue that mixes downloaded tracks with cloud-streamed tracks runs
+  all tracks through the same decoded Web Audio timeline (cloud tracks are fetched/decoded and
+  prefetched immediately) so cloud → downloaded and downloaded → cloud boundaries are not cut by
+  an engine switch; cloud-only queues keep progressive media-element streaming. Turning Lossless
+  audio quality off uses the normalized pipeline for every queue.
 - **PLAY-12** In normalized mode (Lossless audio quality off or mixed-format queue), fold mono to both channels
   and fold 3–16 channel layouts down to stereo with the Android matrix (front L/R at 1.0,
   center and surrounds at −3 dB 0.70710677, LFE at 0.5, extra channels split 0.5/0.5),
   clamping to full scale. Source decoder gapless metadata (LAME/Xing/Opus) trims encoder
   delay/padding first. In lossless mode, mono and stereo stay untouched; >2-channel sources
-  are folded to stereo only when the destination cannot expose all channels, and no
-  edge-silence trimming is applied.
-- **PLAY-13** Trim only edge near-silence at each track boundary in normalized mode
-  (threshold −45 dBFS / 184 in signed 16-bit): remove leading near-silence completely with
-  **no** pre-roll (0 ms); shorten trailing near-silence only when the run is at least
-  120 ms, keeping a 35 ms tail; preserve every internal silence unchanged. All-silent
-  streams report no playable frames.
+  are folded to stereo only when the destination cannot expose all channels.
+- **PLAY-13** Trim only edge near-silence at each track boundary in both modes
+  (threshold −45 dBFS / 184 in signed 16-bit, checked across every channel): remove leading
+  near-silence completely with **no** pre-roll (0 ms); shorten trailing near-silence only when
+  the run is at least 120 ms, keeping a 35 ms tail; preserve every internal silence unchanged.
+  In lossless mode trimming is applied to the native decoded buffer so sample rate, channel
+  layout and bit depth are never changed; an entirely silent lossless stream keeps its full
+  duration. In normalized mode all-silent streams report no playable frames.
 - **PLAY-14** Schedule consecutive same-format tracks on one shared output timeline: decode/
   preload the next queue entry ahead of time and start its audio source at the exact context
-  time the current source ends, with no pause/prepare/flush or gain fade between items. A
-  different sample rate or channel layout starts a fresh context/timeline at the boundary.
+  time the current source ends, with no pause/prepare/flush or gain fade between items. Mono
+  and stereo sibling tracks share the stereo destination and are scheduled back-to-back; a
+  different sample rate or multichannel layout starts a fresh context/timeline at the boundary.
   The next item stays pre-scheduled until its boundary; seek, queue edits, pause/resume and
   speed changes cancel and reschedule without breaking position/state. Repeat-one and
-  repeat-all transitions remain seamless within the same format. If the next entry is
-  unplayable, report the error and skip it with a bounded loop guard.
+  repeat-all transitions remain seamless within the same format. Cloud-streamed tracks in a
+  mixed downloaded/cloud queue are fetched in full and prefetched immediately when they are the
+  next item, so a streamed track → downloaded track boundary uses the same pre-scheduled
+  timeline; a cloud-only queue or an over-budget track may use progressive media-element
+  streaming instead. If the next entry is unplayable, report the error and skip it with a
+  bounded loop guard.
 - **PLAY-15** Gapless scheduling MUST NOT break seeking, accurate position display, queue
   skip/previous, sleep-timer end-of-track pause, or track-end history recording. Position
   resets for the newly active track at the boundary. One audio-engine abstraction owns

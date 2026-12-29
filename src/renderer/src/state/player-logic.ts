@@ -53,6 +53,41 @@ export function playbackEngineKind(
   return null;
 }
 
+/**
+ * True when the queue contains both downloaded/local tracks and playable cloud-streamed
+ * tracks. Those queues run entirely on the decoded Web Audio engine so local↔cloud medley
+ * boundaries share one timeline instead of stopping/restarting between two engines.
+ */
+export function queueNeedsUnifiedSeamlessEngine(
+  queue: readonly QueueEntry[],
+  tracksById: Record<string, Track>,
+  cloud: PlaybackCloudAvailability
+): boolean {
+  let hasLocal = false;
+  let hasStream = false;
+  for (const entry of queue) {
+    const kind = playbackEngineKind(tracksById[entry.trackId], cloud);
+    if (kind === 'local') hasLocal = true;
+    else if (kind === 'stream') hasStream = true;
+    if (hasLocal && hasStream) return true;
+  }
+  return false;
+}
+
+/**
+ * Effective engine for one track under the unified-queue policy. In a mixed local/cloud queue
+ * playable cloud-streamed tracks are decoded through the seamless engine as if local so that
+ * medley boundaries (including cloud → downloaded) are scheduled sample-continuously.
+ */
+export function effectivePlaybackEngineKind(
+  track: Track | null | undefined,
+  cloud: PlaybackCloudAvailability,
+  unifiedSeamless: boolean
+): PlaybackEngineKind | null {
+  const kind = playbackEngineKind(track, cloud);
+  return kind === 'stream' && unifiedSeamless ? 'local' : kind;
+}
+
 export interface PlaybackTrackPlan {
   engineKind: PlaybackEngineKind | null;
   /** True when playback is requested for a track neither engine can play. */
@@ -78,10 +113,11 @@ export function unplayablePlaybackMessage(track: Track, cloud: PlaybackCloudAvai
 export function planPlaybackTrack(
   track: Track | null | undefined,
   cloud: PlaybackCloudAvailability,
-  isPlaying: boolean
+  isPlaying: boolean,
+  unifiedSeamless = false
 ): PlaybackTrackPlan {
   if (!track) return { engineKind: null, reportUnplayable: false, message: null };
-  const engineKind = playbackEngineKind(track, cloud);
+  const engineKind = effectivePlaybackEngineKind(track, cloud, unifiedSeamless);
   if (engineKind) return { engineKind, reportUnplayable: false, message: null };
   if (!isPlaying) return { engineKind: null, reportUnplayable: false, message: null };
   return {
@@ -209,6 +245,8 @@ export interface NextPreloadInput {
   nextEntry: QueueEntry | null | undefined;
   nextTrack: Track | null | undefined;
   cloud: PlaybackCloudAvailability;
+  /** When true, local and cloud-streamed tracks both preload on the seamless engine timeline. */
+  unifiedSeamless?: boolean;
 }
 
 /**
@@ -217,20 +255,25 @@ export interface NextPreloadInput {
  *   current engine (local→stream included), so cross-engine turns start buffered.
  * - Local next tracks are only handed to the seamless engine when it is already the
  *   active engine; cross-engine transitions advance through onEnded → JUMP.
+ * - In a mixed local/cloud queue (`unifiedSeamless`), both local and cloud-streamed next tracks
+ *   are handed to the seamless engine so the boundary is sample-continuous instead of switching
+ *   engines.
  * - Nothing is preloaded while paused/stopped (no network or audio work while idle).
  */
 export function planNextPreload(input: NextPreloadInput): NextPreloadSelection {
   const none: NextPreloadSelection = { streamNext: null, seamlessNext: null };
   if (!input.isPlaying || input.currentKind === null) return none;
   if (!input.nextEntry || !input.nextTrack) return none;
-  const nextKind = playbackEngineKind(input.nextTrack, input.cloud);
+  const unified = Boolean(input.unifiedSeamless);
+  const currentKind = unified && input.currentKind === 'stream' ? 'local' : input.currentKind;
+  const nextKind = effectivePlaybackEngineKind(input.nextTrack, input.cloud, unified);
   if (nextKind === 'stream') {
     return {
       streamNext: { entry: input.nextEntry, track: input.nextTrack },
       seamlessNext: null
     };
   }
-  if (nextKind === 'local' && input.currentKind === 'local') {
+  if (nextKind === 'local' && currentKind === 'local') {
     return {
       streamNext: null,
       seamlessNext: { entry: input.nextEntry, track: input.nextTrack }

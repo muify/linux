@@ -381,25 +381,32 @@ function msToFrames(ms: number, sampleRate: number): number {
 }
 
 /**
- * Trim only near-silent leading/trailing edges of a normalized stereo buffer.
- * Leading frames below the threshold are dropped with no pre-roll; internal pauses
- * are untouched; trailing silence at or above the minimum is shortened to the tail.
+ * Trim only near-silent leading/trailing edges of an arbitrary channel layout, preserving the
+ * native sample rate, bit depth and channel layout (used by both normalized and lossless modes).
+ * A frame is audible when any channel exceeds the threshold. Leading frames below the threshold
+ * are dropped with no pre-roll; internal pauses are untouched; trailing silence at or above the
+ * minimum is shortened to the tail.
  */
-export function findSeamlessTrimRange(
-  left: Float32Array,
-  right: Float32Array,
+export function findSeamlessTrimRangeForChannels(
+  channels: readonly Float32Array[],
   sampleRate: number,
   options: SeamlessTrimOptions = {}
 ): SeamlessTrimRange {
-  const frames = Math.min(left.length, right.length);
+  const frames = channels.reduce((min, channel) => Math.min(min, channel.length), channels.length > 0 ? Infinity : 0);
   const thresholdLevel = Math.max(0, Math.min(32767, Math.round(options.thresholdLevel ?? SEAMLESS_THRESHOLD_LEVEL)));
   const keepLeadingFrames = msToFrames(Math.max(0, options.keepLeadingMs ?? SEAMLESS_KEEP_LEADING_MS), sampleRate);
   const keepTrailingFrames = msToFrames(Math.max(0, options.keepTrailingMs ?? SEAMLESS_KEEP_TRAILING_MS), sampleRate);
   const minTrailingFrames = msToFrames(Math.max(0, options.minTrailingTrimMs ?? SEAMLESS_MIN_TRAILING_TRIM_MS), sampleRate);
+  const frameAudible = (frame: number): boolean => {
+    for (let channel = 0; channel < channels.length; channel += 1) {
+      if (isAudible(channels[channel]![frame]!, 0, thresholdLevel)) return true;
+    }
+    return false;
+  };
 
   let firstAudible = -1;
   for (let frame = 0; frame < frames; frame += 1) {
-    if (isAudible(left[frame], right[frame], thresholdLevel)) {
+    if (frameAudible(frame)) {
       firstAudible = frame;
       break;
     }
@@ -416,7 +423,7 @@ export function findSeamlessTrimRange(
   }
   let lastAudible = firstAudible;
   for (let frame = frames - 1; frame >= firstAudible; frame -= 1) {
-    if (isAudible(left[frame], right[frame], thresholdLevel)) {
+    if (frameAudible(frame)) {
       lastAudible = frame;
       break;
     }
@@ -435,4 +442,14 @@ export function findSeamlessTrimRange(
     skippedTrailingFrames: frames - endFrame,
     started: true
   };
+}
+
+/** Stereo convenience wrapper around [findSeamlessTrimRangeForChannels]. */
+export function findSeamlessTrimRange(
+  left: Float32Array,
+  right: Float32Array,
+  sampleRate: number,
+  options: SeamlessTrimOptions = {}
+): SeamlessTrimRange {
+  return findSeamlessTrimRangeForChannels([left, right], sampleRate, options);
 }

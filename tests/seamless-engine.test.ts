@@ -9,6 +9,7 @@ interface DecodeSpec {
   channels: number;
   durationSec: number;
   leadingSilentSec?: number;
+  trailingSilentSec?: number;
   amplitude?: number;
 }
 
@@ -49,6 +50,35 @@ function localFlac(id: string, title: string, overrides: Partial<Track> = {}): T
     format: 'FLAC',
     sampleRate: 44_100,
     durationMs: 2_000,
+    ...overrides
+  });
+}
+
+function cloudFlac(id: string, title: string, overrides: Partial<Track> = {}): Track {
+  return makeTrack({
+    id,
+    title,
+    path: '',
+    format: 'FLAC',
+    sampleRate: 44_100,
+    durationMs: 2_000,
+    source: 'cloud',
+    cloud: {
+      trackId: `tr-${id}`,
+      artistId: null,
+      albumId: null,
+      streamPath: `/v1/tracks/tr-${id}/audio`,
+      audioAvailable: true,
+      audioStatus: 'available',
+      sha256: null,
+      sizeBytes: 0,
+      downloadedAt: null,
+      contentType: 'audio/flac',
+      provider: null,
+      license: null,
+      sourceUrl: null,
+      updatedAt: 1
+    },
     ...overrides
   });
 }
@@ -96,12 +126,13 @@ function flush(): Promise<void> {
 function buildBuffer(ctx: FakeAudioContext, spec: DecodeSpec): ReturnType<FakeAudioContext['createBuffer']> {
   const length = Math.max(1, Math.round(spec.durationSec * ctx.sampleRate));
   const buffer = ctx.createBuffer(spec.channels, length, ctx.sampleRate);
-  const silent = Math.min(length, Math.max(0, Math.round((spec.leadingSilentSec ?? 0) * ctx.sampleRate)));
+  const leading = Math.min(length, Math.max(0, Math.round((spec.leadingSilentSec ?? 0) * ctx.sampleRate)));
+  const trailing = Math.min(length - leading, Math.max(0, Math.round((spec.trailingSilentSec ?? 0) * ctx.sampleRate)));
   const amplitude = spec.amplitude ?? 0.1;
   for (let channel = 0; channel < spec.channels; channel += 1) {
     const data = buffer.getChannelData(channel);
     const weight = channel === 0 ? 1 : 0.75;
-    for (let i = silent; i < length; i += 1) {
+    for (let i = leading; i < length - trailing; i += 1) {
       data[i] = (i % 2 === 0 ? amplitude : -amplitude) * weight;
     }
   }
@@ -199,7 +230,7 @@ function makeHarness(options: HarnessOptions = {}) {
 }
 
 describe('SeamlessAudioEngine lossless mode', () => {
-  it('keeps FLAC at its native rate and skips trim and downmix', async () => {
+  it('keeps FLAC at its native rate and channels while trimming edge silence', async () => {
     const h = makeHarness();
     const track = localFlac('t-flac-441', 'Song', { durationMs: 2_000 });
     h.register(track, {
@@ -219,11 +250,193 @@ describe('SeamlessAudioEngine lossless mode', () => {
     const node = ctx.bufferSources[0]!;
     expect(node.buffer!.sampleRate).toBe(44_100);
     expect(node.buffer!.numberOfChannels).toBe(2);
-    expect(node.startCalls[0]!.offset).toBe(0);
-    expect(node.startCalls[0]!.duration).toBeCloseTo(2, 6);
+    expect(node.startCalls[0]!.offset).toBeCloseTo(0.25, 6);
+    expect(node.startCalls[0]!.duration).toBeCloseTo(1.75, 6);
     expect(h.calls.started).toEqual([entry]);
     expect(h.calls.durations.at(-1)).toBe(2_000);
     expect(h.calls.positions.length).toBeGreaterThan(0);
+    expect(h.calls.errors).toEqual([]);
+    h.engine.dispose();
+  });
+
+  it('keeps the promoted next track intact when the next-next track is scheduled at the boundary', async () => {
+    const h = makeHarness();
+    const a = localFlac('t-chain-a', 'Chain A', { durationMs: 2_000 });
+    const b = localFlac('t-chain-b', 'Chain B', { durationMs: 2_000 });
+    const c = localFlac('t-chain-c', 'Chain C', { durationMs: 2_000 });
+    for (const track of [a, b, c]) {
+      h.register(track, {
+        flac: { sampleRate: 44_100, channels: 2, bitsPerSample: 16 },
+        spec: { channels: 2, durationSec: 2 }
+      });
+    }
+    const ea = entryFor('ua-chain', a.id);
+    const eb = entryFor('ub-chain', b.id);
+    const ec = entryFor('uc-chain', c.id);
+
+    h.engine.start(ea, a, 0);
+    await flush();
+    h.engine.setNext(eb, b);
+    await flush();
+    const ctx = h.contexts[0]!;
+    expect(ctx.bufferSources).toHaveLength(2);
+
+    ctx.bufferSources[0]!.emitEnded();
+    expect(h.calls.boundaries).toEqual([[ea, eb]]);
+    const second = ctx.bufferSources[1]!;
+    // Mimic player.tsx scheduling the following track from onBoundary.
+    h.engine.setNext(ec, c);
+    await flush();
+
+    const third = ctx.bufferSources[2]!;
+    expect(ctx.bufferSources).toHaveLength(3);
+    expect(second.stopCalls).toBe(0);
+    const secondEnd = second.startCalls[0]!.when + second.startCalls[0]!.duration!;
+    expect(second.startCalls[0]!.duration).toBeCloseTo(2, 6);
+    expect(third.startCalls[0]!.when).toBeCloseTo(secondEnd, 6);
+
+    second.emitEnded();
+    expect(h.calls.boundaries).toEqual([[ea, eb], [eb, ec]]);
+    expect(third.stopCalls).toBe(0);
+    expect(h.engine.activeUid).toBe('uc-chain');
+    expect(h.calls.errors).toEqual([]);
+    h.engine.dispose();
+  });
+
+  it('prefetches same-rate lossless FLAC even when the next track has no metadata rate', async () => {
+    const h = makeHarness();
+    const a = localFlac('t-norate-a', 'No-rate A', { durationMs: 2_000 });
+    const b = localFlac('t-norate-b', 'No-rate B', { sampleRate: null, durationMs: 1_500 });
+    h.register(a, {
+      flac: { sampleRate: 44_100, channels: 2, bitsPerSample: 16 },
+      spec: { channels: 2, durationSec: 2 }
+    });
+    h.register(b, {
+      flac: { sampleRate: 44_100, channels: 2, bitsPerSample: 16 },
+      spec: { channels: 2, durationSec: 1.5 }
+    });
+    const ea = entryFor('ua-norate', a.id);
+    const eb = entryFor('ub-norate', b.id);
+
+    h.engine.start(ea, a, 0);
+    await flush();
+    h.engine.setNext(eb, b);
+    await flush();
+
+    expect(h.contextRequests).toEqual([44_100]);
+    const ctx = h.contexts[0]!;
+    expect(ctx.bufferSources).toHaveLength(2);
+    const first = ctx.bufferSources[0]!;
+    const second = ctx.bufferSources[1]!;
+    const firstEnd = first.startCalls[0]!.when + first.startCalls[0]!.duration!;
+    expect(second.startCalls[0]!.when).toBeCloseTo(firstEnd, 6);
+    expect(second.startCalls[0]!.offset).toBe(0);
+    expect(h.calls.errors).toEqual([]);
+    h.engine.dispose();
+  });
+
+  it('prefetches a cloud next track immediately even when the local current track is long', async () => {
+    const h = makeHarness();
+    const local = localFlac('t-long-local', 'Long local', { sampleRate: 8_000, durationMs: 60_000 });
+    const cloud = cloudFlac('t-next-cloud', 'Next cloud', { sampleRate: 8_000, durationMs: 2_000 });
+    h.register(local, {
+      flac: { sampleRate: 8_000, channels: 2, bitsPerSample: 16 },
+      spec: { channels: 2, durationSec: 60 }
+    });
+    h.register(cloud, {
+      flac: { sampleRate: 8_000, channels: 2, bitsPerSample: 16 },
+      spec: { channels: 2, durationSec: 2 }
+    });
+    const eLocal = entryFor('u-long-local', local.id);
+    const eCloud = entryFor('u-next-cloud', cloud.id);
+
+    h.engine.start(eLocal, local, 0);
+    await flush();
+    h.engine.setNext(eCloud, cloud);
+    await flush();
+
+    const ctx = h.contexts[0]!;
+    expect(ctx.decodeCalls).toHaveLength(2);
+    expect(ctx.bufferSources).toHaveLength(2);
+    const first = ctx.bufferSources[0]!;
+    const second = ctx.bufferSources[1]!;
+    const firstEnd = first.startCalls[0]!.when + first.startCalls[0]!.duration!;
+    expect(second.startCalls[0]!.when).toBeCloseTo(firstEnd, 6);
+    expect(h.calls.errors).toEqual([]);
+    h.engine.dispose();
+  });
+
+  it('schedules a cloud-streamed FLAC into a downloaded FLAC sample-continuously', async () => {
+    const h = makeHarness();
+    const cloud = cloudFlac('t-cloud-a', 'Cloud A', { durationMs: 2_000 });
+    const downloaded = localFlac('t-local-b', 'Downloaded B', { durationMs: 1_500 });
+    h.register(cloud, {
+      flac: { sampleRate: 44_100, channels: 2, bitsPerSample: 24 },
+      spec: { channels: 2, durationSec: 2, leadingSilentSec: 0.1, trailingSilentSec: 0.3 }
+    });
+    h.register(downloaded, {
+      flac: { sampleRate: 44_100, channels: 2, bitsPerSample: 16 },
+      spec: { channels: 2, durationSec: 1.5, leadingSilentSec: 0.2 }
+    });
+    const eCloud = entryFor('u-cloud-a', cloud.id);
+    const eLocal = entryFor('u-local-b', downloaded.id);
+
+    h.engine.start(eCloud, cloud, 0);
+    await flush();
+    h.engine.setNext(eLocal, downloaded);
+    await flush();
+
+    expect(h.contextRequests).toEqual([44_100]);
+    const ctx = h.contexts[0]!;
+    expect(ctx.bufferSources).toHaveLength(2);
+    const first = ctx.bufferSources[0]!;
+    const second = ctx.bufferSources[1]!;
+    expect(first.buffer!.sampleRate).toBe(44_100);
+    expect(second.buffer!.sampleRate).toBe(44_100);
+    const firstEnd = first.startCalls[0]!.when + first.startCalls[0]!.duration!;
+    expect(second.startCalls[0]!.when).toBeCloseTo(firstEnd, 6);
+    expect(second.startCalls[0]!.offset).toBeCloseTo(0.2, 6);
+    expect(h.calls.ended).toBe(0);
+    expect(h.calls.errors).toEqual([]);
+
+    first.emitEnded();
+    expect(h.calls.ended).toBe(0);
+    expect(h.calls.boundaries).toEqual([[eCloud, eLocal]]);
+    expect(h.engine.activeUid).toBe('u-local-b');
+    h.engine.dispose();
+  });
+
+  it('keeps a lossless medley sample-continuous after trimming edge silence at native rate', async () => {
+    const h = makeHarness();
+    const a = localFlac('t-medley-a', 'Medley A', { durationMs: 2_000 });
+    const b = localFlac('t-medley-b', 'Medley B', { durationMs: 1_500 });
+    h.register(a, {
+      flac: { sampleRate: 44_100, channels: 2, bitsPerSample: 16 },
+      spec: { channels: 2, durationSec: 2, leadingSilentSec: 0.25, trailingSilentSec: 0.5 }
+    });
+    h.register(b, {
+      flac: { sampleRate: 44_100, channels: 2, bitsPerSample: 16 },
+      spec: { channels: 2, durationSec: 1.5, leadingSilentSec: 0.2 }
+    });
+    const ea = entryFor('ua-medley', a.id);
+    const eb = entryFor('ub-medley', b.id);
+
+    h.engine.start(ea, a, 0);
+    await flush();
+    h.engine.setNext(eb, b);
+    await flush();
+
+    expect(h.contextRequests).toEqual([44_100]);
+    const ctx = h.contexts[0]!;
+    expect(ctx.bufferSources).toHaveLength(2);
+    const first = ctx.bufferSources[0]!;
+    const second = ctx.bufferSources[1]!;
+    expect(first.startCalls[0]!.offset).toBeCloseTo(0.25, 6);
+    expect(first.startCalls[0]!.duration).toBeCloseTo(1.285, 4);
+    expect(second.startCalls[0]!.offset).toBeCloseTo(0.2, 6);
+    expect(second.startCalls[0]!.duration).toBeCloseTo(1.3, 6);
+    const firstEnd = first.startCalls[0]!.when + first.startCalls[0]!.duration!;
+    expect(second.startCalls[0]!.when).toBeCloseTo(firstEnd, 6);
     expect(h.calls.errors).toEqual([]);
     h.engine.dispose();
   });
@@ -362,7 +575,7 @@ describe('SeamlessAudioEngine normalized (legacy) mode', () => {
 
     h.engine.start(entry, track, 0);
     await flush();
-    expect(h.contexts[0]!.bufferSources[0]!.startCalls[0]!.offset).toBe(0);
+    expect(h.contexts[0]!.bufferSources[0]!.startCalls[0]!.offset).toBeCloseTo(0.25, 6);
 
     h.engine.stop();
     h.engine.setLosslessAudio(false);
@@ -420,6 +633,39 @@ describe('SeamlessAudioEngine gapless and rate boundaries', () => {
     expect(h.calls.boundaries).toEqual([[ea, eb]]);
     expect(h.calls.started).toEqual([ea, eb]);
     expect(h.engine.activeUid).toBe('ub');
+    h.engine.dispose();
+  });
+
+  it('schedules mono and stereo lossless tracks sample-continuously on the stereo destination', async () => {
+    const h = makeHarness({ maxOutputChannels: 2 });
+    const stereo = localFlac('t-st-mon', 'Stereo', { durationMs: 2_000 });
+    const mono = localFlac('t-mon-st', 'Mono', { durationMs: 2_000 });
+    h.register(stereo, {
+      flac: { sampleRate: 44_100, channels: 2, bitsPerSample: 16 },
+      spec: { channels: 2, durationSec: 2 }
+    });
+    h.register(mono, {
+      flac: { sampleRate: 44_100, channels: 1, bitsPerSample: 16 },
+      spec: { channels: 1, durationSec: 2 }
+    });
+    const es = entryFor('u-st-mon', stereo.id);
+    const em = entryFor('u-mon-st', mono.id);
+
+    h.engine.start(es, stereo, 0);
+    await flush();
+    h.engine.setNext(em, mono);
+    await flush();
+
+    const ctx = h.contexts[0]!;
+    expect(ctx.bufferSources).toHaveLength(2);
+    const first = ctx.bufferSources[0]!;
+    const second = ctx.bufferSources[1]!;
+    expect(first.buffer!.numberOfChannels).toBe(2);
+    expect(second.buffer!.numberOfChannels).toBe(1);
+    const firstEnd = first.startCalls[0]!.when + first.startCalls[0]!.duration!;
+    expect(second.startCalls[0]!.when).toBeCloseTo(firstEnd, 6);
+    expect(ctx.destination.channelCount).toBe(2);
+    expect(h.calls.errors).toEqual([]);
     h.engine.dispose();
   });
 

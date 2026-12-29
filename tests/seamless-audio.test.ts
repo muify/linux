@@ -6,6 +6,7 @@ import {
   SEAMLESS_TARGET_SAMPLE_RATE,
   SEAMLESS_THRESHOLD_LEVEL,
   findSeamlessTrimRange,
+  findSeamlessTrimRangeForChannels,
   mixToStereo,
   stereoDownmixCoefficients
 } from '../src/shared/seamless-audio';
@@ -183,5 +184,22 @@ describe('edge silence trimming', () => {
     const trim = findSeamlessTrimRange(left, right, sampleRate);
     expect(trim.keptFrames).toBe(audibleFrames + Math.floor((35 * sampleRate) / 1000));
     expect(trim.skippedTrailingFrames).toBe(trailingFrames - Math.floor((35 * sampleRate) / 1000));
+  });
+});
+
+
+describe('multi-channel edge trimming', () => {
+  it('keeps frames audible on any channel so surround-only content is never trimmed', () => {
+    const frames = 500;
+    const channels = Array.from({ length: 6 }, () => new Float32Array(frames));
+    const source = new Float32Array(frames);
+    for (let i = 100; i < 300; i += 1) source[i] = 0.5;
+    channels[4] = source;
+    const trim = findSeamlessTrimRangeForChannels(channels, 1000);
+    expect(trim).toMatchObject({ startFrame: 100, endFrame: 335, keptFrames: 235, started: true });
+  });
+
+  it('returns an empty range for no channels', () => {
+    expect(findSeamlessTrimRangeForChannels([], 48_000)).toMatchObject({ keptFrames: 0, started: false });
   });
 });

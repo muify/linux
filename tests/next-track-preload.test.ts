@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { computeNext, createQueue, withShuffle } from '../src/shared/queue';
 import type { CloudTrackLink, QueueSnapshot, QueueEntry, Track } from '../src/shared/types';
-import { planNextPreload, shouldStopInactiveEngine } from '../src/renderer/src/state/player-logic';
+import {
+  effectivePlaybackEngineKind,
+  planNextPreload,
+  planPlaybackTrack,
+  queueNeedsUnifiedSeamlessEngine,
+  shouldStopInactiveEngine
+} from '../src/renderer/src/state/player-logic';
 import type { PlaybackEngineKind } from '../src/renderer/src/state/player-logic';
 import { makeTrack } from './helpers';
 
@@ -175,6 +181,147 @@ describe('planNextPreload', () => {
       streamNext: { entry: repeatAll.queue[0], track: stream },
       seamlessNext: null
     });
+  });
+});
+
+describe('unified local/cloud lossless medleys', () => {
+  it('detects queues that mix downloaded and playable cloud-streamed tracks', () => {
+    const local = localTrack('t-local-mix');
+    const stream = streamTrack('t-stream-mix');
+    const unavailable = streamTrack('t-unavailable-mix', 'Unavailable', {
+      cloud: cloudLink({ audioAvailable: false })
+    });
+    const tracks = { [local.id]: local, [stream.id]: stream, [unavailable.id]: unavailable };
+
+    expect(queueNeedsUnifiedSeamlessEngine(createQueue([local.id, stream.id], 0).queue, tracks, cloudOn)).toBe(true);
+    expect(queueNeedsUnifiedSeamlessEngine(createQueue([local.id], 0).queue, tracks, cloudOn)).toBe(false);
+    expect(queueNeedsUnifiedSeamlessEngine(createQueue([stream.id], 0).queue, tracks, cloudOn)).toBe(false);
+    expect(queueNeedsUnifiedSeamlessEngine(createQueue([local.id, stream.id], 0).queue, tracks, cloudOff)).toBe(false);
+    expect(queueNeedsUnifiedSeamlessEngine(createQueue([local.id, unavailable.id], 0).queue, tracks, cloudOn)).toBe(false);
+  });
+
+  it('routes playable cloud tracks through the decoded seamless engine in a mixed queue', () => {
+    const local = localTrack('t-local-route');
+    const stream = streamTrack('t-stream-route');
+    const unavailable = streamTrack('t-unavailable-route', 'Unavailable', {
+      cloud: cloudLink({ audioAvailable: false })
+    });
+
+    expect(effectivePlaybackEngineKind(local, cloudOn, true)).toBe('local');
+    expect(effectivePlaybackEngineKind(stream, cloudOn, true)).toBe('local');
+    expect(effectivePlaybackEngineKind(stream, cloudOn, false)).toBe('stream');
+    expect(effectivePlaybackEngineKind(unavailable, cloudOn, true)).toBeNull();
+    expect(effectivePlaybackEngineKind(stream, cloudOff, true)).toBeNull();
+
+    expect(planPlaybackTrack(stream, cloudOn, true, true)).toEqual({
+      engineKind: 'local',
+      reportUnplayable: false,
+      message: null
+    });
+    expect(planPlaybackTrack(stream, cloudOff, true, true).engineKind).toBeNull();
+    expect(planPlaybackTrack(stream, cloudOff, false, true).reportUnplayable).toBe(false);
+  });
+
+  it('preloads local and cloud next tracks on one seamless timeline in a mixed queue', () => {
+    const localA = localTrack('t-local-a');
+    const localB = localTrack('t-local-b');
+    const streamA = streamTrack('t-stream-a');
+    const streamB = streamTrack('t-stream-b');
+    const localToStream = createQueue([localA.id, streamA.id], 0);
+    const streamToLocal = createQueue([streamA.id, localB.id], 0);
+    const streamToStream = createQueue([streamA.id, streamB.id], 0);
+    const localToLocal = createQueue([localA.id, localB.id], 0);
+
+    const tracks = {
+      [localA.id]: localA,
+      [localB.id]: localB,
+      [streamA.id]: streamA,
+      [streamB.id]: streamB
+    };
+
+    expect(planNextPreload({
+      isPlaying: true,
+      currentKind: 'local',
+      nextEntry: localToStream.queue[1],
+      nextTrack: streamA,
+      cloud: cloudOn,
+      unifiedSeamless: true
+    })).toEqual({
+      streamNext: null,
+      seamlessNext: { entry: localToStream.queue[1], track: streamA }
+    });
+
+    // Cloud → downloaded: the next downloaded track is scheduled on the same seamless timeline.
+    expect(planNextPreload({
+      isPlaying: true,
+      currentKind: 'local',
+      nextEntry: streamToLocal.queue[1],
+      nextTrack: localB,
+      cloud: cloudOn,
+      unifiedSeamless: true
+    })).toEqual({
+      streamNext: null,
+      seamlessNext: { entry: streamToLocal.queue[1], track: localB }
+    });
+
+    expect(planNextPreload({
+      isPlaying: true,
+      currentKind: 'stream',
+      nextEntry: streamToLocal.queue[1],
+      nextTrack: localB,
+      cloud: cloudOn,
+      unifiedSeamless: true
+    })).toEqual({
+      streamNext: null,
+      seamlessNext: { entry: streamToLocal.queue[1], track: localB }
+    });
+
+    expect(planNextPreload({
+      isPlaying: true,
+      currentKind: 'local',
+      nextEntry: streamToStream.queue[1],
+      nextTrack: streamB,
+      cloud: cloudOn,
+      unifiedSeamless: true
+    })).toEqual({
+      streamNext: null,
+      seamlessNext: { entry: streamToStream.queue[1], track: streamB }
+    });
+
+    expect(planNextPreload({
+      isPlaying: true,
+      currentKind: 'local',
+      nextEntry: localToLocal.queue[1],
+      nextTrack: localB,
+      cloud: cloudOn,
+      unifiedSeamless: true
+    })).toEqual({
+      streamNext: null,
+      seamlessNext: { entry: localToLocal.queue[1], track: localB }
+    });
+  });
+
+  it('still clears unified preloads while paused or when cloud streaming is unavailable', () => {
+    const local = localTrack('t-local-paused');
+    const stream = streamTrack('t-stream-paused');
+    const snapshot = createQueue([local.id, stream.id], 0);
+    expect(planNextPreload({
+      isPlaying: false,
+      currentKind: 'local',
+      nextEntry: snapshot.queue[1],
+      nextTrack: stream,
+      cloud: cloudOn,
+      unifiedSeamless: true
+    })).toEqual({ streamNext: null, seamlessNext: null });
+
+    expect(planNextPreload({
+      isPlaying: true,
+      currentKind: 'local',
+      nextEntry: snapshot.queue[1],
+      nextTrack: stream,
+      cloud: cloudOff,
+      unifiedSeamless: true
+    })).toEqual({ streamNext: null, seamlessNext: null });
   });
 });
 
