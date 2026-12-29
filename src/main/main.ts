@@ -221,6 +221,34 @@ const TELEGRAM_AUTO_SYNC_INTERVAL_MS = 5 * 60 * 1000;
 const AUTO_SYNC_START_DELAY_MS = 2500;
 const MAX_COVER_BYTES = 25 * 1024 * 1024;
 
+function catalogTrackArtistNames(hit: CatalogTrackHit): string[] {
+  return [...(hit.track.artists ?? []), hit.albumArtist ?? '']
+    .map((name) => String(name ?? '').trim())
+    .filter((name) => name.length > 0);
+}
+
+function catalogAlbumArtistNames(album: CatalogAlbum): string[] {
+  return [
+    album.artistName,
+    ...(album.tracks ?? []).flatMap((track) => track.artists ?? [])
+  ]
+    .map((name) => String(name ?? '').trim())
+    .filter((name) => name.length > 0);
+}
+
+/**
+ * Queue discovered artists for the unified cloud archive metadata fill. This
+ * only refreshes/creates artist, album, song and artwork metadata; audio
+ * downloads stay explicit per song/album request.
+ */
+async function queueCloudMetadata(names: Iterable<string>): Promise<void> {
+  try {
+    await cloudService.queueArtistsForMetadata(names);
+  } catch {
+    // Metadata discovery is best-effort and never blocks the local action.
+  }
+}
+
 let mainWindow: BrowserWindow | null = null;
 let libraryStore: JsonStore<LibraryData>;
 let playlistsStore: JsonStore<PlaylistsData>;
@@ -1331,12 +1359,17 @@ function registerIpc(): void {
           };
     const result = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options);
     if (result.canceled || result.filePaths.length === 0) return null;
+    const trackIdsBefore = new Set(Object.keys(libraryService.getLibrary().tracks));
     const imported = await importService.importPaths(result.filePaths);
     if (settingsStore.get().autoEnrichOnImport && imported.tracksAdded > 0) {
       void enrichmentService
         .enrichMissing({ limit: 25 })
         .catch((error) => logError('auto enrichment after import failed:', error instanceof Error ? error.message : error));
     }
+    const restoredArtistNames = Object.values(libraryService.getLibrary().tracks)
+      .filter((track) => !trackIdsBefore.has(track.id))
+      .flatMap((track) => [track.artist, track.albumArtist]);
+    void queueCloudMetadata(restoredArtistNames);
     cloudService.notifyLibraryImported();
     return imported;
   });
@@ -1350,12 +1383,17 @@ function registerIpc(): void {
         throw new ValidationError('Backup paths must be absolute paths.');
       }
     }
+    const trackIdsBefore = new Set(Object.keys(libraryService.getLibrary().tracks));
     const result = await importService.importPaths(rawPaths as string[]);
     if (settingsStore.get().autoEnrichOnImport && result.tracksAdded > 0) {
       void enrichmentService
         .enrichMissing({ limit: 25 })
         .catch((error) => logError('auto enrichment after import failed:', error instanceof Error ? error.message : error));
     }
+    const restoredArtistNames = Object.values(libraryService.getLibrary().tracks)
+      .filter((track) => !trackIdsBefore.has(track.id))
+      .flatMap((track) => [track.artist, track.albumArtist]);
+    void queueCloudMetadata(restoredArtistNames);
     cloudService.notifyLibraryImported();
     return result;
   });
@@ -1710,7 +1748,10 @@ function registerIpc(): void {
     if (typeof track.title !== 'string' || typeof hit.providerId !== 'string') {
       throw new ValidationError('Invalid catalog track.');
     }
-    return await enrichmentService.materializeCatalogTrack(rawHit as CatalogTrackHit);
+    const catalogHit = rawHit as CatalogTrackHit;
+    const trackId = await enrichmentService.materializeCatalogTrack(catalogHit);
+    void queueCloudMetadata(catalogTrackArtistNames(catalogHit));
+    return trackId;
   });
 
   ipcMain.handle(CHANNELS.ensureCatalogAlbum, async (_event, rawAlbum: unknown) => {
@@ -1721,7 +1762,10 @@ function registerIpc(): void {
     if (typeof album.title !== 'string' || typeof album.artistName !== 'string') {
       throw new ValidationError('Invalid catalog album.');
     }
-    return await enrichmentService.ensureCatalogAlbum(rawAlbum as CatalogAlbum);
+    const catalogAlbum = rawAlbum as CatalogAlbum;
+    const albumId = await enrichmentService.ensureCatalogAlbum(catalogAlbum);
+    void queueCloudMetadata(catalogAlbumArtistNames(catalogAlbum));
+    return albumId;
   });
 
   ipcMain.handle(CHANNELS.ensureCatalogArtist, async (_event, rawArtist: unknown) => {
@@ -1730,7 +1774,10 @@ function registerIpc(): void {
     }
     const artist = rawArtist as Record<string, unknown>;
     if (typeof artist.name !== 'string') throw new ValidationError('Invalid catalog artist.');
-    return await enrichmentService.ensureCatalogArtist(rawArtist as CatalogArtist);
+    const catalogArtist = rawArtist as CatalogArtist;
+    const artistId = await enrichmentService.ensureCatalogArtist(catalogArtist);
+    void queueCloudMetadata([catalogArtist.name]);
+    return artistId;
   });
 
   ipcMain.handle(CHANNELS.fetchLyrics, async (_event, rawTrackId: unknown) => {

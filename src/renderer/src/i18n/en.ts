@@ -766,6 +766,7 @@ export const en = {
   'trackList.cloudQueued': 'Queued in Cloud archive',
   'trackList.cloudFailed': 'Unavailable in Cloud archive',
   'trackList.notInCloud': 'Not in Cloud archive yet — activate to request',
+  'cloud.request': 'Cloud Request',
   'trackList.notOnComputer': 'Not on this computer — activate to download',
   'trackList.pauseNamed': 'Pause {title}',
   'trackList.queueCloudNamed': 'Queue {title} in Cloud archive',

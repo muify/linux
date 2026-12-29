@@ -533,6 +533,15 @@ export function CloudIcon(props: IconProps) {
   );
 }
 
+/** Empty / dashed cloud used for tracks and albums missing from the cloud archive. */
+export function EmptyCloudIcon(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <path d="M7 18.5a4.2 4.2 0 0 1-.6-8.4A6 6 0 0 1 18 9.4a4.6 4.6 0 0 1-.5 9.1H7Z" strokeDasharray="3 2.4" />
+    </StrokeIcon>
+  );
+}
+
 export function FilterIcon(props: IconProps) {
   return (
     <StrokeIcon {...props}>

@@ -60,6 +60,12 @@ export interface CloudDownloadRequestResult {
   canonicalTrackId?: string | null;
 }
 
+export interface CloudImportResult {
+  created: number;
+  updated: number;
+  total: number;
+}
+
 export interface CloudTrackStatus {
   id: string;
   found: boolean;
@@ -403,5 +409,24 @@ export class CloudClient {
       throw new CloudClientError('The cloud archive returned an unexpected response.', null, 'invalid_response');
     }
     return raw as unknown as CloudDownloadRequestResult;
+  }
+
+  /**
+   * `POST /v1/import/spotify` with `requested: true` — queues discovered/new
+   * artists for the unified cloud archive metadata fill (crawl + merge).
+   */
+  async importArtists(names: string[]): Promise<CloudImportResult> {
+    const raw = await this.requestJson<unknown>('/v1/import/spotify', {
+      method: 'POST',
+      body: { followed: [], saved: [], playlist: names, requested: true }
+    });
+    if (!isRecord(raw)) {
+      throw new CloudClientError('The cloud archive returned an unexpected response.', null, 'invalid_response');
+    }
+    return {
+      created: nonNegativeInt(raw.created) ?? 0,
+      updated: nonNegativeInt(raw.updated) ?? 0,
+      total: nonNegativeInt(raw.total) ?? 0
+    };
   }
 }

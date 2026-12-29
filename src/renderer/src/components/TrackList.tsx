@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { resolveCloudRowState } from '../../../shared/cloud';
+import { resolveCloudRowState, trackNeedsCloudRequest } from '../../../shared/cloud';
 import type { CloudRowState } from '../../../shared/cloud';
 import { albumIdFor, artistIdFor, formatDuration } from '../../../shared/library';
 import type { Track } from '../../../shared/types';
@@ -17,7 +17,7 @@ import type { AppLanguage, TFunction } from '../i18n';
 import type { ActivationMessages } from '../state/player-logic';
 import { localizeBackendMessage } from '../i18n/backend';
 import { CoverArt } from './CoverArt';
-import { AlertIcon, ClockIcon, CloudIcon, DownloadIcon, GripIcon, MoreIcon, PauseIcon, PlayIcon } from './Icons';
+import { AlertIcon, ClockIcon, CloudIcon, DownloadIcon, EmptyCloudIcon, GripIcon, MoreIcon, PauseIcon, PlayIcon } from './Icons';
 import { useTrackMenu } from './menus';
 
 const TRACK_PAGE_SIZE = 200;
@@ -409,6 +409,17 @@ export function TrackList({
               </div>
 
               <div className="track-list__cell track-list__cell--more track-row__actions" role="cell">
+                {showDownloadButton && cloudConfigured && trackNeedsCloudRequest(track, cloud) ? (
+                  <span
+                    className="cloud-request-indicator track-row__cloud-request"
+                    role="img"
+                    aria-label={t('cloud.request')}
+                    title={t('cloud.request')}
+                  >
+                    <EmptyCloudIcon size={15} />
+                    <span className="cloud-request-indicator__label">{t('cloud.request')}</span>
+                  </span>
+                ) : null}
                 {showDownloadButton ? (
                   <button
                     type="button"

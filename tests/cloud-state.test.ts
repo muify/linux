@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
+  albumNeedsCloudRequest,
   cloudStatusFromState,
   defaultCloudState,
   idleCloudProgress,
-  sanitizeCloudState
+  sanitizeCloudState,
+  trackHasCloudAudio,
+  trackNeedsCloudRequest
 } from '../src/shared/cloud';
 import { MAX_PENDING_CLOUD_IDS, MAX_PENDING_CLOUD_ID_LENGTH } from '../src/shared/cloud';
+import type { CloudTrackLink } from '../src/shared/types';
 
 const PENDING_CAP = 500;
 const PENDING_ID_MAX = 128;
@@ -144,5 +148,37 @@ describe('cloud state model', () => {
     });
     expect('useForDownloads' in status).toBe(false);
     expect(JSON.stringify(status)).not.toContain(state.token);
+  });
+});
+
+describe('Cloud Request indicator helpers', () => {
+  const connected = { enabled: true, hasToken: true };
+  const disconnected = { enabled: false, hasToken: false };
+  const trackLink = (audioAvailable: boolean, audioStatus = '') =>
+    ({ cloud: { audioAvailable, audioStatus } as Partial<CloudTrackLink> as CloudTrackLink });
+
+  it('detects when the cloud already holds a track', () => {
+    expect(trackHasCloudAudio(trackLink(true))).toBe(true);
+    expect(trackHasCloudAudio(trackLink(false, 'available'))).toBe(true);
+    expect(trackHasCloudAudio(trackLink(false, 'queued'))).toBe(false);
+    expect(trackHasCloudAudio({ cloud: null })).toBe(false);
+    expect(trackHasCloudAudio(null)).toBe(false);
+  });
+
+  it('shows Cloud Request only when connected and the song is not yet archived', () => {
+    expect(trackNeedsCloudRequest(trackLink(false), connected)).toBe(true);
+    expect(trackNeedsCloudRequest(trackLink(false, 'queued'), connected)).toBe(true);
+    expect(trackNeedsCloudRequest(trackLink(true), connected)).toBe(false);
+    expect(trackNeedsCloudRequest(trackLink(false), disconnected)).toBe(false);
+    expect(trackNeedsCloudRequest(trackLink(false), { enabled: true, hasToken: false })).toBe(false);
+  });
+
+  it('shows album Cloud Request until every track is in the cloud', () => {
+    expect(albumNeedsCloudRequest([trackLink(true), trackLink(true)], connected)).toBe(false);
+    expect(albumNeedsCloudRequest([trackLink(true), trackLink(false)], connected)).toBe(true);
+    expect(albumNeedsCloudRequest([trackLink(false), null], connected)).toBe(true);
+    expect(albumNeedsCloudRequest([trackLink(false)], disconnected)).toBe(false);
+    expect(albumNeedsCloudRequest([null, null], connected)).toBe(false);
+    expect(albumNeedsCloudRequest([], connected)).toBe(false);
   });
 });

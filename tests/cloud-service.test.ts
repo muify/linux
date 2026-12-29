@@ -163,6 +163,11 @@ function createHarness(
       }
       return new Response(audioBytes, { status: 200, headers: { 'Content-Type': 'audio/mpeg', 'Content-Length': String(audioBytes.length) } });
     }
+    if (href.endsWith('/v1/import/spotify')) {
+      const parsed = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as { playlist?: unknown };
+      const names = Array.isArray(parsed.playlist) ? parsed.playlist : [];
+      return new Response(JSON.stringify({ created: names.length, updated: 0, total: names.length }), { status: 200 });
+    }
     if (href.endsWith('/v1/requests')) {
       const body = { requestId: 'req-1', kind: 'track', queued: 1, alreadyQueued: 0, alreadyAvailable: 0, trackIds: [TRACK_ID] };
       return new Response(JSON.stringify({ ...body, ...(options.requestResult ?? {}) }), { status: 200 });
@@ -529,6 +534,26 @@ describe('CloudService', () => {
       streamPath: null
     });
     await expect(h.cloudService.requestAlbum('album:missing|nope')).rejects.toThrow(/no longer|not found/i);
+  });
+
+  it('queues newly restored or discovered artists for cloud metadata fill', async () => {
+    const h = createHarness();
+    await Promise.all([h.libraryStore.load(), h.playlistStore.load(), h.cloudStore.load()]);
+    expect(await h.cloudService.queueArtistsForMetadata(['No Clear Mind'])).toBe(false);
+    expect(h.calls.some((entry) => entry.url.endsWith('/v1/import/spotify'))).toBe(false);
+
+    await h.cloudService.configure({ baseUrl: 'https://muify.example.test', token: TOKEN });
+    expect(await h.cloudService.queueArtistsForMetadata([' No Clear Mind ', 'Anathema', '', 'No Clear Mind'])).toBe(true);
+    const call = h.calls.find((entry) => entry.url.endsWith('/v1/import/spotify'))!;
+    expect(call.method).toBe('POST');
+    expect(call.headers.Authorization).toBe(`Bearer ${TOKEN}`);
+    expect(JSON.parse(call.body!)).toEqual({
+      followed: [],
+      saved: [],
+      playlist: ['No Clear Mind', 'Anathema'],
+      requested: true
+    });
+    expect(await h.cloudService.queueArtistsForMetadata(['   '])).toBe(false);
   });
 
   it('fetches track statuses through the configured client and exposes pending id helpers', async () => {

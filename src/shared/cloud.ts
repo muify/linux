@@ -152,6 +152,41 @@ export interface StreamCacheStatus {
   entries: number;
 }
 
+/** True when the cloud archive already holds playable audio for a track. */
+export function trackHasCloudAudio(track: Pick<Track, 'cloud'> | null | undefined): boolean {
+  const link = track?.cloud;
+  if (!link) return false;
+  if (link.audioAvailable) return true;
+  return link.audioStatus === 'available';
+}
+
+/**
+ * True when the "Cloud Request" empty-cloud indicator should be shown for a track:
+ * the cloud archive is connected but does not hold this song yet. Once the archive
+ * has the song this becomes false and the indicator disappears.
+ */
+export function trackNeedsCloudRequest(
+  track: Pick<Track, 'cloud'> | null | undefined,
+  cloud: Pick<CloudStatus, 'enabled' | 'hasToken'>
+): boolean {
+  if (!cloud.enabled || !cloud.hasToken) return false;
+  return !trackHasCloudAudio(track);
+}
+
+/**
+ * True when the album still needs a Cloud Request: cloud connected and at least one
+ * of its tracks is not yet archived. Disappears once the cloud has the whole album.
+ */
+export function albumNeedsCloudRequest(
+  tracks: Array<Pick<Track, 'cloud'> | null | undefined>,
+  cloud: Pick<CloudStatus, 'enabled' | 'hasToken'>
+): boolean {
+  if (!cloud.enabled || !cloud.hasToken) return false;
+  const present = tracks.filter((track): track is Pick<Track, 'cloud'> => Boolean(track));
+  if (present.length === 0) return false;
+  return present.some((track) => !trackHasCloudAudio(track));
+}
+
 export function idleCloudProgress(): CloudSyncProgress {
   return { running: false, phase: '', message: '', artistsFetched: 0, albumsFetched: 0, tracksFetched: 0, downloaded: 0 };
 }

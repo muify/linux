@@ -691,6 +691,33 @@
   gap: 2px;
 }
 
+/* Empty-cloud "Cloud Request" indicator shown beside download buttons while
+   the cloud archive does not yet hold a song or album. */
+.cloud-request-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px dashed var(--border-2, rgba(255, 255, 255, 0.22));
+  color: var(--text-2);
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.cloud-request-indicator__label {
+  font-weight: 500;
+}
+
+.detail-actions__cloud-request {
+  height: 32px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
 .track-row {
   height: 56px;
   flex: none;

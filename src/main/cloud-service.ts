@@ -1148,6 +1148,30 @@ export class CloudService {
     void this.syncNow().catch(() => undefined);
   }
 
+  /**
+   * Queue artist names discovered through client search / local imports for a
+   * unified cloud archive metadata refresh (artists, albums, songs, artwork).
+   * Never queues audio downloads — those stay explicit per song/album request.
+   */
+  async queueArtistsForMetadata(names: Iterable<string>): Promise<boolean> {
+    const cleaned = Array.from(
+      new Set(
+        Array.from(names ?? [], (value) => String(value ?? '').trim())
+          .filter((value) => value.length > 0 && value.length <= 200)
+      )
+    ).slice(0, 200);
+    if (cleaned.length === 0) return false;
+    const state = this.getState();
+    if (!state.enabled || !this.hasActiveToken(state)) return false;
+    try {
+      await this.client(state).importArtists(cleaned);
+      return true;
+    } catch (error) {
+      if (error instanceof CloudClientError && error.status === 401) await this.handleUnauthorized();
+      return false;
+    }
+  }
+
   async requestAlbum(albumId: string): Promise<CloudDownloadRequestResult> {
     const library = this.deps.libraryService.getLibrary();
     const album = getAlbums(library).find((entry) => entry.id === albumId);

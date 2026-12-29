@@ -767,6 +767,7 @@ export const fa: Record<TranslationKey, string> = {
   'trackList.cloudQueued': 'در صف آرشیو ابری',
   'trackList.cloudFailed': 'در آرشیو ابری در دسترس نیست',
   'trackList.notInCloud': 'هنوز در آرشیو ابری نیست — برای درخواست فعال کنید',
+  'cloud.request': 'Cloud Request',
   'trackList.notOnComputer': 'روی این رایانه نیست — برای دانلود فعال کنید',
   'trackList.pauseNamed': 'مکث {title}',
   'trackList.queueCloudNamed': 'قرار دادن {title} در صف آرشیو ابری',
