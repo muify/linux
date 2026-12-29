@@ -9,7 +9,7 @@
 
 | Field | Default | Range / behaviour |
 | --- | --- | --- |
-| `autoCheckUpdates` | `true` | Check releases periodically on launch/interval |
+| `autoCheckUpdates` | `true` | Check releases on launch and every 6 h while open (throttled to once per 24 h) |
 | `lastUpdateCheckAt` | `null` | Bookkeeping timestamp |
 | `downloadQuality` | `'high'` | `normal \| high \| very_high` preference for licensed sources/archive/cloud quality selection (best effort by source) |
 | `includeRestrictedLicenses` | `false` | Allow archive/source items without confirmed permissive CC/PD licence; UI warning |
@@ -27,6 +27,13 @@ informationally in Settings); legacy `crossfadeSeconds` fields are dropped on lo
 - **SET-03** Settings changes persist immediately, emit updated settings/state to all
   views; dependent behaviour (watchers, torrent gating, enrichment auto-run) reacts live.
 - **SET-04** Settings screen content and sections follow [01-product-and-ux.md](01-product-and-ux.md#settings).
+- **SET-05** Available-update prompt: a compact, politely announced bottom card above the
+  playback bar shows on every route when a newer release with a compatible asset is found.
+  Swiping left, right or down with mouse or touch (upward drags never dismiss) or an
+  accessible dismiss button hides it for that version across restarts; a newer version
+  shows it again. Update opens Settings → Software updates, the card leaves
+  immediately when the update is unavailable, respects reduced motion, and shifts toasts
+  upward so they do not overlap. Checking never installs automatically.
 
 ## Security
 

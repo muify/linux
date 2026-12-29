@@ -23,6 +23,7 @@ import { JsonStore } from './store';
 import { LibraryService } from './library';
 import { PlaylistService } from './playlists';
 import { UpdateManager } from './updates';
+import { isAutomaticUpdateCheckDue } from '../shared/update-core';
 import { CloudService } from './cloud-service';
 import { CloudPoller } from './cloud-poller';
 import { StreamCache, STREAM_CACHE_DEFAULT_MAX_BYTES } from './stream-cache';
@@ -198,7 +199,7 @@ const CHANNELS = {
   enrichmentProgress: 'enrichment:progress'
 } as const;
 
-const DAY_MS = 24 * 60 * 60 * 1000;
+const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const MAX_FOLDER_ARGS = 32;
 const CLOUD_AUTO_SYNC_INTERVAL_MS = 10 * 60 * 1000;
 const TELEGRAM_AUTO_SYNC_INTERVAL_MS = 5 * 60 * 1000;
@@ -242,6 +243,7 @@ let folderWatchers: FSWatcher[] = [];
 let folderWatchTimer: NodeJS.Timeout | null = null;
 let historySyncTimer: NodeJS.Timeout | null = null;
 let folderPollTimer: NodeJS.Timeout | null = null;
+let updateCheckTimer: NodeJS.Timeout | null = null;
 const globalMediaKeys: Record<MediaKey, boolean> = { playpause: false, next: false, prev: false, stop: false };
 
 function log(...args: unknown[]): void {
@@ -848,8 +850,23 @@ function onRendererReady(): void {
   } catch (error) {
     logError('startup scan failed', error);
   }
-  void runUpdateCheck(false).catch((error) => logError('automatic update check failed', error));
+  void runUpdateCheck(false)
+    .catch((error) => logError('automatic update check failed', error))
+    .finally(() => {
+      // Start the periodic timer after the startup check settles so the 24 h
+      // throttle lines up with the 6 h cadence when the app stays open.
+      schedulePeriodicUpdateChecks();
+    });
   scheduleStartupSyncs();
+}
+
+function schedulePeriodicUpdateChecks(): void {
+  if (updateCheckTimer) return;
+  updateCheckTimer = setInterval(() => {
+    // The 24 h throttle and autoCheckUpdates setting are enforced inside runUpdateCheck.
+    void runUpdateCheck(false).catch((error) => logError('automatic update check failed', error));
+  }, UPDATE_CHECK_INTERVAL_MS);
+  updateCheckTimer.unref?.();
 }
 
 // ---------------------------------------------------------------------------
@@ -875,18 +892,18 @@ function defaultMusicDialogPath(): string {
 async function runUpdateCheck(manual: boolean): Promise<ReturnType<UpdateManager['getUiState']>> {
   if (!manual) {
     const current = settingsStore.get();
-    if (!current.autoCheckUpdates) return updateManager.getUiState();
-    const last = current.lastUpdateCheckAt;
-    if (last !== null && Date.now() - last >= 0 && Date.now() - last < DAY_MS) {
+    if (!isAutomaticUpdateCheckDue(current.autoCheckUpdates, current.lastUpdateCheckAt, Date.now())) {
       return updateManager.getUiState();
     }
   }
   const state = await updateManager.checkLatest();
-  try {
-    const latest = settingsStore.get();
-    await settingsStore.save({ ...latest, lastUpdateCheckAt: Date.now() });
-  } catch (error) {
-    logError('could not persist update check timestamp', error);
+  if (state.error === null) {
+    try {
+      const latest = settingsStore.get();
+      await settingsStore.save({ ...latest, lastUpdateCheckAt: Date.now() });
+    } catch (error) {
+      logError('could not persist update check timestamp', error);
+    }
   }
   return state;
 }
@@ -1905,6 +1922,7 @@ if (!gotSingleInstanceLock) {
     cloudPoller?.stop();
     if (cloudSyncTimer) clearInterval(cloudSyncTimer);
     if (telegramSyncTimer) clearInterval(telegramSyncTimer);
+    if (updateCheckTimer) clearInterval(updateCheckTimer);
     if (folderWatchTimer) clearTimeout(folderWatchTimer);
     if (historySyncTimer) clearTimeout(historySyncTimer);
     if (folderPollTimer) clearInterval(folderPollTimer);

@@ -8,7 +8,7 @@ It works fully offline; metadata enrichment, Internet Archive discovery, contain
 are optional features you configure or invoke yourself. Implementation-neutral client specs
 live in [`docs/specs/`](docs/specs/README.md).
 
-Built with Electron, React, TypeScript and Vite. Version **1.2.0**.
+Built with Electron, React, TypeScript and Vite. Version **1.2.1**.
 
 ![Muify home screen with the sample library playing](docs/screenshots/home.png)
 
@@ -151,7 +151,9 @@ Built with Electron, React, TypeScript and Vite. Version **1.2.0**.
   touching existing local music, and no network request is made.
 - **In-app updates** — public GitHub Releases of [`muify/linux`](https://github.com/muify/linux)
   with SemVer comparison, AppImage-over-deb asset selection, release notes, download
-  progress, SHA-256 verification and self-replacing AppImage installs.
+  progress, SHA-256 verification and self-replacing AppImage installs. A compact update
+  card slides up from the bottom when a new version is found; swipe it away or choose
+  **Update**, and automatic checks keep running while the app stays open.
 - **Branding** — the Muify green rounded-square note icon and Figtree typeface are used
   throughout: window icon, UI, favicon, installer icons, desktop entry and AppImage.
 
@@ -182,28 +184,28 @@ curl -fsSL https://raw.githubusercontent.com/muify/linux/main/install.sh | bash
 This downloads the latest GitHub Release AppImage, verifies its SHA-256 checksum, installs
 it as `~/.local/bin/muify`, and adds the Muify desktop entry (`com.muify.linux.desktop`)
 and icons under `~/.local/share`. Re-run the same command to update. It never touches your
-library (`~/.config/Muify`). Pass `MUIFY_VERSION=v1.2.0` to pin a release, or
+library (`~/.config/Muify`). Pass `MUIFY_VERSION=v1.2.1` to pin a release, or
 `MUIFY_INSTALL_DIR=~/bin` to choose another location.
 
 The desktop entry identity matches Electron's Wayland app ID and X11 `WM_CLASS`
 (`com.muify.linux`), so Ubuntu/GNOME groups the running window with the launcher icon and
 lets you pin Muify to the Dash. Release builds ship raster icons from 16 to 512 px plus a
 vector fallback, and upgrades/removes the legacy v1.0.0 `muify.desktop` entry. If you
-installed v1.0.0, re-run the installer (or reinstall the 1.2.0 `.deb`) and refresh the
+installed v1.0.0, re-run the installer (or reinstall the 1.2.1 `.deb`) and refresh the
 desktop database with `update-desktop-database ~/.local/share/applications` if your
 launcher still shows the old entry.
 
 ### Manual AppImage
 
 ```bash
-chmod +x muify-linux-v1.2.0.AppImage
-./muify-linux-v1.2.0.AppImage
+chmod +x muify-linux-v1.2.1.AppImage
+./muify-linux-v1.2.1.AppImage
 ```
 
 ### Debian / Ubuntu (.deb)
 
 ```bash
-sudo apt install ./muify-linux-v1.2.0.deb
+sudo apt install ./muify-linux-v1.2.1.deb
 muify
 ```
 
@@ -211,7 +213,7 @@ Release checksums are published alongside every build as `sha256sums.txt` and pe
 `.sha256` files:
 
 ```bash
-sha256sum -c muify-linux-v1.2.0.AppImage.sha256
+sha256sum -c muify-linux-v1.2.1.AppImage.sha256
 ```
 
 ### From source
@@ -307,8 +309,8 @@ npm run dist:dir     # unpacked Linux build only
 - `tests/validation.test.ts` — IPC payload validation, path containment, playback-state
   sanitisation and the `openExternal` allowlist.
 - `tests/update-core.test.ts` — SemVer parsing/precedence, release evaluation (drafts,
-  prereleases, invalid payloads), AppImage-over-deb selection, checksums, path planning
-  and install instructions.
+  prereleases, invalid payloads), AppImage-over-deb selection, checksums, path planning,
+  install instructions and update-card swipe dismissal rules.
 - `tests/update-manager.test.ts` — mocked GitHub check/download/verify/install flows,
   checksum mismatch cleanup, atomic AppImage replacement, and proof that update operations
   never modify `library.json`, `playlists.json`, `state.json`, `settings.json` or covers.
@@ -317,9 +319,18 @@ npm run dist:dir     # unpacked Linux build only
 
 Settings → **Software updates** checks
 `https://api.github.com/repos/muify/linux/releases/latest` with a descriptive
-`User-Agent: Muify/<version> (Linux)`. Automatic checks run at most once every 24 hours
-when Muify starts; they can be turned off with **Check automatically once a day**. Manual
-checks always run immediately. Draft and pre-release releases are ignored.
+`User-Agent: Muify/<version> (Linux)`. When **Check automatically once a day** is on,
+automatic checks run at most once every 24 hours: on startup and every six hours while
+Muify stays open, so a release published during a long session is still noticed. Turn the
+toggle off to disable automatic checks. Manual checks always run immediately. Draft and
+pre-release releases are ignored.
+
+When a newer release with a compatible asset is available, a small update card slides up
+from the bottom of the window above the playback bar and stays visible across screens. It
+is announced politely, can be swiped left, right or down with mouse or touch (or dismissed
+with its close button), and stays hidden for that version until a newer release arrives. **Update** opens Settings → **Software updates** so you can review
+release notes, download and install. The card respects reduced motion and shifts toasts
+upward so notifications never overlap it.
 
 The pure update logic lives in `src/shared/update-core.ts`; the Electron-independent
 manager is `src/main/updates.ts`; `src/main/main.ts` only wires dialogs, `shell` and the
@@ -343,12 +354,13 @@ manager is `src/main/updates.ts`; `src/main/main.ts` only wires dialogs, `shell`
      AppImage atomically. Muify then spawns the new AppImage detached and quits.
    - **Otherwise** (`.deb`, or an AppImage running outside the AppImage runtime): reveal
      the downloaded file in the file manager and show the exact command, e.g.
-     `sudo apt install '/path/to/muify-linux-v1.2.0-x64.deb'`, with a Copy button. A `.deb`
+     `sudo apt install '/path/to/muify-linux-v1.2.1-x64.deb'`, with a Copy button. A `.deb`
      is never written over a running AppImage.
 
-Updates only write inside `<userData>/updates` and the AppImage's own directory. Update
-checks also update the last-check timestamp in `settings.json`; library, playlists,
-playback state and covers are never touched by an update check or install.
+Updates only write inside `<userData>/updates`, a small `update-state.json` cache, and the
+AppImage's own directory. Update checks also update the last-check timestamp in
+`settings.json`; library, playlists, playback state and covers are never touched by an
+update check or install.
 
 ## Privacy and security
 
@@ -455,14 +467,14 @@ tests/                  Vitest unit tests
 
 ## Releasing
 
-The version lives in `package.json` (`1.2.0`). Pushing a tag `v1.2.0` runs
+The version lives in `package.json` (`1.2.1`). Pushing a tag `v1.2.1` runs
 `.github/workflows/release.yml`, which:
 
 1. verifies the tag matches `package.json`,
 2. runs `npm test`,
 3. builds main + renderer,
 4. packages the AppImage and `.deb` with electron-builder,
-5. renames them to `muify-linux-v1.2.0.AppImage` and `muify-linux-v1.2.0.deb`, writes
+5. renames them to `muify-linux-v1.2.1.AppImage` and `muify-linux-v1.2.1.deb`, writes
    `sha256sums.txt` plus per-asset `.sha256` files,
 6. creates the GitHub Release with `gh release create` and uploads the artifacts.
 

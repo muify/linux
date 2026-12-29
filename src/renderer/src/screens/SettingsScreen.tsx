@@ -714,7 +714,8 @@ export function SettingsScreen() {
             <h2 id="settings-updates-title">Software updates</h2>
             <p>
               Muify checks the public GitHub Releases of <span className="selectable">muify/linux</span> for new versions.
-              Updates never clear your library, playlists or settings.
+              When one is available, a small update card slides up from the bottom — swipe it away to dismiss it, or
+              choose <strong>Update</strong> to jump here. Updates never clear your library, playlists or settings.
             </p>
           </div>
         </header>
@@ -746,8 +747,8 @@ export function SettingsScreen() {
             <span className="switch-row__text">
               <strong>Check automatically once a day</strong>
               <span>
-                When Muify starts, it quietly asks GitHub for the latest release if 24 hours have passed since the last
-                check.
+                When Muify starts and every six hours while it stays open, it quietly asks GitHub for the latest release
+                if 24 hours have passed since the last check.
               </span>
             </span>
             <input

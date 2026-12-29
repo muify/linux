@@ -1089,7 +1089,7 @@
 .toast-viewport {
   position: fixed;
   left: 50%;
-  bottom: calc(var(--playbar-h) + 18px);
+  bottom: calc(var(--playbar-h) + 18px + var(--update-prompt-lift, 0px));
   transform: translateX(-50%);
   z-index: 200;
   display: flex;
@@ -1098,6 +1098,7 @@
   gap: 8px;
   width: min(92vw, 540px);
   pointer-events: none;
+  transition: bottom 0.2s var(--ease);
 }
 
 .toast {
@@ -1163,6 +1164,129 @@
   to {
     opacity: 1;
     transform: none;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Update prompt (compact bottom card)
+   -------------------------------------------------------------------------- */
+
+.update-prompt-layer {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--playbar-h) + 16px);
+  transform: translateX(-50%);
+  z-index: 210;
+  width: min(440px, calc(100vw - 32px));
+  pointer-events: none;
+}
+
+.update-prompt {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 56px;
+  padding: 9px 9px 9px 11px;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background: var(--elevated);
+  box-shadow: var(--shadow-1);
+  touch-action: none;
+  user-select: none;
+  transform: translate3d(0, 0, 0);
+  will-change: transform, opacity;
+  animation: update-prompt-in 0.28s var(--ease) both;
+}
+
+.update-prompt__icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  border: 1px solid rgba(30, 215, 96, 0.2);
+  background: rgba(30, 215, 96, 0.13);
+  color: var(--green);
+}
+
+.update-prompt__copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.update-prompt__title {
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.005em;
+}
+
+.update-prompt__detail {
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.update-prompt__action {
+  flex: none;
+  min-height: 32px;
+  padding: 0 14px;
+  font-size: 12.5px;
+}
+
+.update-prompt__dismiss {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  color: var(--text-2);
+  transition: color 0.15s ease, background 0.15s ease;
+}
+
+.update-prompt__dismiss:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.update-prompt--entered,
+.update-prompt--dragging,
+.update-prompt--settling,
+.update-prompt--leaving {
+  animation: none;
+}
+
+.update-prompt--dragging {
+  cursor: grabbing;
+}
+
+.update-prompt--settling {
+  transition: transform 0.24s cubic-bezier(0.22, 0.85, 0.3, 1.12), opacity 0.22s ease;
+}
+
+.update-prompt--leaving {
+  pointer-events: none;
+  transition: transform 0.18s ease-in, opacity 0.18s ease-in;
+}
+
+@keyframes update-prompt-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 

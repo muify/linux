@@ -1,8 +1,7 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { DownloadInfo, UpdateUiState } from '../../../shared/update-core';
 import { cleanErrorMessage } from '../utils';
-import { useToast } from './toast';
 
 interface UpdatesContextValue {
   updateState: UpdateUiState;
@@ -22,22 +21,12 @@ export function useUpdates(): UpdatesContextValue {
 }
 
 export function UpdatesProvider({ initial, children }: { initial: UpdateUiState; children: ReactNode }) {
-  const { toast } = useToast();
   const [updateState, setUpdateState] = useState<UpdateUiState>(initial);
   const [installError, setInstallError] = useState<string | null>(null);
-  const announcedVersionRef = useRef<string | null>(
-    initial.result?.status === 'available' ? initial.result.latestVersion : null
-  );
 
   useEffect(() => {
     const offState = window.muify.onUpdateState((next) => {
       setUpdateState(next);
-      if (next.result?.status === 'available' && next.result.latestVersion) {
-        if (announcedVersionRef.current !== next.result.latestVersion) {
-          announcedVersionRef.current = next.result.latestVersion;
-          toast(`Muify v${next.result.latestVersion} is available. Open Settings → Software updates to install it.`, 'info');
-        }
-      }
     });
     const offProgress = window.muify.onUpdateProgress((download: DownloadInfo) => {
       setUpdateState((current) => ({ ...current, download }));
@@ -46,7 +35,7 @@ export function UpdatesProvider({ initial, children }: { initial: UpdateUiState;
       offState();
       offProgress();
     };
-  }, [toast]);
+  }, []);
 
   const checkNow = useCallback(async () => {
     setInstallError(null);

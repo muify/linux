@@ -567,6 +567,115 @@ export interface InstallInfo {
   instructions: InstallInstructions | null;
 }
 
+/** Automatic update checks run at most once per 24 hours. */
+export const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Whether an automatic (non-manual) update check may run now. Disabled checks
+ * never run; a missing/invalid timestamp counts as due; a clock that moved
+ * backwards is treated as due rather than silently suppressing checks.
+ */
+export function isAutomaticUpdateCheckDue(
+  enabled: boolean,
+  lastCheckAt: number | null | undefined,
+  now: number
+): boolean {
+  if (!enabled) return false;
+  if (typeof lastCheckAt !== 'number' || !Number.isFinite(lastCheckAt)) return true;
+  const elapsed = now - lastCheckAt;
+  return elapsed < 0 || elapsed >= UPDATE_CHECK_INTERVAL_MS;
+}
+
+/**
+ * Whether the bottom update prompt should be visible for an available version.
+ * Blank versions never prompt; dismissing a version keeps it hidden while a
+ * different (newer) version prompts again.
+ */
+export function shouldShowUpdatePrompt(
+  availableVersion: string | null | undefined,
+  dismissedVersion: string | null | undefined
+): boolean {
+  const available = typeof availableVersion === 'string' ? availableVersion.trim() : '';
+  if (!available) return false;
+  const dismissed = typeof dismissedVersion === 'string' ? dismissedVersion.trim() : '';
+  return available !== dismissed;
+}
+
+/** Default swipe distance (px) that dismisses the update prompt. */
+const SWIPE_DISTANCE_THRESHOLD = 56;
+/** Default fling velocity (px/s) that dismisses the update prompt. */
+const SWIPE_FLING_THRESHOLD = 520;
+
+export interface UpdateSwipeGesture {
+  offsetX: number;
+  offsetY: number;
+  velocityX: number;
+  velocityY: number;
+  distanceThreshold?: number;
+  flingThreshold?: number;
+}
+
+/**
+ * Decide whether a swipe gesture on the update prompt should dismiss it.
+ * Horizontal drags count in either direction; vertical dismissal requires a
+ * downward drag (`offsetY > 0`), so upward drags and upward flings never
+ * dismiss. Both distance (px) and fling velocity (px/s) are compared against
+ * their thresholds. Accepts positional values or a single gesture object.
+ */
+export function shouldDismissUpdateSwipe(gesture: UpdateSwipeGesture): boolean;
+export function shouldDismissUpdateSwipe(
+  offsetX: number,
+  offsetY: number,
+  velocityX: number,
+  velocityY: number,
+  distanceThreshold?: number,
+  flingThreshold?: number
+): boolean;
+export function shouldDismissUpdateSwipe(
+  input: number | UpdateSwipeGesture,
+  offsetY?: number,
+  velocityX?: number,
+  velocityY?: number,
+  distanceThreshold = SWIPE_DISTANCE_THRESHOLD,
+  flingThreshold = SWIPE_FLING_THRESHOLD
+): boolean {
+  let offsetX: number;
+  let verticalOffset: number;
+  let horizontalVelocity: number;
+  let verticalVelocity: number;
+  let distance: number;
+  let fling: number;
+  if (typeof input === 'object' && input !== null) {
+    offsetX = input.offsetX;
+    verticalOffset = input.offsetY;
+    horizontalVelocity = input.velocityX;
+    verticalVelocity = input.velocityY;
+    distance = input.distanceThreshold ?? SWIPE_DISTANCE_THRESHOLD;
+    fling = input.flingThreshold ?? SWIPE_FLING_THRESHOLD;
+  } else {
+    offsetX = input;
+    verticalOffset = offsetY ?? Number.NaN;
+    horizontalVelocity = velocityX ?? Number.NaN;
+    verticalVelocity = velocityY ?? Number.NaN;
+    distance = distanceThreshold;
+    fling = flingThreshold;
+  }
+  if (
+    !Number.isFinite(offsetX) ||
+    !Number.isFinite(verticalOffset) ||
+    !Number.isFinite(horizontalVelocity) ||
+    !Number.isFinite(verticalVelocity) ||
+    !Number.isFinite(distance) ||
+    !Number.isFinite(fling)
+  ) {
+    return false;
+  }
+  const horizontalDismiss = Math.abs(offsetX) >= distance || Math.abs(horizontalVelocity) >= fling;
+  const downwardDismiss =
+    verticalOffset > 0 && (verticalOffset >= distance || verticalVelocity >= fling);
+  return horizontalDismiss || downwardDismiss;
+}
+
 /** State of the update subsystem as shown in Settings. */
 export interface UpdateUiState {
   currentVersion: string;

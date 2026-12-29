@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { createReadStream, constants as fsConstants } from 'node:fs';
+import { createReadStream, constants as fsConstants, readFileSync } from 'node:fs';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import {
@@ -69,6 +69,7 @@ const MAX_RELEASE_FILE_BYTES = 2 * 1024 * 1024;
 const MAX_UPDATE_BYTES = 512 * 1024 * 1024;
 const DOWNLOAD_TIMEOUT_MS = 30 * 60 * 1000;
 const CHECK_TIMEOUT_MS = 20 * 1000;
+const UPDATE_STATE_FILE = 'update-state.json';
 
 function userAgentFor(version: string): string {
   return `Muify/${version} (Linux)`;
@@ -103,9 +104,10 @@ function clampPercent(received: number, total: number): number {
  * so tests can exercise the real check/download/verify/install code against a
  * temporary userData directory and a mocked GitHub API.
  *
- * It only ever writes inside `<userData>/updates` (and the AppImage's own
- * directory when self-replacing), so library.json, playlists.json, state.json
- * and settings.json are never modified by an update.
+ * It only ever writes inside `<userData>/updates`, a small update-state.json
+ * cache next to it (and the AppImage's own directory when self-replacing), so
+ * library.json, playlists.json, state.json and settings.json are never modified
+ * by an update.
  */
 export class UpdateManager {
   private readonly userDataDir: string;
@@ -139,6 +141,43 @@ export class UpdateManager {
     this.pid = options.pid ?? process.pid;
     this.onStateChanged = options.onStateChanged;
     this.onProgress = options.onProgress;
+    this.restorePersistedState();
+  }
+
+  /**
+   * Restore the last successful check result so a cold start inside the 24 h
+   * automatic-check window still shows a previously discovered update.
+   */
+  private restorePersistedState(): void {
+    try {
+      const raw = readFileSync(path.join(this.userDataDir, UPDATE_STATE_FILE), 'utf8');
+      if (raw.length > MAX_RELEASE_FILE_BYTES) return;
+      const parsed = JSON.parse(raw) as { checkedAt?: unknown; result?: unknown };
+      if (typeof parsed !== 'object' || parsed === null) return;
+      const result = parsed.result as UpdateCheckResult | null;
+      if (!result || typeof result !== 'object') return;
+      if (result.status !== 'available' && result.status !== 'up-to-date' && result.status !== 'ignored') return;
+      if (result.currentVersion !== this.currentVersion) return;
+      this.result = result;
+      this.checkedAt = typeof parsed.checkedAt === 'number' && Number.isFinite(parsed.checkedAt) ? parsed.checkedAt : null;
+      if (result.status === 'available' && result.release && result.asset && result.kind) {
+        this.available = { release: result.release, asset: result.asset, kind: result.kind };
+      }
+    } catch {
+      // Missing or corrupt update cache is harmless; the next check rewrites it.
+    }
+  }
+
+  private async persistState(): Promise<void> {
+    try {
+      await fs.writeFile(
+        path.join(this.userDataDir, UPDATE_STATE_FILE),
+        JSON.stringify({ checkedAt: this.checkedAt, result: this.result }),
+        'utf8'
+      );
+    } catch {
+      // Best-effort cache only; update checks still work without it.
+    }
   }
 
   getDownloadDirectory(): string {
@@ -227,21 +266,26 @@ export class UpdateManager {
     this.checking = false;
     this.checkedAt = this.now();
     this.error = nextError;
-    this.result = nextError ? null : nextResult;
-    this.available = nextError ? null : nextAvailable;
-    // Keep an already-downloaded file only when a manual re-check resolves to
-    // the very same asset; otherwise reset the download panel.
+    // A transient network/refresh failure must not discard a release that was
+    // already found (or a verified download of it). A later successful check
+    // replaces this state normally.
+    this.result = nextError ? this.result : nextResult;
+    this.available = nextError ? this.available : nextAvailable;
+    // Keep an already-downloaded file only when a check resolves to the very
+    // same asset; otherwise reset the download panel.
+    const retained = this.available;
     const keepReady =
       this.ready &&
       this.download &&
       this.download.status === 'ready' &&
-      nextAvailable &&
-      this.ready.asset.name === nextAvailable.asset.name &&
-      this.ready.asset.downloadUrl === nextAvailable.asset.downloadUrl;
+      retained &&
+      this.ready.asset.name === retained.asset.name &&
+      this.ready.asset.downloadUrl === retained.asset.downloadUrl;
     if (!keepReady) {
       this.download = null;
       this.ready = null;
     }
+    if (nextError === null) await this.persistState();
     this.emitState();
     return this.getUiState();
   }

@@ -9,6 +9,7 @@ import type { NowPlayingTab } from './components/NowPlayingPanel';
 import { PlaybackBar } from './components/PlaybackBar';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
+import { UpdatePrompt } from './components/UpdatePrompt';
 import { HomeScreen } from './screens/HomeScreen';
 
 const AlbumScreen = lazy(() => import('./screens/AlbumScreen').then((module) => ({ default: module.AlbumScreen })));
@@ -112,6 +113,15 @@ function isTypingTarget(target: EventTarget | null): boolean {
   return false;
 }
 
+function isActivatableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return (
+    target.closest(
+      'button, a, summary, [role="button"], [role="link"], [role="switch"], [role="checkbox"], [role="tab"], [role="menuitem"]'
+    ) !== null
+  );
+}
+
 const NOW_PLAYING_STORAGE_KEY = 'muify.nowPlayingOpen';
 
 export function AppShell() {
@@ -157,6 +167,7 @@ export function AppShell() {
       if (event.ctrlKey || event.metaKey || event.altKey) return;
       if (event.defaultPrevented) return;
       if (isTypingTarget(event.target)) return;
+      if (isActivatableTarget(event.target)) return;
       if (document.querySelector('dialog[open]')) return;
       if (contextMenuRef.current) return;
       event.preventDefault();
@@ -254,6 +265,7 @@ export function AppShell() {
         onTogglePanel={() => setNowOpen((open) => !open)}
         onOpenQueue={handleOpenQueue}
       />
+      <UpdatePrompt />
       {dragActive ? (
         <div className="drop-overlay" aria-hidden="true">
           <div className="drop-overlay__card">

@@ -161,6 +161,49 @@ describe('UpdateManager checks', () => {
     });
     expect((await offline.checkLatest()).error).toMatch(/Couldn’t reach GitHub/);
   });
+
+  it('keeps a previously available release and verified download when a refresh fails', async () => {
+    const userData = tempDir();
+    let failing = false;
+    const healthy = makeFetch();
+    const fetchImpl: FetchLike = async (url, init) => {
+      if (failing) throw new TypeError('fetch failed');
+      return healthy.fetchImpl(url, init);
+    };
+    const manager = new UpdateManager({ userDataDir: userData, currentVersion: '1.0.0', fetchImpl });
+    const first = await manager.checkLatest();
+    expect(first.result).toMatchObject({ status: 'available', latestVersion: '1.2.0' });
+    const downloaded = await manager.downloadLatest();
+    expect(downloaded.download?.status).toBe('ready');
+
+    failing = true;
+    const refreshed = await manager.checkLatest();
+    expect(refreshed.error).toMatch(/Couldn’t reach GitHub/);
+    expect(refreshed.result).toMatchObject({ status: 'available', latestVersion: '1.2.0' });
+    expect(refreshed.download?.status).toBe('ready');
+    expect(manager.getUiState().result?.status).toBe('available');
+    // The retained download can still be installed after the transient error.
+    expect(manager.getUiState().download?.status).toBe('ready');
+  });
+
+  it('restores the last available release across restarts and ignores stale version caches', async () => {
+    const userData = tempDir();
+    const first = new UpdateManager({ userDataDir: userData, currentVersion: '1.0.0', fetchImpl: makeFetch().fetchImpl });
+    expect((await first.checkLatest()).result?.status).toBe('available');
+
+    const restarted = new UpdateManager({
+      userDataDir: userData,
+      currentVersion: '1.0.0',
+      fetchImpl: async () => {
+        throw new Error('restored state must not fetch before a check runs');
+      }
+    });
+    expect(restarted.getUiState().result).toMatchObject({ status: 'available', latestVersion: '1.2.0' });
+    expect(restarted.getUiState().result?.asset?.name).toBe(APP_NAME);
+
+    const upgraded = new UpdateManager({ userDataDir: userData, currentVersion: '1.2.0', fetchImpl: makeFetch().fetchImpl });
+    expect(upgraded.getUiState().result).toBeNull();
+  });
 });
 
 describe('UpdateManager download + verification', () => {

@@ -9,6 +9,7 @@ import {
   findChecksumAsset,
   formatSemver,
   installInstructions,
+  isAutomaticUpdateCheckDue,
   isNewerVersion,
   isTrustedDownloadUrl,
   parseChecksumText,
@@ -18,6 +19,9 @@ import {
   planAppImageInstall,
   sanitizeAssetFileName,
   shellQuote,
+  shouldDismissUpdateSwipe,
+  shouldShowUpdatePrompt,
+  UPDATE_CHECK_INTERVAL_MS,
   updatesDirectory
 } from '../src/shared/update-core';
 import type { ReleaseAsset } from '../src/shared/update-core';
@@ -244,5 +248,83 @@ describe('download URLs, checksums and paths', () => {
     expect(deb.steps.join(' ')).toMatch(/library and playlists stay/i);
     const appimage = installInstructions('appimage', '/home/me/My Apps/muify.AppImage');
     expect(appimage.command).toBe("chmod +x '/home/me/My Apps/muify.AppImage' && '/home/me/My Apps/muify.AppImage'");
+  });
+});
+
+describe('update prompt swipe dismissal', () => {
+  it('dismisses horizontal drags in either direction once past the distance threshold', () => {
+    expect(shouldDismissUpdateSwipe(56, 0, 0, 0, 56, 520)).toBe(true);
+    expect(shouldDismissUpdateSwipe(-56, 0, 0, 0, 56, 520)).toBe(true);
+    expect(shouldDismissUpdateSwipe(55.9, 0, 0, 0, 56, 520)).toBe(false);
+    expect(shouldDismissUpdateSwipe(-55.9, 0, 0, 0, 56, 520)).toBe(false);
+    expect(shouldDismissUpdateSwipe(20, 10, 0, 0, 56, 520)).toBe(false);
+  });
+
+  it('dismisses downward drags and downward flings but never upward drags', () => {
+    expect(shouldDismissUpdateSwipe(0, 56, 0, 0, 56, 520)).toBe(true);
+    expect(shouldDismissUpdateSwipe(8, 57, 0, 0, 56, 520)).toBe(true);
+    expect(shouldDismissUpdateSwipe(0, 20, 0, 300, 56, 520)).toBe(false);
+    expect(shouldDismissUpdateSwipe(0, 20, 0, 520, 56, 520)).toBe(true);
+    expect(shouldDismissUpdateSwipe(0, 0, 0, 900, 56, 520)).toBe(false);
+    expect(shouldDismissUpdateSwipe(0, -56, 0, 0, 56, 520)).toBe(false);
+    expect(shouldDismissUpdateSwipe(0, -20, 0, -900, 56, 520)).toBe(false);
+    expect(shouldDismissUpdateSwipe(0, -20, 0, 900, 56, 520)).toBe(false);
+  });
+
+  it('dismisses horizontal flings in either direction and ignores slow drags', () => {
+    expect(shouldDismissUpdateSwipe(12, 0, 520, 0, 56, 520)).toBe(true);
+    expect(shouldDismissUpdateSwipe(-12, 0, -520, 0, 56, 520)).toBe(true);
+    expect(shouldDismissUpdateSwipe(12, 0, 519, 0, 56, 520)).toBe(false);
+    expect(shouldDismissUpdateSwipe(-12, 0, -519, 0, 56, 520)).toBe(false);
+    expect(shouldDismissUpdateSwipe(30, 30, 200, 200, 56, 520)).toBe(false);
+  });
+
+  it('honours custom thresholds and rejects non-finite input', () => {
+    expect(shouldDismissUpdateSwipe(24, 0, 0, 0, 20, 520)).toBe(true);
+    expect(shouldDismissUpdateSwipe(0, 24, 0, 0, 20, 520)).toBe(true);
+    expect(shouldDismissUpdateSwipe(0, 0, 0, 400, 56, 300)).toBe(false);
+    expect(shouldDismissUpdateSwipe(0, 1, 0, 400, 56, 300)).toBe(true);
+    expect(shouldDismissUpdateSwipe(Number.NaN, 0, 0, 0, 56, 520)).toBe(false);
+    expect(shouldDismissUpdateSwipe(100, 0, 0, Number.POSITIVE_INFINITY, 56, 520)).toBe(false);
+  });
+
+  it('also accepts a gesture object and optional thresholds', () => {
+    expect(shouldDismissUpdateSwipe({ offsetX: 0, offsetY: 0, velocityX: -600, velocityY: 0 })).toBe(true);
+    expect(shouldDismissUpdateSwipe({ offsetX: 0, offsetY: -80, velocityX: 0, velocityY: -600 })).toBe(false);
+    expect(
+      shouldDismissUpdateSwipe({
+        offsetX: 0,
+        offsetY: 0,
+        velocityX: 0,
+        velocityY: 400,
+        distanceThreshold: 56,
+        flingThreshold: 300
+      })
+    ).toBe(false);
+    expect(shouldDismissUpdateSwipe(80, 0, 0, 0)).toBe(true);
+  });
+});
+
+
+describe('update prompt visibility and automatic check schedule', () => {
+  it('shows a prompt only for a non-blank, non-dismissed version', () => {
+    expect(shouldShowUpdatePrompt('1.2.1', null)).toBe(true);
+    expect(shouldShowUpdatePrompt('1.2.1', '')).toBe(true);
+    expect(shouldShowUpdatePrompt('1.2.1', '1.2.0')).toBe(true);
+    expect(shouldShowUpdatePrompt(' 1.2.1 ', '1.2.1')).toBe(false);
+    expect(shouldShowUpdatePrompt(null, null)).toBe(false);
+    expect(shouldShowUpdatePrompt('', '')).toBe(false);
+    expect(shouldShowUpdatePrompt('   ', '1.2.1')).toBe(false);
+  });
+
+  it('runs automatic checks only when enabled and 24 hours have elapsed', () => {
+    const now = 1_800_000_000_000;
+    expect(isAutomaticUpdateCheckDue(false, null, now)).toBe(false);
+    expect(isAutomaticUpdateCheckDue(false, now - UPDATE_CHECK_INTERVAL_MS, now)).toBe(false);
+    expect(isAutomaticUpdateCheckDue(true, null, now)).toBe(true);
+    expect(isAutomaticUpdateCheckDue(true, now - 1000, now)).toBe(false);
+    expect(isAutomaticUpdateCheckDue(true, now - UPDATE_CHECK_INTERVAL_MS + 1, now)).toBe(false);
+    expect(isAutomaticUpdateCheckDue(true, now - UPDATE_CHECK_INTERVAL_MS, now)).toBe(true);
+    expect(isAutomaticUpdateCheckDue(true, now + 60_000, now)).toBe(true);
   });
 });

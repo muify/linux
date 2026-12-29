@@ -220,7 +220,15 @@ Sections MUST be reachable directly by route:
   permissive search toggle/licenses, Torrents opt-in + safety text, Direct URL, Spotify
   backup import, local folders, provider registry/credits.
 - **SET-UI-04 Software updates:** current version, check/download/install, release notes,
-  progress, automatic check toggle, error states.
+  progress, automatic check toggle, error states. When a newer compatible release is
+  available, a compact update card slides up from the bottom above the playback bar across
+  all routes, announced politely. It can be swiped away in either horizontal direction or
+  downward (mouse or touch), dismissed with an accessible close button, or opened with
+  **Update**, which routes to Settings → Software updates. It stays hidden for that version
+  across restarts, respects reduced motion, shifts the toast stack upward so they never
+  overlap, and clears immediately when the update is no longer available. Automatic checks
+  run at launch and every six hours while the app stays open, still throttled to once per
+  24 hours and gated by `autoCheckUpdates`.
 - **SET-UI-05 About:** version, licences/attribution (Figtree OFL, samples CC-BY), source
   link, privacy summary.
 
