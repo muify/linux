@@ -6,6 +6,9 @@ import type { DownloadTask, SmartDownloadState } from '../../../shared/downloads
 import type { TorrentTask } from '../../../shared/torrent';
 import type { ScanProgress } from '../../../shared/types';
 import { useToast } from './toast';
+import { useI18n } from '../i18n';
+import type { AppLanguage, TFunction } from '../i18n';
+import { formatNumber } from '../i18n/format';
 
 interface ActivityContextValue {
   scan: ScanProgress | null;
@@ -18,13 +21,13 @@ interface ActivityContextValue {
   smartStateFor: (trackId: string) => SmartDownloadState | null;
 }
 
-function scanSummary(progress: ScanProgress): string {
+function scanSummary(t: TFunction, language: AppLanguage, progress: ScanProgress): string {
   const parts: string[] = [];
-  if (progress.added > 0) parts.push(`${progress.added} added`);
-  if (progress.updated > 0) parts.push(`${progress.updated} updated`);
-  if (progress.removed > 0) parts.push(`${progress.removed} removed`);
-  if (parts.length === 0) return 'Library is up to date.';
-  return `Library updated: ${parts.join(', ')}.`;
+  if (progress.added > 0) parts.push(t('activity.added', { count: formatNumber(language, progress.added) }));
+  if (progress.updated > 0) parts.push(t('activity.updated', { count: formatNumber(language, progress.updated) }));
+  if (progress.removed > 0) parts.push(t('activity.removed', { count: formatNumber(language, progress.removed) }));
+  if (parts.length === 0) return t('activity.upToDate');
+  return t('activity.libraryUpdated', { parts: parts.join(language === 'fa' ? '، ' : ', ') });
 }
 
 const ActivityContext = createContext<ActivityContextValue | null>(null);
@@ -41,6 +44,7 @@ export function useActivity(): ActivityContextValue {
  */
 export function ActivityProvider({ initial, children }: { initial: BootstrapData; children: ReactNode }) {
   const { toast } = useToast();
+  const { t, language } = useI18n();
   const [scan, setScan] = useState<ScanProgress | null>(initial.scan);
   const [enrichmentProgress, setEnrichmentProgress] = useState<EnrichmentProgress>(initial.enrichmentProgress);
   const [downloads, setDownloads] = useState<DownloadTask[]>(initial.downloads);
@@ -58,10 +62,10 @@ export function ActivityProvider({ initial, children }: { initial: BootstrapData
         if (progress.warnings.length > 0) {
           toast(progress.warnings[0], 'error');
         } else if (changed) {
-          toast(scanSummary(progress), 'success');
+          toast(scanSummary(t, language, progress), 'success');
         }
       } else if (progress.phase === 'error' && previous?.phase !== 'error') {
-        toast(progress.warnings[progress.warnings.length - 1] ?? 'The library scan failed.', 'error');
+        toast(progress.warnings[progress.warnings.length - 1] ?? t('activity.scanFailed'), 'error');
       }
     });
     const offEnrichmentProgress = window.muify.onEnrichmentProgress((progress) => setEnrichmentProgress(progress));
@@ -75,7 +79,7 @@ export function ActivityProvider({ initial, children }: { initial: BootstrapData
       offSmartDownloads();
       offTorrents();
     };
-  }, [toast]);
+  }, [toast, t, language]);
 
   const downloadTaskFor = useCallback(
     (trackId: string) => downloads.find((task) => task.trackId === trackId) ?? null,

@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { cx } from '../utils';
+import { useI18n } from '../i18n';
 import { MoreIcon, PauseIcon, PlayIcon, ShuffleIcon } from './Icons';
 
 interface DetailActionsProps {
@@ -20,9 +21,10 @@ export function DetailActions({
   onPlay,
   onShuffle,
   onMore,
-  moreLabel = 'More options',
+  moreLabel,
   children
 }: DetailActionsProps) {
+  const { t } = useI18n();
   const showPause = active && playing;
   return (
     <div className="detail-actions">
@@ -31,8 +33,8 @@ export function DetailActions({
         className={cx('hero-play', showPause && 'is-playing')}
         onClick={onPlay}
         disabled={!canPlay}
-        aria-label={showPause ? 'Pause' : 'Play'}
-        title={showPause ? 'Pause' : 'Play'}
+        aria-label={showPause ? t('common.pause') : t('common.play')}
+        title={showPause ? t('common.pause') : t('common.play')}
       >
         {showPause ? <PauseIcon size={26} /> : <PlayIcon size={26} />}
       </button>
@@ -41,8 +43,8 @@ export function DetailActions({
         className="hero-shuffle"
         onClick={onShuffle}
         disabled={!canPlay}
-        aria-label="Shuffle play"
-        title="Shuffle play"
+        aria-label={t('common.shuffle')}
+        title={t('common.shuffle')}
       >
         <ShuffleIcon size={26} />
       </button>
@@ -52,8 +54,8 @@ export function DetailActions({
           type="button"
           className="icon-btn detail-actions__more"
           onClick={(event) => onMore(event.currentTarget)}
-          aria-label={moreLabel}
-          title="More options"
+          aria-label={moreLabel ?? t('common.moreOptions')}
+          title={t('common.moreOptions')}
         >
           <MoreIcon size={24} />
         </button>

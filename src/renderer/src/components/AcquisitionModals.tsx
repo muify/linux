@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
-import { formatBytes, formatDuration, formatLongDuration } from '../../../shared/library';
+import { formatBytes, formatDuration } from '../../../shared/library';
 import { validateHttpsUrl } from '../../../shared/network';
 import type { LegalSourceMatch } from '../../../shared/smart-match';
 import type { TorrentPickResult } from '../../../shared/api';
@@ -9,6 +9,11 @@ import { useLibrary } from '../state/library';
 import { useToast } from '../state/toast';
 import { useUI } from '../state/ui';
 import { cleanErrorMessage, safeWebLink } from '../utils';
+import { useI18n } from '../i18n';
+import type { TFunction } from '../i18n';
+import { formatLocalLongDuration, formatNumber } from '../i18n/format';
+import { localizeSourceName, localizeUrlValidationError } from '../i18n/helpers';
+import { localizeBackendMessage } from '../i18n/backend';
 import { CoverArt } from './CoverArt';
 import {
   AlertIcon,
@@ -25,18 +30,18 @@ import {
 } from './Icons';
 import { Modal } from './Modal';
 
-function qualityLabel(quality: string): string {
+function qualityLabel(t: TFunction, quality: string): string {
   switch (quality) {
     case 'hi_res':
-      return 'Hi-Res';
+      return t('acquire.quality.hi_res');
     case 'lossless':
-      return 'Lossless';
+      return t('acquire.quality.lossless');
     case 'high':
-      return 'High';
+      return t('acquire.quality.high');
     case 'mp3':
-      return 'MP3';
+      return t('acquire.quality.mp3');
     default:
-      return 'Audio';
+      return t('acquire.quality.audio');
   }
 }
 
@@ -57,6 +62,7 @@ export function DirectUrlModal({
   initialAlbum?: string;
   onClose: () => void;
 }) {
+  const { t, language } = useI18n();
   const { tracksById, downloadDirectUrl } = useLibrary();
   const existing = attachTrackId ? tracksById[attachTrackId] : undefined;
   const [url, setUrl] = useState('');
@@ -72,11 +78,11 @@ export function DirectUrlModal({
     if (busy) return;
     const validation = validateHttpsUrl(url);
     if (!validation.ok) {
-      setError(validation.error ?? 'Enter a valid https:// audio link.');
+      setError(localizeUrlValidationError(t, validation.error));
       return;
     }
     if (!rights) {
-      setError('Confirm that you have the right to download and keep this audio.');
+      setError(t('acquire.direct.rightsError'));
       return;
     }
     setError(null);
@@ -94,14 +100,14 @@ export function DirectUrlModal({
 
   return (
     <Modal
-      title={existing ? `Attach audio to “${existing.title}”` : 'Add audio from a direct link'}
-      description="Download an audio file from a direct https:// link you have the right to save. Muify checks the response is real audio before importing it."
+      title={existing ? t('acquire.direct.attachTitle', { title: existing.title }) : t('acquire.direct.title')}
+      description={t('acquire.direct.description')}
       onClose={onClose}
       size="md"
       footer={
         <>
           <button type="button" className="btn btn--ghost" onClick={onClose} disabled={busy}>
-            Cancel
+            {t('common.cancel')}
           </button>
           <button
             type="submit"
@@ -110,14 +116,14 @@ export function DirectUrlModal({
             disabled={busy || url.trim().length === 0 || !rights}
           >
             <DownloadIcon size={16} />
-            {busy ? 'Starting…' : 'Download audio'}
+            {busy ? t('common.starting') : t('acquire.direct.downloadAudio')}
           </button>
         </>
       }
     >
       <form id="direct-url-form" className="form-stack" onSubmit={(event) => void handleSubmit(event)} noValidate>
         <label className="field">
-          <span className="field__label">Audio URL</span>
+          <span className="field__label">{t('acquire.direct.audioUrl')}</span>
           <input
             className="input"
             type="url"
@@ -132,24 +138,24 @@ export function DirectUrlModal({
             data-autofocus
             aria-invalid={Boolean(error)}
           />
-          <span className="field__hint field__hint--left">Only direct https:// links to audio files are accepted.</span>
+          <span className="field__hint field__hint--left">{t('acquire.direct.urlHint')}</span>
         </label>
         <div className="source-form__grid">
           <label className="field">
             <span className="field__label">
-              Title <span className="field__optional">optional</span>
+              {t('acquire.direct.titleLabel')} <span className="field__optional">{t('modal.optional')}</span>
             </span>
             <input className="input" type="text" value={title} onChange={(event) => setTitle(event.target.value)} maxLength={300} />
           </label>
           <label className="field">
             <span className="field__label">
-              Artist <span className="field__optional">optional</span>
+              {t('acquire.direct.artist')} <span className="field__optional">{t('modal.optional')}</span>
             </span>
             <input className="input" type="text" value={artist} onChange={(event) => setArtist(event.target.value)} maxLength={300} />
           </label>
           <label className="field">
             <span className="field__label">
-              Album <span className="field__optional">optional</span>
+              {t('acquire.direct.album')} <span className="field__optional">{t('modal.optional')}</span>
             </span>
             <input className="input" type="text" value={album} onChange={(event) => setAlbum(event.target.value)} maxLength={300} />
           </label>
@@ -164,8 +170,8 @@ export function DirectUrlModal({
             }}
           />
           <span>
-            <strong>I have the right to download and keep this audio.</strong>
-            <span>Muify saves the file to your device and keeps it in your local library.</span>
+            <strong>{t('acquire.direct.rights')}</strong>
+            <span>{t('acquire.direct.rightsNote')}</span>
           </span>
         </label>
         {error ? (
@@ -182,20 +188,21 @@ export function DirectUrlModal({
 // Legal source finder
 // ---------------------------------------------------------------------------
 
-function verdictLabel(verdict: LegalSourceMatch['verdict']): string {
+function verdictLabel(t: TFunction, verdict: LegalSourceMatch['verdict']): string {
   switch (verdict) {
     case 'exact':
-      return 'Exact match';
+      return t('acquire.legal.exact');
     case 'strong':
-      return 'Strong match';
+      return t('acquire.legal.strong');
     case 'possible':
-      return 'Possible match';
+      return t('acquire.legal.possible');
     default:
-      return 'Low match';
+      return t('acquire.legal.low');
   }
 }
 
 export function LegalSourcesModal({ trackId, onClose }: { trackId: string; onClose: () => void }) {
+  const { t, language } = useI18n();
   const { tracksById, settings } = useLibrary();
   const { openModal } = useUI();
   const { toast } = useToast();
@@ -215,7 +222,7 @@ export function LegalSourcesModal({ trackId, onClose }: { trackId: string; onClo
         if (alive) setSources(results);
       })
       .catch((reason: unknown) => {
-        if (alive) setError(cleanErrorMessage(reason, 'Licensed sources could not be searched right now.'));
+        if (alive) setError(localizeBackendMessage(t, language, cleanErrorMessage(reason, t('acquire.legal.errorFallback'))));
       });
     return () => {
       alive = false;
@@ -230,9 +237,9 @@ export function LegalSourcesModal({ trackId, onClose }: { trackId: string; onClo
     try {
       const task = await window.muify.downloadArchiveMatch(trackId, match);
       setDownloaded((current) => new Set(current).add(index));
-      toast(`Downloading “${task.title || match.track.title}” from Internet Archive…`, 'success');
+      toast(t('acquire.legal.downloadingToast', { title: task.title || match.track.title }), 'success');
     } catch (reason) {
-      toast(cleanErrorMessage(reason, 'That source could not be downloaded.'), 'error');
+      toast(localizeBackendMessage(t, language, cleanErrorMessage(reason, t('acquire.legal.downloadError'))), 'error');
     } finally {
       setBusyIndex(null);
     }
@@ -240,8 +247,8 @@ export function LegalSourcesModal({ trackId, onClose }: { trackId: string; onClo
 
   return (
     <Modal
-      title="Find exact licensed source"
-      description={`Searching Creative Commons / public-domain collections for “${track.title}” by ${track.artist}.`}
+      title={t('acquire.legal.title')}
+      description={t('acquire.legal.description', { title: track.title, artist: track.artist })}
       onClose={onClose}
       size="lg"
       footer={
@@ -253,7 +260,7 @@ export function LegalSourcesModal({ trackId, onClose }: { trackId: string; onClo
               onClick={() => openModal({ type: 'torrents', query: `${track.artist} ${track.title}`.trim() })}
             >
               <SearchIcon size={16} />
-              Search torrents
+              {t('menu.searchTorrents')}
             </button>
           ) : null}
           <button
@@ -262,10 +269,10 @@ export function LegalSourcesModal({ trackId, onClose }: { trackId: string; onClo
             onClick={() => openModal({ type: 'directUrl', attachTrackId: track.id, title: track.title, artist: track.artist, album: track.album })}
           >
             <LinkIcon size={16} />
-            Attach audio from link
+            {t('menu.attachAudio')}
           </button>
           <button type="button" className="btn btn--ghost" onClick={onClose}>
-            Close
+            {t('common.close')}
           </button>
         </>
       }
@@ -285,7 +292,7 @@ export function LegalSourcesModal({ trackId, onClose }: { trackId: string; onClo
       {sources === null && !error ? (
         <div className="source-loading" role="status" aria-live="polite">
           <span className="spinner" aria-hidden="true" />
-          Searching Internet Archive netlabels and public-domain collections…
+          {t('acquire.legal.searching')}
         </div>
       ) : error ? (
         <div className="settings-callout settings-callout--error" role="alert">
@@ -293,7 +300,7 @@ export function LegalSourcesModal({ trackId, onClose }: { trackId: string; onClo
             <AlertIcon size={20} />
           </span>
           <div>
-            <strong>Couldn’t search licensed sources</strong>
+            <strong>{t('acquire.legal.errorTitle')}</strong>
             <p>{error}</p>
           </div>
         </div>
@@ -302,20 +309,17 @@ export function LegalSourcesModal({ trackId, onClose }: { trackId: string; onClo
           <span className="panel-empty__icon" aria-hidden="true">
             <ShieldIcon size={24} />
           </span>
-          <p className="panel-empty__title">No licensed match found</p>
-          <p className="panel-empty__text">
-            No exact Creative Commons or public-domain match turned up. You can attach a link to audio you have the right to use,
-            search the Internet Archive yourself, or enable torrent search in Settings → Music sources.
-          </p>
+          <p className="panel-empty__title">{t('acquire.legal.emptyTitle')}</p>
+          <p className="panel-empty__text">{t('acquire.legal.emptyText')}</p>
         </div>
       ) : (
-        <ul className="source-results" aria-label="Licensed source matches">
+        <ul className="source-results" aria-label={t('acquire.legal.matchesAria')}>
           {sources!.map((match, index) => (
             <li key={`${match.identifier}-${match.track.fileName}`} className="source-result">
               <div className="source-result__head">
-                <span className={`match-badge match-badge--${match.verdict}`}>{verdictLabel(match.verdict)}</span>
-                <span className="source-result__confidence">{Math.round(match.confidence * 100)}% confidence</span>
-                {match.pinnable ? <span className="source-result__pin">Auto-download eligible</span> : null}
+                <span className={`match-badge match-badge--${match.verdict}`}>{verdictLabel(t, match.verdict)}</span>
+                <span className="source-result__confidence">{t('acquire.legal.confidence', { percent: formatNumber(language, Math.round(match.confidence * 100)) })}</span>
+                {match.pinnable ? <span className="source-result__pin">{t('acquire.legal.autoEligible')}</span> : null}
               </div>
               <div className="source-result__body">
                 <strong>{match.track.title}</strong>
@@ -337,7 +341,7 @@ export function LegalSourcesModal({ trackId, onClose }: { trackId: string; onClo
                   onClick={() => void downloadMatch(match, index)}
                 >
                   {downloaded.has(index) ? <CheckCircleIcon size={15} /> : <DownloadIcon size={15} />}
-                  {downloaded.has(index) ? 'Queued' : busyIndex === index ? 'Starting…' : 'Download'}
+                  {downloaded.has(index) ? t('acquire.legal.queued') : busyIndex === index ? t('common.starting') : t('common.download')}
                 </button>
                 <button
                   type="button"
@@ -345,7 +349,7 @@ export function LegalSourcesModal({ trackId, onClose }: { trackId: string; onClo
                   onClick={() => safeWebLink(match.itemPageUrl || match.track.sourceUrl)}
                 >
                   <ExternalLinkIcon size={15} />
-                  Source
+                  {t('acquire.legal.source')}
                 </button>
               </div>
             </li>
@@ -361,6 +365,7 @@ export function LegalSourcesModal({ trackId, onClose }: { trackId: string; onClo
 // ---------------------------------------------------------------------------
 
 export function TorrentsModal({ initialQuery, onClose }: { initialQuery?: string; onClose: () => void }) {
+  const { t, language } = useI18n();
   const { settings, updateSettings } = useLibrary();
   const { toast } = useToast();
   const [confirmed, setConfirmed] = useState(false);
@@ -379,7 +384,7 @@ export function TorrentsModal({ initialQuery, onClose }: { initialQuery?: string
   const runSearch = async (rawQuery?: string) => {
     const q = (rawQuery ?? query).trim();
     if (q.length < 2) {
-      toast('Type at least 2 characters to search torrents.', 'info');
+      toast(t('acquire.torrents.minChars'), 'info');
       return;
     }
     setQuery(q);
@@ -391,7 +396,7 @@ export function TorrentsModal({ initialQuery, onClose }: { initialQuery?: string
       setErrors(result.errors);
     } catch (reason) {
       setHits([]);
-      setErrors([cleanErrorMessage(reason, 'Torrent search failed.')]);
+      setErrors([localizeBackendMessage(t, language, cleanErrorMessage(reason, t('acquire.torrents.searchFailed')))]);
     } finally {
       setSearching(false);
     }
@@ -409,7 +414,7 @@ export function TorrentsModal({ initialQuery, onClose }: { initialQuery?: string
     setEnabling(true);
     const ok = await updateSettings({ torrentsEnabled: true });
     setEnabling(false);
-    if (ok) toast('Torrent search is enabled. Only download content you have the right to use.', 'info');
+    if (ok) toast(t('acquire.torrents.enabledToast'), 'info');
   };
 
   const addMagnetHit = async (hit: TorrentSearchHit) => {
@@ -421,10 +426,10 @@ export function TorrentsModal({ initialQuery, onClose }: { initialQuery?: string
         originLabel: hit.providerName,
         sourcePageUrl: hit.sourceUrl
       });
-      toast(`Added “${task.name}” — audio files will be imported when complete.`, 'success');
+      toast(t('acquire.torrents.addedImportToast', { name: task.name }), 'success');
       onClose();
     } catch (reason) {
-      toast(cleanErrorMessage(reason, 'That torrent could not be added.'), 'error');
+      toast(localizeBackendMessage(t, language, cleanErrorMessage(reason, t('acquire.torrents.addError'))), 'error');
     } finally {
       setBusy(false);
     }
@@ -440,11 +445,11 @@ export function TorrentsModal({ initialQuery, onClose }: { initialQuery?: string
       setBusy(true);
       try {
         const task = await window.muify.torrentAddMagnet(value);
-        toast(`Added “${task.name}” — selecting audio files automatically.`, 'success');
+        toast(t('acquire.torrents.addedSelectingToast', { name: task.name }), 'success');
         setLink('');
         onClose();
       } catch (reason) {
-        setLinkError(cleanErrorMessage(reason, 'That magnet link could not be added.'));
+        setLinkError(localizeBackendMessage(t, language, cleanErrorMessage(reason, t('acquire.torrents.magnetError'))));
       } finally {
         setBusy(false);
       }
@@ -452,17 +457,17 @@ export function TorrentsModal({ initialQuery, onClose }: { initialQuery?: string
     }
     const validation = validateHttpsUrl(value);
     if (!validation.ok || !validation.url) {
-      setLinkError(validation.error ?? 'Enter a magnet link or https:// .torrent URL.');
+      setLinkError(t('acquire.torrents.invalidLink'));
       return;
     }
     setBusy(true);
     try {
       const task = await window.muify.torrentAddUrl(validation.url);
-      toast(`Added “${task.name}” — audio files will be imported when complete.`, 'success');
+      toast(t('acquire.torrents.addedImportToast', { name: task.name }), 'success');
       setLink('');
       onClose();
     } catch (reason) {
-      setLinkError(cleanErrorMessage(reason, 'That torrent link could not be added.'));
+      setLinkError(localizeBackendMessage(t, language, cleanErrorMessage(reason, t('acquire.torrents.linkError'))));
     } finally {
       setBusy(false);
     }
@@ -478,7 +483,7 @@ export function TorrentsModal({ initialQuery, onClose }: { initialQuery?: string
         setSelected(new Set(result.defaultSelection));
       }
     } catch (reason) {
-      toast(cleanErrorMessage(reason, 'That .torrent file could not be opened.'), 'error');
+      toast(localizeBackendMessage(t, language, cleanErrorMessage(reason, t('acquire.torrents.pickError'))), 'error');
     } finally {
       setBusy(false);
     }
@@ -487,7 +492,7 @@ export function TorrentsModal({ initialQuery, onClose }: { initialQuery?: string
   const confirmPick = async () => {
     if (!pick || busy) return;
     if (selected.size === 0) {
-      toast('Select at least one audio file.', 'error');
+      toast(t('acquire.torrents.selectOne'), 'error');
       return;
     }
     setBusy(true);
@@ -495,12 +500,12 @@ export function TorrentsModal({ initialQuery, onClose }: { initialQuery?: string
       const task = await window.muify.torrentAddFile(pick.filePath, {
         name: pick.name,
         selectedIndices: [...selected].sort((a, b) => a - b),
-        originLabel: 'Torrent file'
+        originLabel: t('acquire.torrents.torrentFile')
       });
-      toast(`Added “${task.name}” to Downloads.`, 'success');
+      toast(t('acquire.torrents.addedDownloadsToast', { name: task.name }), 'success');
       onClose();
     } catch (reason) {
-      toast(cleanErrorMessage(reason, 'That torrent could not be added.'), 'error');
+      toast(localizeBackendMessage(t, language, cleanErrorMessage(reason, t('acquire.torrents.addError'))), 'error');
     } finally {
       setBusy(false);
     }
@@ -510,33 +515,29 @@ export function TorrentsModal({ initialQuery, onClose }: { initialQuery?: string
 
   if (!enabled) {
     return (
-      <Modal title="Enable torrent search?" onClose={onClose} size="md">
+      <Modal title={t('acquire.torrents.enableTitle')} onClose={onClose} size="md">
         <div className="rights-warning">
           <span className="rights-warning__icon" aria-hidden="true">
             <ShieldIcon size={24} />
           </span>
           <div>
-            <strong>Torrents are off by default</strong>
-            <p>
-              Muify does not host or provide copyrighted content. Torrent search queries public indexes and downloads files from
-              other peers. Only search for and download music you have the legal right to obtain, and follow the laws where you
-              live.
-            </p>
+            <strong>{t('acquire.torrents.offTitle')}</strong>
+            <p>{t('acquire.torrents.offText')}</p>
           </div>
         </div>
         <label className="rights-confirm">
           <input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} data-autofocus />
           <span>
-            <strong>I understand I am responsible for what I download.</strong>
-            <span>I will only use torrent search for legal, licensed or public-domain audio.</span>
+            <strong>{t('acquire.torrents.rightsStrong')}</strong>
+            <span>{t('acquire.torrents.rightsText')}</span>
           </span>
         </label>
         <div className="source-actions">
           <button type="button" className="btn btn--primary" disabled={!confirmed || enabling} onClick={() => void enable()}>
-            {enabling ? 'Enabling…' : 'Enable torrent search'}
+            {enabling ? t('acquire.torrents.enabling') : t('acquire.torrents.enableButton')}
           </button>
           <button type="button" className="btn btn--ghost" onClick={onClose}>
-            Cancel
+            {t('common.cancel')}
           </button>
         </div>
       </Modal>
@@ -545,13 +546,13 @@ export function TorrentsModal({ initialQuery, onClose }: { initialQuery?: string
 
   return (
     <Modal
-      title="Torrent search"
-      description="Search public indexes and add a torrent. Only audio files are downloaded and imported into Local Files. You are responsible for having the right to download the content."
+      title={t('acquire.torrents.title')}
+      description={t('acquire.torrents.description')}
       onClose={onClose}
       size="lg"
       footer={
         <button type="button" className="btn btn--ghost" onClick={onClose}>
-          Close
+          {t('common.close')}
         </button>
       }
     >
@@ -561,19 +562,19 @@ export function TorrentsModal({ initialQuery, onClose }: { initialQuery?: string
             <div>
               <strong>{pick.preview.name}</strong>
               <span>
-                {formatBytes(pick.preview.totalBytes)} · {pick.preview.files.length} files · select audio to download
+                {t('acquire.torrents.pickMeta', { size: formatBytes(pick.preview.totalBytes), count: formatNumber(language, pick.preview.files.length) })}
               </span>
             </div>
-            <button type="button" className="icon-btn" onClick={() => setPick(null)} aria-label="Cancel file selection">
+            <button type="button" className="icon-btn" onClick={() => setPick(null)} aria-label={t('acquire.torrents.cancelSelection')}>
               <CloseIcon size={18} />
             </button>
           </div>
           {audioFiles.length === 0 ? (
             <p className="form-error" role="alert">
-              This torrent does not contain supported audio files.
+              {t('acquire.torrents.noAudio')}
             </p>
           ) : (
-            <ul className="torrent-files" aria-label="Audio files in torrent">
+            <ul className="torrent-files" aria-label={t('acquire.torrents.audioFilesAria')}>
               {audioFiles.map((file) => (
                 <li key={file.index}>
                   <label className="torrent-file">
@@ -601,10 +602,10 @@ export function TorrentsModal({ initialQuery, onClose }: { initialQuery?: string
           <div className="source-actions">
             <button type="button" className="btn btn--primary" disabled={busy || selected.size === 0} onClick={() => void confirmPick()}>
               <DownloadIcon size={16} />
-              {busy ? 'Adding…' : `Download ${selected.size} audio ${selected.size === 1 ? 'file' : 'files'}`}
+              {busy ? t('common.adding') : t(selected.size === 1 ? 'acquire.torrents.downloadFiles.one' : 'acquire.torrents.downloadFiles.other', { count: formatNumber(language, selected.size) })}
             </button>
             <button type="button" className="btn btn--outline" onClick={() => setPick(null)} disabled={busy}>
-              Back
+              {t('acquire.torrents.back')}
             </button>
           </div>
         </div>
@@ -624,20 +625,20 @@ export function TorrentsModal({ initialQuery, onClose }: { initialQuery?: string
               type="search"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search artist, album or track + quality"
-              aria-label="Search torrents"
+              placeholder={t('acquire.torrents.searchPlaceholder')}
+              aria-label={t('acquire.torrents.searchAria')}
               spellCheck={false}
               data-autofocus
             />
             <button type="submit" className="btn btn--primary btn--sm" disabled={searching || query.trim().length < 2}>
-              {searching ? 'Searching…' : 'Search'}
+              {searching ? t('common.searching') : t('archiveSearch.search')}
             </button>
           </form>
 
           <div className="torrent-add-row">
             <button type="button" className="btn btn--outline btn--sm" onClick={() => void pickFile()} disabled={busy}>
               <DownloadIcon size={15} />
-              Add .torrent file
+              {t('acquire.torrents.addFile')}
             </button>
             <form className="torrent-link-form" onSubmit={(event) => void addLink(event)}>
               <input
@@ -648,12 +649,12 @@ export function TorrentsModal({ initialQuery, onClose }: { initialQuery?: string
                   setLink(event.target.value);
                   if (linkError) setLinkError(null);
                 }}
-                placeholder="magnet:?xt=… or https://…/file.torrent"
-                aria-label="Magnet link or .torrent URL"
+                placeholder={t('acquire.torrents.magnetPlaceholder')}
+                aria-label={t('acquire.torrents.magnetAria')}
                 spellCheck={false}
               />
               <button type="submit" className="btn btn--outline btn--sm" disabled={busy || link.trim().length === 0}>
-                Add
+                {t('acquire.torrents.add')}
               </button>
             </form>
           </div>
@@ -666,33 +667,33 @@ export function TorrentsModal({ initialQuery, onClose }: { initialQuery?: string
           {searching ? (
             <div className="source-loading" role="status" aria-live="polite">
               <span className="spinner" aria-hidden="true" />
-              Searching Torrents-CSV, BT4G, Knaben and apibay…
+              {t('acquire.torrents.searching')}
             </div>
           ) : hits === null ? (
-            <p className="modal-note">Search results are ranked by audio quality and seeders, with obvious junk filtered out.</p>
+            <p className="modal-note">{t('acquire.torrents.initialNote')}</p>
           ) : hits.length === 0 ? (
-            <p className="picker-empty">No audio torrents matched “{query.trim()}”.</p>
+            <p className="picker-empty">{t('acquire.torrents.noMatches', { query: query.trim() })}</p>
           ) : (
-            <ul className="torrent-results" aria-label="Torrent search results">
+            <ul className="torrent-results" aria-label={t('acquire.torrents.resultsAria')}>
               {hits.slice(0, 30).map((hit) => (
                 <li key={hit.id} className="torrent-result">
                   <div className="torrent-result__body">
                     <strong title={hit.title}>{hit.title}</strong>
                     <span className="torrent-result__meta">
-                      <span className={`quality-badge quality-badge--${hit.quality}`}>{qualityLabel(hit.quality)}</span>
+                      <span className={`quality-badge quality-badge--${hit.quality}`}>{qualityLabel(t, hit.quality)}</span>
                       {hit.providerName} · {formatBytes(hit.sizeBytes)}
-                      {hit.seeders !== null ? ` · ${hit.seeders} seeders` : ''}
+                      {hit.seeders !== null ? ` · ${t('acquire.torrents.seeders', { count: formatNumber(language, hit.seeders) })}` : ''}
                     </span>
                   </div>
                   <div className="torrent-result__actions">
                     {hit.sourceUrl ? (
-                      <button type="button" className="btn btn--ghost btn--sm" onClick={() => safeWebLink(hit.sourceUrl)} title="Open source page">
+                      <button type="button" className="btn btn--ghost btn--sm" onClick={() => safeWebLink(hit.sourceUrl)} title={t('acquire.torrents.openSourceTitle')}>
                         <ExternalLinkIcon size={14} />
                       </button>
                     ) : null}
                     <button type="button" className="btn btn--primary btn--sm" disabled={busy} onClick={() => void addMagnetHit(hit)}>
                       <DownloadIcon size={14} />
-                      Add
+                      {t('acquire.torrents.add')}
                     </button>
                   </div>
                 </li>
@@ -701,13 +702,10 @@ export function TorrentsModal({ initialQuery, onClose }: { initialQuery?: string
           )}
           {errors.length > 0 ? (
             <p className="settings-note settings-note--warn">
-              Some providers could not be reached: {errors.join(' ')}
+              {t('acquire.torrents.providersFailed', { errors: errors.join(' ') })}
             </p>
           ) : null}
-          <p className="settings-note">
-            Torrent downloads appear in Downloads and can be paused or removed there. Audio files are imported into Local Files
-            when complete. You can turn torrents off any time in Settings → Music sources.
-          </p>
+          <p className="settings-note">{t('acquire.torrents.footnote')}</p>
         </>
       )}
     </Modal>
@@ -719,64 +717,71 @@ export function TorrentsModal({ initialQuery, onClose }: { initialQuery?: string
 // ---------------------------------------------------------------------------
 
 export function TrackInfoModal({ trackId, onClose }: { trackId: string; onClose: () => void }) {
+  const { t, language } = useI18n();
   const { tracksById, isLiked, enrichTrack } = useLibrary();
   const { toast } = useToast();
   const track = tracksById[trackId];
   if (!track) return null;
-  const rows: Array<[string, string]> = [
-    ['Title', track.title],
-    ['Artist', track.artist],
-    ['Album', track.album],
-    ['Album artist', track.albumArtist || '—'],
-    ['Track / disc', `${track.trackNumber ?? '—'} / ${track.discNumber ?? '—'}`],
-    ['Year', track.year ? String(track.year) : '—'],
-    ['Release date', track.releaseDate ?? '—'],
-    ['Album type', track.albumType ?? '—'],
-    ['Genre', track.genre ?? '—'],
-    ['Genres', track.genres && track.genres.length > 0 ? track.genres.join(', ') : '—'],
-    ['Label', track.label ?? '—'],
-    ['Duration', track.durationMs > 0 ? formatLongDuration(track.durationMs) : '—'],
-    ['Format', track.format || '—'],
-    ['Source', track.source ?? 'local'],
-    ['File', track.path || 'Not downloaded (metadata only)'],
-    ['Size', track.size > 0 ? formatBytes(track.size) : '—'],
-    ['ISRC', track.isrc ?? '—'],
-    ['MusicBrainz ID', track.mbid ?? '—'],
-    ['License', track.license ?? track.cloud?.license ?? '—'],
-    ['Attribution', track.attribution ?? '—'],
-    ['Enriched by', track.enrichmentSources && track.enrichmentSources.length > 0 ? `${track.enrichmentSources.join(', ')} (${Math.round((track.enrichmentConfidence ?? 0) * 100)}%)` : '—']
+  const rows: Array<{ label: string; value: string; selectable?: boolean }> = [
+    { label: t('acquire.info.titleLabel'), value: track.title },
+    { label: t('acquire.info.artist'), value: track.artist },
+    { label: t('acquire.info.album'), value: track.album },
+    { label: t('acquire.info.albumArtist'), value: track.albumArtist || '—' },
+    { label: t('acquire.info.trackDisc'), value: `${track.trackNumber ?? '—'} / ${track.discNumber ?? '—'}` },
+    { label: t('acquire.info.year'), value: track.year ? String(track.year) : '—' },
+    { label: t('acquire.info.releaseDate'), value: track.releaseDate ?? '—' },
+    { label: t('acquire.info.albumType'), value: track.albumType ?? '—' },
+    { label: t('acquire.info.genre'), value: track.genre ?? '—' },
+    { label: t('acquire.info.genres'), value: track.genres && track.genres.length > 0 ? track.genres.join(', ') : '—' },
+    { label: t('acquire.info.label'), value: track.label ?? '—' },
+    { label: t('acquire.info.duration'), value: track.durationMs > 0 ? formatLocalLongDuration(t, language, track.durationMs) : '—' },
+    { label: t('acquire.info.format'), value: track.format || '—' },
+    { label: t('acquire.info.source'), value: localizeSourceName(t, track.source) },
+    { label: t('acquire.info.file'), value: track.path || t('acquire.info.notDownloaded'), selectable: true },
+    { label: t('acquire.info.size'), value: track.size > 0 ? formatBytes(track.size) : '—' },
+    { label: t('acquire.info.isrc'), value: track.isrc ?? '—' },
+    { label: t('acquire.info.musicbrainz'), value: track.mbid ?? '—' },
+    { label: t('acquire.info.license'), value: track.license ?? track.cloud?.license ?? '—' },
+    { label: t('acquire.info.attribution'), value: track.attribution ?? '—', selectable: true },
+    {
+      label: t('acquire.info.enrichedBy'),
+      value:
+        track.enrichmentSources && track.enrichmentSources.length > 0
+          ? `${track.enrichmentSources.join(', ')} (${formatNumber(language, Math.round((track.enrichmentConfidence ?? 0) * 100))}%)`
+          : '—'
+    }
   ];
   const sourceLink = track.sourceUrl ?? track.cloud?.sourceUrl ?? null;
   const copy = async () => {
     const text = [
       `${track.title} — ${track.artist}`,
-      track.album ? `Album: ${track.album}` : '',
+      track.album ? t('menu.albumLine', { album: track.album }) : '',
       track.isrc ? `ISRC: ${track.isrc}` : '',
       sourceLink ? `Source: ${sourceLink}` : ''
     ]
       .filter(Boolean)
       .join('\n');
     const ok = await window.muify.copyText(text);
-    toast(ok ? 'Track info copied.' : 'Track info could not be copied.', ok ? 'success' : 'error');
+    toast(ok ? t('acquire.info.copied') : t('acquire.info.copyFailed'), ok ? 'success' : 'error');
   };
 
   return (
     <Modal
-      title="Track info"
+      title={t('acquire.info.title')}
       onClose={onClose}
       size="md"
       footer={
         <>
           <button type="button" className="btn btn--outline" onClick={() => void enrichTrack(track.id, true)}>
             <RefreshIcon size={16} />
-            Refresh metadata
+            {t('album.refreshMetadata')}
           </button>
           <button type="button" className="btn btn--outline" onClick={() => void copy()}>
             <CopyIcon size={16} />
-            Copy info
+            {t('acquire.info.copyInfo')}
           </button>
           <button type="button" className="btn btn--ghost" onClick={onClose}>
-            Close
+            {t('common.close')}
           </button>
         </>
       }
@@ -786,16 +791,16 @@ export function TrackInfoModal({ trackId, onClose }: { trackId: string; onClose:
         <div>
           <strong>{track.title}</strong>
           <span>
-            {track.artist} · {track.album || 'Unknown album'} {isLiked(track.id) ? '· Liked' : ''}
+            {track.artist} · {track.album || t('acquire.info.unknownAlbum')} {isLiked(track.id) ? `· ${t('acquire.info.liked')}` : ''}
           </span>
         </div>
       </div>
       <dl className="info-list">
-        {rows.map(([label, value]) => (
-          <div key={label} className="info-list__row">
-            <dt>{label}</dt>
-            <dd className={label === 'File' || label === 'Attribution' ? 'selectable' : undefined} title={value}>
-              {value}
+        {rows.map((row) => (
+          <div key={row.label} className="info-list__row">
+            <dt>{row.label}</dt>
+            <dd className={row.selectable ? 'selectable' : undefined} title={row.value}>
+              {row.value}
             </dd>
           </div>
         ))}
@@ -803,12 +808,12 @@ export function TrackInfoModal({ trackId, onClose }: { trackId: string; onClose:
       {sourceLink ? (
         <button type="button" className="btn btn--outline btn--sm" onClick={() => safeWebLink(sourceLink)}>
           <ExternalLinkIcon size={15} />
-          Open source page
+          {t('acquire.info.openSource')}
         </button>
       ) : null}
       {track.previewUrl ? (
         <p className="modal-note">
-          <InfoIcon size={14} /> Preview available at the source page.
+          <InfoIcon size={14} /> {t('acquire.info.preview')}
         </p>
       ) : null}
     </Modal>

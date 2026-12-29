@@ -1,16 +1,21 @@
 import { useEffect, useMemo } from 'react';
-import { formatLongDuration, playlistDurationMs, resolveTracks, songCountLabel } from '../../../shared/library';
+import { playlistDurationMs, resolveTracks } from '../../../shared/library';
 import { DetailActions } from '../components/DetailActions';
 import { CoverArt } from '../components/CoverArt';
 import { NotFound } from '../components/NotFound';
 import { TrackList } from '../components/TrackList';
 import { useLibrary } from '../state/library';
 import { usePlayer } from '../state/player';
+import { useI18n } from '../i18n';
+import { formatLocalLongDuration, songCountLabel } from '../i18n/format';
+import { localizeMix } from '../i18n/helpers';
 
 export function MixScreen({ mixId }: { mixId: string }) {
+  const { t, language } = useI18n();
   const { mixes, tracksById } = useLibrary();
   const { state, currentTrack, playContext, togglePlay, shufflePlay } = usePlayer();
-  const mix = mixes.find((item) => item.id === mixId);
+  const rawMix = mixes.find((item) => item.id === mixId);
+  const mix = rawMix ? localizeMix(rawMix, t, language) : undefined;
 
   useEffect(() => {
     if (mix) document.title = `${mix.title} • Muify`;
@@ -20,10 +25,7 @@ export function MixScreen({ mixId }: { mixId: string }) {
 
   if (!mix) {
     return (
-      <NotFound
-        title="Mix not found"
-        message="This mix is no longer available — it may have been built from songs that are no longer in your library. Head home for fresh mixes."
-      />
+      <NotFound title={t('mix.notFoundTitle')} message={t('mix.notFoundMessage')} />
     );
   }
 
@@ -52,20 +54,20 @@ export function MixScreen({ mixId }: { mixId: string }) {
           coverIds={mix.coverIds}
           seed={mix.id}
           className="detail-hero__art"
-          alt={`${mix.title} cover`}
+          alt={t('common.coverAlt', { name: mix.title })}
         />
         <div className="detail-hero__info">
-          <p className="detail-hero__type">Made for you</p>
+          <p className="detail-hero__type">{t('mix.type')}</p>
           <h1 className="detail-hero__title">{mix.title}</h1>
           <p className="detail-hero__desc">{mix.description}</p>
           <p className="detail-hero__meta">
-            <span>Built on this computer</span>
+            <span>{t('mix.builtOnComputer')}</span>
             <span className="dot" aria-hidden="true">•</span>
-            <span>{songCountLabel(ids.length)}</span>
+            <span>{songCountLabel(t, language, ids.length)}</span>
             {ids.length > 0 ? (
               <>
                 <span className="dot" aria-hidden="true">•</span>
-                <span>{formatLongDuration(durationMs)}</span>
+                <span>{formatLocalLongDuration(t, language, durationMs)}</span>
               </>
             ) : null}
           </p>
@@ -87,7 +89,7 @@ export function MixScreen({ mixId }: { mixId: string }) {
           recent={recentInput}
           showAlbum
           showCover
-          label={`Songs in ${mix.title}`}
+          label={t('mix.songsLabel', { title: mix.title })}
         />
       </div>
     </div>

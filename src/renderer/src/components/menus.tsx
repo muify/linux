@@ -8,6 +8,8 @@ import { usePlayer } from '../state/player';
 import type { RecentInput } from '../state/player-logic';
 import { useToast } from '../state/toast';
 import { useUI } from '../state/ui';
+import { useI18n } from '../i18n';
+import { localizePlaylist } from '../i18n/helpers';
 import type { MenuItem } from '../state/ui';
 import {
   AlbumIcon,
@@ -37,6 +39,7 @@ export interface TrackMenuOptions {
 }
 
 export function useTrackMenu() {
+  const { t } = useI18n();
   const { playTrack, playNext, addToQueue } = usePlayer();
   const {
     isLiked,
@@ -65,29 +68,29 @@ export function useTrackMenu() {
       if (playable) {
         items.push(
           {
-            label: 'Play',
+            label: t('menu.play'),
             icon: <PlayIcon size={18} />,
             onSelect: () => playTrack(track.id, { listIds: options.listIds, recent: options.recent })
           },
           {
-            label: 'Play next',
+            label: t('menu.playNext'),
             icon: <NextIcon size={18} />,
             onSelect: () => {
-              if (playNext([track.id])) toast(`“${track.title}” will play next.`, 'success');
+              if (playNext([track.id])) toast(t('menu.nextToast', { title: track.title }), 'success');
             }
           },
           {
-            label: 'Add to queue',
+            label: t('menu.addToQueue'),
             icon: <QueueIcon size={18} />,
             onSelect: () => {
-              if (addToQueue([track.id])) toast(`Added “${track.title}” to the queue.`, 'success');
+              if (addToQueue([track.id])) toast(t('menu.queuedToast', { title: track.title }), 'success');
             }
           }
         );
       } else {
         items.push(
           {
-            label: track.downloadUrl ? 'Download track' : 'Find best licensed source',
+            label: track.downloadUrl ? t('menu.downloadTrack') : t('menu.findBestSource'),
             icon: <DownloadIcon size={18} />,
             onSelect: () => {
               if (track.downloadUrl) void enqueueTrackDownload(track.id);
@@ -95,26 +98,26 @@ export function useTrackMenu() {
             }
           },
           {
-            label: 'Find exact licensed source',
+            label: t('menu.findExactSource'),
             icon: <SearchIcon size={18} />,
             onSelect: () => openModal({ type: 'legalSources', trackId: track.id })
           }
         );
         if (settings.torrentsEnabled) {
           items.push({
-            label: 'Search torrents',
+            label: t('menu.searchTorrents'),
             icon: <SearchIcon size={18} />,
             onSelect: () => openModal({ type: 'torrents', query: `${track.artist} ${track.title}`.trim() })
           });
         }
         items.push(
           {
-            label: 'Search Internet Archive',
+            label: t('menu.searchArchive'),
             icon: <SearchIcon size={18} />,
             onSelect: () => openSearch({ query: `${track.artist} ${track.title}`.trim(), focus: false })
           },
           {
-            label: 'Attach audio from link',
+            label: t('menu.attachAudio'),
             icon: <LinkIcon size={18} />,
             onSelect: () =>
               openModal({
@@ -130,21 +133,21 @@ export function useTrackMenu() {
       items.push(
         { type: 'separator' },
         {
-          label: liked ? 'Remove from Liked Songs' : 'Add to Liked Songs',
+          label: liked ? t('menu.removeLiked') : t('menu.addLiked'),
           icon: <HeartIcon size={18} filled={liked} />,
           onSelect: () => {
             void toggleLiked(track.id);
           }
         },
         {
-          label: 'Add to playlist',
+          label: t('menu.addToPlaylist'),
           icon: <ListPlusIcon size={18} />,
           onSelect: () => openModal({ type: 'addToPlaylist', trackId: track.id })
         }
       );
       if (cloud.enabled && cloud.hasToken && track.cloud?.trackId && !hasLocalFile(track)) {
         items.push({
-          label: 'Download',
+          label: t('menu.download'),
           icon: <DownloadIcon size={18} />,
           onSelect: () => {
             void downloadCloudTrack(track.id);
@@ -155,14 +158,14 @@ export function useTrackMenu() {
         const playlist = playlists.find((item) => item.id === options.playlistId);
         if (playlist && !playlist.system) {
           items.push({
-            label: playlist ? `Remove from “${playlist.name}”` : 'Remove from this playlist',
+            label: playlist ? t('menu.removeFromPlaylistNamed', { name: playlist.name }) : t('menu.removeFromPlaylist'),
             icon: <TrashIcon size={18} />,
             danger: true,
             onSelect: () => {
               void (async () => {
                 const ok = await removeTrackFromPlaylist(options.playlistId!, track.id);
                 if (ok) {
-                  toast(playlist ? `Removed “${track.title}” from “${playlist.name}”.` : `Removed “${track.title}”.`, 'info');
+                  toast(playlist ? t('menu.removedFromPlaylistToast', { title: track.title, playlist: playlist.name }) : t('menu.removedToast', { title: track.title }), 'info');
                 }
               })();
             }
@@ -172,37 +175,37 @@ export function useTrackMenu() {
       items.push(
         { type: 'separator' },
         {
-          label: 'Go to artist',
+          label: t('menu.goToArtist'),
           icon: <MicIcon size={18} />,
           onSelect: () => navigate({ name: 'artist', id: artistIdFor(track.artist) })
         },
         {
-          label: 'Go to album',
+          label: t('menu.goToAlbum'),
           icon: <AlbumIcon size={18} />,
           onSelect: () => navigate({ name: 'album', id: albumIdFor(track.albumArtist, track.album) })
         },
         {
-          label: 'Refresh metadata',
+          label: t('menu.refreshMetadata'),
           icon: <RefreshIcon size={18} />,
           onSelect: () => {
             void enrichTrack(track.id, true);
           }
         },
         {
-          label: 'Copy track info',
+          label: t('menu.copyTrackInfo'),
           icon: <CopyIcon size={18} />,
           onSelect: () => {
             void (async () => {
-              const text = [`${track.title} — ${track.artist}`, track.album ? `Album: ${track.album}` : '', track.sourceUrl ?? track.path]
+              const text = [`${track.title} — ${track.artist}`, track.album ? t('menu.albumLine', { album: track.album }) : '', track.sourceUrl ?? track.path]
                 .filter(Boolean)
                 .join('\n');
               const ok = await window.muify.copyText(text);
-              toast(ok ? 'Track info copied.' : 'Track info could not be copied.', ok ? 'success' : 'error');
+              toast(ok ? t('menu.trackCopied') : t('menu.trackCopyFailed'), ok ? 'success' : 'error');
             })();
           }
         },
         {
-          label: 'Track info',
+          label: t('menu.trackInfo'),
           icon: <InfoIcon size={18} />,
           onSelect: () => openModal({ type: 'trackInfo', trackId: track.id })
         }
@@ -228,6 +231,7 @@ export function useTrackMenu() {
       removeTrackFromPlaylist,
       settings.torrentsEnabled,
       smartDownload,
+      t,
       toast,
       toggleLiked
     ]
@@ -257,24 +261,26 @@ function separator(): MenuItem {
 }
 
 function useQueueInsertActions() {
+  const { t } = useI18n();
   const { playNext, addToQueue } = usePlayer();
   const { toast } = useToast();
   const insertNext = useCallback(
     (trackIds: string[], label: string) => {
-      if (playNext(trackIds)) toast(`${label} will play next.`, 'success');
+      if (playNext(trackIds)) toast(t('menu.insertNextToast', { label }), 'success');
     },
-    [playNext, toast]
+    [playNext, t, toast]
   );
   const queueAll = useCallback(
     (trackIds: string[], label: string) => {
-      if (addToQueue(trackIds)) toast(`${label} added to the queue.`, 'success');
+      if (addToQueue(trackIds)) toast(t('menu.queueAllToast', { label }), 'success');
     },
-    [addToQueue, toast]
+    [addToQueue, t, toast]
   );
   return { insertNext, queueAll };
 }
 
 export function usePlaylistMenu() {
+  const { t } = useI18n();
   const { playlists, tracksById, isTrackPlayable, hasLocalFile, pinPlaylist, downloadMissingTracks } = useLibrary();
   const { playContext } = usePlayer();
   const { openContextMenu, openContextMenuAtElement, openModal } = useUI();
@@ -291,29 +297,30 @@ export function usePlaylistMenu() {
         const track = tracksById[id];
         return Boolean(track && !hasLocalFile(track));
       });
-      const label = `“${playlist.name}”`;
+      const display = localizePlaylist(playlist, t);
+      const label = `“${display.name}”`;
       const items: MenuItem[] = [
         {
-          label: 'Play',
+          label: t('menu.play'),
           icon: <PlayIcon size={18} />,
           disabled: ids.length === 0,
           onSelect: () => playContext(ids, { recent: { type: 'playlist', id: playlist.id } })
         },
         {
-          label: 'Play next',
+          label: t('menu.playNext'),
           icon: <NextIcon size={18} />,
           disabled: ids.length === 0,
           onSelect: () => insertNext(ids, label)
         },
         {
-          label: 'Add to queue',
+          label: t('menu.addToQueue'),
           icon: <QueueIcon size={18} />,
           disabled: ids.length === 0,
           onSelect: () => queueAll(ids, label)
         },
         separator(),
         {
-          label: missing.length > 0 ? `Download missing (${missing.length})` : 'Download missing',
+          label: missing.length > 0 ? t('menu.downloadMissingCount', { count: missing.length }) : t('menu.downloadMissing'),
           icon: <DownloadIcon size={18} />,
           disabled: missing.length === 0,
           onSelect: () => {
@@ -321,20 +328,20 @@ export function usePlaylistMenu() {
           }
         },
         {
-          label: playlist.pinned ? 'Unpin playlist' : 'Pin playlist',
+          label: playlist.pinned ? t('menu.unpin') : t('menu.pin'),
           icon: <PinIcon size={18} />,
           onSelect: () => {
             void pinPlaylist(playlist.id, !playlist.pinned);
           }
         },
         {
-          label: 'Copy playlist info',
+          label: t('menu.copyPlaylist'),
           icon: <CopyIcon size={18} />,
           onSelect: () => {
             void (async () => {
-              const text = `${playlist.name}\n${playlist.description}`.trim();
-              const ok = await window.muify.copyText(text || playlist.name);
-              toast(ok ? 'Playlist info copied.' : 'Playlist info could not be copied.', ok ? 'success' : 'error');
+              const text = `${display.name}\n${display.description}`.trim();
+              const ok = await window.muify.copyText(text || display.name);
+              toast(ok ? t('menu.playlistCopied') : t('menu.playlistCopyFailed'), ok ? 'success' : 'error');
             })();
           }
         }
@@ -343,12 +350,12 @@ export function usePlaylistMenu() {
         items.push(
           separator(),
           {
-            label: 'Edit details',
+            label: t('menu.editDetails'),
             icon: <EditIcon size={18} />,
             onSelect: () => openModal({ type: 'editPlaylist', playlistId: playlist.id })
           },
           {
-            label: 'Delete playlist',
+            label: t('menu.deletePlaylist'),
             icon: <TrashIcon size={18} />,
             danger: true,
             onSelect: () => openModal({ type: 'deletePlaylist', playlistId: playlist.id })
@@ -357,7 +364,7 @@ export function usePlaylistMenu() {
       }
       return items;
     },
-    [downloadMissingTracks, hasLocalFile, insertNext, isTrackPlayable, openModal, pinPlaylist, playContext, queueAll, toast, tracksById]
+    [downloadMissingTracks, hasLocalFile, insertNext, isTrackPlayable, openModal, pinPlaylist, playContext, queueAll, t, toast, tracksById]
   );
 
   const openAt = useCallback(
@@ -381,6 +388,7 @@ export function usePlaylistMenu() {
 }
 
 export function useAlbumMenu() {
+  const { t } = useI18n();
   const {
     tracksById,
     cloud,
@@ -409,26 +417,26 @@ export function useAlbumMenu() {
       const label = `“${album.title}”`;
       const items: MenuItem[] = [
         {
-          label: 'Play',
+          label: t('menu.play'),
           icon: <PlayIcon size={18} />,
           disabled: ids.length === 0,
           onSelect: () => playContext(ids, { recent: { type: 'album', id: album.id } })
         },
         {
-          label: 'Play next',
+          label: t('menu.playNext'),
           icon: <NextIcon size={18} />,
           disabled: ids.length === 0,
           onSelect: () => insertNext(ids, label)
         },
         {
-          label: 'Add to queue',
+          label: t('menu.addToQueue'),
           icon: <QueueIcon size={18} />,
           disabled: ids.length === 0,
           onSelect: () => queueAll(ids, label)
         },
         separator(),
         {
-          label: missing.length > 0 ? `Download missing (${missing.length})` : 'Download missing',
+          label: missing.length > 0 ? t('menu.downloadMissingCount', { count: missing.length }) : t('menu.downloadMissing'),
           icon: <DownloadIcon size={18} />,
           disabled: missing.length === 0,
           onSelect: () => {
@@ -436,24 +444,24 @@ export function useAlbumMenu() {
           }
         },
         {
-          label: 'Refresh metadata & tracklist',
+          label: t('menu.refreshAlbum'),
           icon: <RefreshIcon size={18} />,
           onSelect: () => {
             void (async () => {
               const result = await ensureAlbumTracklist(album.id, true);
-              if (result) toast('Album metadata refreshed.', 'success');
+              if (result) toast(t('album.metadataRefreshed'), 'success');
             })();
           }
         },
         {
-          label: 'Go to artist',
+          label: t('menu.goToArtist'),
           icon: <MicIcon size={18} />,
           onSelect: () => navigate({ name: 'artist', id: artistIdFor(album.albumArtist) })
         }
       ];
       if (cloud.enabled && cloud.hasToken) {
         items.push(separator(), {
-          label: 'Request album from cloud archive',
+          label: t('menu.requestAlbum'),
           icon: <DownloadIcon size={18} />,
           onSelect: () => {
             void requestCloudAlbum(album.id);
@@ -474,6 +482,7 @@ export function useAlbumMenu() {
       playContext,
       queueAll,
       requestCloudAlbum,
+      t,
       toast,
       tracksById
     ]
@@ -497,6 +506,7 @@ export function useAlbumMenu() {
 }
 
 export function useArtistMenu() {
+  const { t } = useI18n();
   const { cloud, requestCloudArtist, isTrackPlayable, hasLocalFile, downloadMissingTracks, enrichArtist, tracksById } = useLibrary();
   const { playContext } = usePlayer();
   const { openContextMenu, openContextMenuAtElement } = useUI();
@@ -516,26 +526,26 @@ export function useArtistMenu() {
       const label = artist.name;
       const items: MenuItem[] = [
         {
-          label: 'Play',
+          label: t('menu.play'),
           icon: <PlayIcon size={18} />,
           disabled: ids.length === 0,
           onSelect: () => playContext(ids, { recent: { type: 'artist', id: artist.id } })
         },
         {
-          label: 'Play next',
+          label: t('menu.playNext'),
           icon: <NextIcon size={18} />,
           disabled: ids.length === 0,
           onSelect: () => insertNext(ids, label)
         },
         {
-          label: 'Add to queue',
+          label: t('menu.addToQueue'),
           icon: <QueueIcon size={18} />,
           disabled: ids.length === 0,
           onSelect: () => queueAll(ids, label)
         },
         separator(),
         {
-          label: 'Download best matches',
+          label: t('menu.downloadBest'),
           icon: <DownloadIcon size={18} />,
           disabled: missing.length === 0,
           onSelect: () => {
@@ -543,7 +553,7 @@ export function useArtistMenu() {
           }
         },
         {
-          label: 'Refresh artist info',
+          label: t('menu.refreshArtist'),
           icon: <RefreshIcon size={18} />,
           onSelect: () => {
             void (async () => {
@@ -554,7 +564,7 @@ export function useArtistMenu() {
       ];
       if (cloud.enabled && cloud.hasToken) {
         items.push(separator(), {
-          label: 'Request artist from cloud archive',
+          label: t('menu.requestArtist'),
           icon: <DownloadIcon size={18} />,
           onSelect: () => {
             void requestCloudArtist(artist.id);
@@ -574,6 +584,7 @@ export function useArtistMenu() {
       playContext,
       queueAll,
       requestCloudArtist,
+      t,
       toast,
       tracksById
     ]
@@ -597,6 +608,7 @@ export function useArtistMenu() {
 }
 
 export function useMixMenu() {
+  const { t } = useI18n();
   const { playContext } = usePlayer();
   const { openContextMenu, openContextMenuAtElement } = useUI();
   const { insertNext, queueAll } = useQueueInsertActions();
@@ -604,25 +616,25 @@ export function useMixMenu() {
   const buildItems = useCallback(
     (mix: Mix): MenuItem[] => [
       {
-        label: 'Play',
+        label: t('menu.play'),
         icon: <PlayIcon size={18} />,
         disabled: mix.trackIds.length === 0,
         onSelect: () => playContext(mix.trackIds, { recent: { type: 'mix', id: mix.id } })
       },
       {
-        label: 'Play next',
+        label: t('menu.playNext'),
         icon: <NextIcon size={18} />,
         disabled: mix.trackIds.length === 0,
         onSelect: () => insertNext(mix.trackIds, `“${mix.title}”`)
       },
       {
-        label: 'Add to queue',
+        label: t('menu.addToQueue'),
         icon: <QueueIcon size={18} />,
         disabled: mix.trackIds.length === 0,
         onSelect: () => queueAll(mix.trackIds, `“${mix.title}”`)
       }
     ],
-    [insertNext, playContext, queueAll]
+    [insertNext, playContext, queueAll, t]
   );
 
   const openAt = useCallback(

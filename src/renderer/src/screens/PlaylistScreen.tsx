@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { formatLongDuration, playlistCoverIds, playlistDurationMs, resolveTracks, songCountLabel } from '../../../shared/library';
+import { playlistCoverIds, playlistDurationMs, resolveTracks } from '../../../shared/library';
 import type { PlaylistSortMode } from '../../../shared/playlists';
 import { DetailActions } from '../components/DetailActions';
 import { CoverArt } from '../components/CoverArt';
@@ -12,16 +12,23 @@ import { useLibrary } from '../state/library';
 import { useNavigation } from '../state/navigation';
 import { usePlayer } from '../state/player';
 import { useUI } from '../state/ui';
+import { useI18n } from '../i18n';
+import type { TFunction } from '../i18n';
+import { formatLocalLongDuration, songCountLabel } from '../i18n/format';
+import { localizePlaylist } from '../i18n/helpers';
 
-const SORT_OPTIONS: Array<{ value: PlaylistSortMode; label: string }> = [
-  { value: 'added', label: 'Recently added' },
-  { value: 'title', label: 'Title A–Z' },
-  { value: 'artist', label: 'Artist' },
-  { value: 'album', label: 'Album' },
-  { value: 'duration', label: 'Duration' }
-];
+function sortOptions(t: TFunction): Array<{ value: PlaylistSortMode; label: string }> {
+  return [
+    { value: 'added', label: t('playlist.sort.added') },
+    { value: 'title', label: t('playlist.sort.title') },
+    { value: 'artist', label: t('playlist.sort.artist') },
+    { value: 'album', label: t('playlist.sort.album') },
+    { value: 'duration', label: t('playlist.sort.duration') }
+  ];
+}
 
 export function PlaylistScreen({ playlistId }: { playlistId: string }) {
+  const { t, language } = useI18n();
   const {
     playlists,
     tracksById,
@@ -40,9 +47,9 @@ export function PlaylistScreen({ playlistId }: { playlistId: string }) {
   const [reorder, setReorder] = useState(false);
 
   useEffect(() => {
-    if (playlist) document.title = `${playlist.name} • Muify`;
+    if (playlist) document.title = `${localizePlaylist(playlist, t).name} • Muify`;
     setReorder(false);
-  }, [playlist]);
+  }, [playlist, t]);
 
   const tracks = useMemo(
     () => (playlist ? resolveTracks(playlist.trackIds, tracksById) : []),
@@ -51,10 +58,7 @@ export function PlaylistScreen({ playlistId }: { playlistId: string }) {
 
   if (!playlist) {
     return (
-      <NotFound
-        title="Playlist not found"
-        message="This playlist may have been deleted. Head back home or open Your Library to find your music."
-      />
+      <NotFound title={t('playlist.notFoundTitle')} message={t('playlist.notFoundMessage')} />
     );
   }
 
@@ -67,6 +71,7 @@ export function PlaylistScreen({ playlistId }: { playlistId: string }) {
   const coverIds = playlistCoverIds(playlist, tracksById);
   const recentInput = { type: 'playlist' as const, id: playlist.id };
   const editable = !playlist.system;
+  const display = localizePlaylist(playlist, t);
 
   const handlePlay = () => {
     if (playableIds.length === 0) return;
@@ -95,33 +100,33 @@ export function PlaylistScreen({ playlistId }: { playlistId: string }) {
           coverIds={coverIds}
           seed={playlist.id}
           className="detail-hero__art"
-          alt={`${playlist.name} cover`}
+          alt={t('common.coverAlt', { name: display.name })}
         />
         <div className="detail-hero__info">
           <p className="detail-hero__type">
-            {playlist.system ? 'Automatic playlist' : 'Playlist'}
+            {playlist.system ? t('playlist.type.system') : t('playlist.type.user')}
             {playlist.pinned ? (
               <span className="pin-badge">
-                <PinIcon size={12} /> Pinned
+                <PinIcon size={12} /> {t('common.pinned')}
               </span>
             ) : null}
           </p>
-          <h1 className="detail-hero__title">{playlist.name}</h1>
-          {playlist.description ? <p className="detail-hero__desc">{playlist.description}</p> : null}
+          <h1 className="detail-hero__title">{display.name}</h1>
+          {display.description ? <p className="detail-hero__desc">{display.description}</p> : null}
           <p className="detail-hero__meta">
-            <span>{playlist.system ? 'Maintained by Muify' : 'Made by you'}</span>
+            <span>{playlist.system ? t('playlist.madeBySystem') : t('playlist.madeByYou')}</span>
             <span className="dot" aria-hidden="true">•</span>
-            <span>{songCountLabel(tracks.length)}</span>
+            <span>{songCountLabel(t, language, tracks.length)}</span>
             {tracks.length > 0 ? (
               <>
                 <span className="dot" aria-hidden="true">•</span>
-                <span>{formatLongDuration(durationMs)}</span>
+                <span>{formatLocalLongDuration(t, language, durationMs)}</span>
               </>
             ) : null}
             {missingIds.length > 0 ? (
               <>
                 <span className="dot" aria-hidden="true">•</span>
-                <span>{missingIds.length} not downloaded</span>
+                <span>{t('playlist.notDownloaded', { count: missingIds.length })}</span>
               </>
             ) : null}
           </p>
@@ -135,7 +140,7 @@ export function PlaylistScreen({ playlistId }: { playlistId: string }) {
         onPlay={handlePlay}
         onShuffle={handleShuffle}
         onMore={(button) => playlistMenu.openFromButton(button, playlist.id)}
-        moreLabel={`More options for ${playlist.name}`}
+        moreLabel={t('common.moreOptionsFor', { name: display.name })}
       >
         {missingIds.length > 0 ? (
           <button
@@ -144,7 +149,7 @@ export function PlaylistScreen({ playlistId }: { playlistId: string }) {
             onClick={() => void downloadMissingTracks(missingIds)}
           >
             <DownloadIcon size={18} />
-            Download missing ({missingIds.length})
+            {t('playlist.downloadMissing', { count: missingIds.length })}
           </button>
         ) : null}
         {editable ? (
@@ -155,7 +160,7 @@ export function PlaylistScreen({ playlistId }: { playlistId: string }) {
               onClick={() => openModal({ type: 'addTracks', playlistId: playlist.id })}
             >
               <PlusIcon size={18} />
-              Add tracks
+              {t('playlist.addTracks')}
             </button>
             {tracks.length > 1 ? (
               <button
@@ -164,7 +169,7 @@ export function PlaylistScreen({ playlistId }: { playlistId: string }) {
                 onClick={() => setReorder((value) => !value)}
                 aria-pressed={reorder}
               >
-                {reorder ? 'Done' : 'Sort / reorder'}
+                {reorder ? t('common.done') : t('playlist.sortReorder')}
               </button>
             ) : null}
           </>
@@ -173,9 +178,9 @@ export function PlaylistScreen({ playlistId }: { playlistId: string }) {
 
       {editable && reorder ? (
         <div className="playlist-reorder-bar" role="status">
-          <span>Drag songs or use the handle to change their order.</span>
+          <span>{t('playlist.reorderHint')}</span>
           <label className="playlist-sort-select">
-            <span>Sort by</span>
+            <span>{t('playlist.sortBy')}</span>
             <select
               className="input input--compact"
               value={sortMode}
@@ -185,7 +190,7 @@ export function PlaylistScreen({ playlistId }: { playlistId: string }) {
                 void sortPlaylist(playlist.id, mode);
               }}
             >
-              {SORT_OPTIONS.map((option) => (
+              {sortOptions(t).map((option) => (
                 <option key={option.value} value={option.value}>
                   {option.label}
                 </option>
@@ -205,7 +210,7 @@ export function PlaylistScreen({ playlistId }: { playlistId: string }) {
             showAlbum
             showDateAdded
             showCover
-            label={`Songs in ${playlist.name}`}
+            label={t('playlist.songsLabel', { name: display.name })}
             reorderable={editable && reorder}
             onReorder={editable && reorder ? handleReorder : undefined}
           />
@@ -214,15 +219,15 @@ export function PlaylistScreen({ playlistId }: { playlistId: string }) {
             compact
             className="detail-empty"
             icon={<MusicNoteIcon size={28} />}
-            title={playlist.system ? 'Nothing here yet' : 'Let’s find something for your playlist'}
+            title={playlist.system ? t('playlist.emptySystem') : t('playlist.emptyUser')}
             description={
               playlist.system
                 ? playlist.id === 'pl_recent_plays'
-                  ? 'Play a song and it will appear in Recent Plays automatically.'
+                  ? t('playlist.emptyRecent')
                   : playlist.id === 'pl_local_files'
-                    ? 'Add music folders or download tracks and your local files will appear here.'
-                    : 'This automatic playlist fills up as you listen, download or sync music.'
-                : 'Search your library or open the track picker to add songs. Your playlist is saved automatically as you go.'
+                    ? t('playlist.emptyLocal')
+                    : t('playlist.emptyAuto')
+                : t('playlist.emptyUserDescription')
             }
             actions={
               editable ? (
@@ -233,16 +238,16 @@ export function PlaylistScreen({ playlistId }: { playlistId: string }) {
                     onClick={() => openModal({ type: 'addTracks', playlistId: playlist.id })}
                   >
                     <PlusIcon size={18} />
-                    Add tracks
+                    {t('playlist.addTracks')}
                   </button>
                   <button type="button" className="btn btn--outline" onClick={() => navigate({ name: 'search' })}>
                     <SearchIcon size={18} />
-                    Search your library
+                    {t('playlist.searchLibrary')}
                   </button>
                 </>
               ) : (
                 <button type="button" className="btn btn--primary" onClick={() => navigate({ name: 'home' })}>
-                  Go to Home
+                  {t('playlist.goHome')}
                 </button>
               )
             }

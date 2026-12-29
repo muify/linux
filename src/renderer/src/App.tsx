@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { BootstrapData } from '../../shared/api';
 import { AppShell } from './AppShell';
+import { I18nProvider, useI18n } from './i18n';
 import { ActivityProvider } from './state/activity';
 import { LibraryProvider } from './state/library';
 import { NavigationProvider } from './state/navigation';
@@ -11,6 +12,7 @@ import { UpdatesProvider } from './state/updates';
 import { cleanErrorMessage } from './utils';
 
 function Splash({ error, onRetry }: { error?: string | null; onRetry?: () => void }) {
+  const { t } = useI18n();
   return (
     <div className="splash" role={error ? 'alert' : 'status'} aria-live="polite">
       <div className="splash__card">
@@ -18,16 +20,16 @@ function Splash({ error, onRetry }: { error?: string | null; onRetry?: () => voi
         <p className="splash__brand">Muify</p>
         {error ? (
           <>
-            <p className="splash__error">Muify couldn’t open your library.</p>
+            <p className="splash__error">{t('app.splash.openError')}</p>
             <p className="splash__detail">{error}</p>
             <button type="button" className="btn btn--primary" onClick={onRetry}>
-              Try again
+              {t('app.splash.tryAgain')}
             </button>
           </>
         ) : (
           <p className="splash__loading">
             <span className="spinner" aria-hidden="true" />
-            Warming up your library…
+            {t('app.splash.loading')}
           </p>
         )}
       </div>
@@ -35,20 +37,23 @@ function Splash({ error, onRetry }: { error?: string | null; onRetry?: () => voi
   );
 }
 
-export default function App() {
+function AppRoot() {
+  const { t } = useI18n();
   const [boot, setBoot] = useState<BootstrapData | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const tRef = useRef(t);
+  tRef.current = t;
   const load = useCallback(() => {
     setError(null);
     if (!window.muify) {
-      setError('The preload bridge is unavailable. Please restart Muify.');
+      setError(tRef.current('app.splash.bridgeUnavailable'));
       return;
     }
     window.muify
       .bootstrap()
       .then((data) => setBoot(data))
-      .catch((reason: unknown) => setError(cleanErrorMessage(reason, 'Your library data could not be read.')));
+      .catch((reason: unknown) => setError(cleanErrorMessage(reason, tRef.current('app.splash.detailFallback'))));
   }, []);
 
   useEffect(() => {
@@ -59,20 +64,30 @@ export default function App() {
   if (!boot) return <Splash />;
 
   return (
-    <ToastProvider>
-      <ActivityProvider initial={boot}>
-        <LibraryProvider initial={boot}>
-          <PlayerProvider initial={boot.playbackState}>
-            <UpdatesProvider initial={boot.updateState}>
-              <NavigationProvider>
-                <UIProvider>
-                  <AppShell />
-                </UIProvider>
-              </NavigationProvider>
-            </UpdatesProvider>
-          </PlayerProvider>
-        </LibraryProvider>
-      </ActivityProvider>
-    </ToastProvider>
+    <I18nProvider initialLanguage={boot.settings.language}>
+      <ToastProvider>
+        <ActivityProvider initial={boot}>
+          <LibraryProvider initial={boot}>
+            <PlayerProvider initial={boot.playbackState}>
+              <UpdatesProvider initial={boot.updateState}>
+                <NavigationProvider>
+                  <UIProvider>
+                    <AppShell />
+                  </UIProvider>
+                </NavigationProvider>
+              </UpdatesProvider>
+            </PlayerProvider>
+          </LibraryProvider>
+        </ActivityProvider>
+      </ToastProvider>
+    </I18nProvider>
+  );
+}
+
+export default function App() {
+  return (
+    <I18nProvider>
+      <AppRoot />
+    </I18nProvider>
   );
 }

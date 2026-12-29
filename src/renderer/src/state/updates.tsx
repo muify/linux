@@ -2,6 +2,8 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import type { ReactNode } from 'react';
 import type { DownloadInfo, UpdateUiState } from '../../../shared/update-core';
 import { cleanErrorMessage } from '../utils';
+import { useI18n } from '../i18n';
+import { localizeUpdateError } from '../i18n/backend';
 
 interface UpdatesContextValue {
   updateState: UpdateUiState;
@@ -21,6 +23,7 @@ export function useUpdates(): UpdatesContextValue {
 }
 
 export function UpdatesProvider({ initial, children }: { initial: UpdateUiState; children: ReactNode }) {
+  const { t } = useI18n();
   const [updateState, setUpdateState] = useState<UpdateUiState>(initial);
   const [installError, setInstallError] = useState<string | null>(null);
 
@@ -47,10 +50,10 @@ export function UpdatesProvider({ initial, children }: { initial: UpdateUiState;
       setUpdateState((current) => ({
         ...current,
         checking: false,
-        error: cleanErrorMessage(error, 'Couldn’t check for updates. Please try again.')
+        error: localizeUpdateError(t, cleanErrorMessage(error, t('updates.checkErrorFallback')))
       }));
     }
-  }, []);
+  }, [t]);
 
   const downloadNow = useCallback(async () => {
     setInstallError(null);
@@ -58,7 +61,7 @@ export function UpdatesProvider({ initial, children }: { initial: UpdateUiState;
       const next = await window.muify.downloadUpdate();
       setUpdateState(next);
     } catch (error) {
-      const message = cleanErrorMessage(error, 'The update could not be downloaded.');
+      const message = localizeUpdateError(t, cleanErrorMessage(error, t('updates.downloadErrorFallback')));
       setUpdateState((current) => ({
         ...current,
         download: current.download
@@ -76,7 +79,7 @@ export function UpdatesProvider({ initial, children }: { initial: UpdateUiState;
             }
       }));
     }
-  }, []);
+  }, [t]);
 
   const installNow = useCallback(async () => {
     setInstallError(null);
@@ -84,9 +87,9 @@ export function UpdatesProvider({ initial, children }: { initial: UpdateUiState;
       const next = await window.muify.installUpdate();
       setUpdateState(next);
     } catch (error) {
-      setInstallError(cleanErrorMessage(error, 'The update could not be installed.'));
+      setInstallError(localizeUpdateError(t, cleanErrorMessage(error, t('updates.installErrorFallback'))));
     }
-  }, []);
+  }, [t]);
 
   const clearInstallError = useCallback(() => setInstallError(null), []);
 

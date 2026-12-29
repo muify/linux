@@ -38,6 +38,7 @@ import { usePlayer } from './state/player';
 import { useToast } from './state/toast';
 import { useUI } from './state/ui';
 import { cx, heroTopFor } from './utils';
+import { useI18n } from './i18n';
 
 function heroColorForRoute(route: Route): string {
   switch (route.name) {
@@ -130,6 +131,7 @@ export function AppShell() {
   const { togglePlay } = usePlayer();
   const { contextMenu, closeContextMenu } = useUI();
   const { toast } = useToast();
+  const { t } = useI18n();
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const [nowOpen, setNowOpen] = useState<boolean>(() => {
@@ -223,7 +225,7 @@ export function AppShell() {
       })
       .filter((value) => value.length > 0);
     if (paths.length === 0) {
-      toast('Drop folders from this computer to add them to Muify.', 'error');
+      toast(t('app.drop.error'), 'error');
       return;
     }
     void addFolders(paths);
@@ -247,7 +249,7 @@ export function AppShell() {
               fallback={
                 <div className="screen-loading" role="status" aria-live="polite">
                   <span className="spinner" aria-hidden="true" />
-                  Loading…
+                  {t('common.loading')}
                 </div>
               }
             >
@@ -267,14 +269,13 @@ export function AppShell() {
       />
       <UpdatePrompt />
       {dragActive ? (
+        // ui-craft-detect-ignore-next-line — drag-and-drop overlay, not a dialog
         <div className="drop-overlay" aria-hidden="true">
           <div className="drop-overlay__card">
             <img src="./icons/muify-icon.svg" alt="" width={64} height={64} draggable={false} />
             <FolderPlusIcon size={34} />
-            <p className="drop-overlay__title">Drop to add music</p>
-            <p className="drop-overlay__text">
-              Muify scans the folder on this computer. Nothing is uploaded, and existing playlists stay untouched.
-            </p>
+            <p className="drop-overlay__title">{t('app.drop.title')}</p>
+            <p className="drop-overlay__text">{t('app.drop.text')}</p>
           </div>
         </div>
       ) : null}

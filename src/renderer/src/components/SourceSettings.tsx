@@ -1,8 +1,20 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import { formatBytes, formatRelativeTime, songCountLabel } from '../../../shared/library';
+import { formatBytes } from '../../../shared/library';
+import { useI18n } from '../i18n';
+import { formatLocalRelative, formatNumber, songCountLabel } from '../i18n/format';
+import { localizeAccountError, localizeAccountPlan } from '../i18n/helpers';
+import {
+  localizeBackendMessage,
+  localizeCloudPhase,
+  localizeCloudProgressMessage,
+  localizeTelegramPhase,
+  localizeTelegramProgressMessage
+} from '../i18n/backend';
 import { normalizeTelegramProxyUrl } from '../../../shared/telegram';
 import type { CloudStats } from '../../../shared/cloud';
+import { accountPlanLabel } from '../../../shared/account';
+import type { AccountCaptcha } from '../../../shared/account';
 import { useLibrary } from '../state/library';
 import { useToast } from '../state/toast';
 import { cx } from '../utils';
@@ -53,22 +65,35 @@ function ProgressPanel({
 }
 
 function StatGrid({ stats }: { stats: CloudStats }) {
+  const { t, language } = useI18n();
+  const n = (value: number) => formatNumber(language, value);
   const tiles: Array<{ label: string; value: string }> = [
-    { label: 'Artists', value: `${stats.artists.metadataDone}/${stats.artists.total} done` },
-    { label: 'Albums', value: stats.albums.total.toLocaleString() },
-    { label: 'Tracks', value: stats.tracks.total.toLocaleString() },
-    { label: 'With audio', value: stats.tracks.withAudio.toLocaleString() },
-    { label: 'Audio queued', value: stats.tracks.queued.toLocaleString() },
-    { label: 'Needs source', value: stats.tracks.needsSource.toLocaleString() },
-    { label: 'Archive completion', value: `${Math.round(stats.archive.completionPercent)}%` },
-    { label: 'Metadata', value: `${Math.round(stats.archive.metadataPercent)}%` },
-    { label: 'Cloud storage', value: formatBytes(stats.audio.bytes) },
-    { label: 'Jobs done', value: stats.jobs.done.toLocaleString() },
-    { label: 'Failed jobs', value: stats.jobs.failed.toLocaleString() },
-    { label: 'Verified / auto', value: `${stats.artists.verified} / ${stats.artists.autoVerified}` }
+    {
+      label: t('sources.cloud.stats.artists'),
+      value: t('sources.cloud.stats.done', {
+        done: `${n(stats.artists.metadataDone)}/${n(stats.artists.total)}`
+      })
+    },
+    { label: t('sources.cloud.stats.albums'), value: n(stats.albums.total) },
+    { label: t('sources.cloud.stats.tracks'), value: n(stats.tracks.total) },
+    { label: t('sources.cloud.stats.withAudio'), value: n(stats.tracks.withAudio) },
+    { label: t('sources.cloud.stats.audioQueued'), value: n(stats.tracks.queued) },
+    { label: t('sources.cloud.stats.needsSource'), value: n(stats.tracks.needsSource) },
+    {
+      label: t('sources.cloud.stats.archiveCompletion'),
+      value: `${n(Math.round(stats.archive.completionPercent))}%`
+    },
+    { label: t('sources.cloud.stats.metadata'), value: `${n(Math.round(stats.archive.metadataPercent))}%` },
+    { label: t('sources.cloud.stats.cloudStorage'), value: formatBytes(stats.audio.bytes) },
+    { label: t('sources.cloud.stats.jobsDone'), value: n(stats.jobs.done) },
+    { label: t('sources.cloud.stats.failedJobs'), value: n(stats.jobs.failed) },
+    {
+      label: t('sources.cloud.stats.verified'),
+      value: `${n(stats.artists.verified)} / ${n(stats.artists.autoVerified)}`
+    }
   ];
   return (
-    <dl className="stat-grid" aria-label="Cloud archive statistics">
+    <dl className="stat-grid" aria-label={t('sources.cloud.stats.aria')}>
       {tiles.map((tile) => (
         <div key={tile.label} className="stat-tile">
           <dt>{tile.label}</dt>
@@ -80,43 +105,187 @@ function StatGrid({ stats }: { stats: CloudStats }) {
 }
 
 export function CloudArchiveCard() {
+  const { t, language } = useI18n();
   const {
     cloud,
+    account,
     configureCloud,
     setCloudIncludeUnavailableTracks,
     syncCloud,
     cancelCloudSync,
-    disconnectCloud
+    disconnectCloud,
+    setAccountBaseUrl,
+    getAccountCaptcha,
+    registerAccount,
+    loginAccount,
+    startAccountDeviceFlow,
+    cancelAccountDeviceFlow,
+    openAccountDevicePage,
+    signOutAccount
   } = useLibrary();
   const { toast } = useToast();
-  const [baseUrl, setBaseUrl] = useState(cloud.baseUrl);
+  const [serverUrl, setServerUrl] = useState(account.baseUrl || cloud.baseUrl);
+  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [email, setEmail] = useState(account.email ?? '');
+  const [password, setPassword] = useState('');
+  const [captcha, setCaptcha] = useState<AccountCaptcha | null>(null);
+  const [captchaAnswer, setCaptchaAnswer] = useState('');
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [serverError, setServerError] = useState<string | null>(null);
   const [token, setToken] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [connecting, setConnecting] = useState(false);
+  const [advancedError, setAdvancedError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [deviceStarting, setDeviceStarting] = useState(false);
+  const [captchaLoading, setCaptchaLoading] = useState(false);
+  const [apiBusy, setApiBusy] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
+  const [connectingCloud, setConnectingCloud] = useState(false);
 
   useEffect(() => {
-    setBaseUrl(cloud.baseUrl);
-  }, [cloud.baseUrl]);
+    setServerUrl(account.baseUrl || cloud.baseUrl);
+  }, [account.baseUrl, cloud.baseUrl]);
 
+  useEffect(() => {
+    if (account.email) setEmail(account.email);
+  }, [account.email]);
+
+  useEffect(() => {
+    if (account.expired) setMode('login');
+  }, [account.expired]);
+
+  const signedIn = account.signedIn;
+  const expired = account.expired;
   const connected = cloud.enabled && cloud.hasToken;
-  const busy = connecting || cloud.syncing || disconnecting;
+  const busy =
+    submitting || deviceStarting || captchaLoading || apiBusy || signingOut || disconnecting || connectingCloud || cloud.syncing;
+  const planLabel = localizeAccountPlan(t, account.plan);
+  const usage = account.usage;
+  const isMember = accountPlanLabel(account.plan) !== 'Free';
+  const device = account.device;
 
-  const handleSubmit = async (event: FormEvent) => {
+  const commitBaseUrl = async (): Promise<{ ok: boolean; error?: string }> => {
+    const result = await setAccountBaseUrl(serverUrl.trim());
+    if (!result.ok) {
+      const message = localizeAccountError(t, result.error, 'sources.cloud.auth.invalidServerUrl');
+      setServerError(message);
+      return { ok: false, error: message };
+    }
+    setServerError(null);
+    setServerUrl(result.status.baseUrl);
+    return { ok: true };
+  };
+
+  const refreshCaptcha = async (): Promise<void> => {
+    if (captchaLoading) return;
+    setCaptchaLoading(true);
+    const result = await getAccountCaptcha();
+    setCaptchaLoading(false);
+    if (result.ok && result.captcha) {
+      setCaptcha(result.captcha);
+      setCaptchaAnswer('');
+    } else {
+      setCaptcha(null);
+      setAuthError(localizeAccountError(t, result.error, 'sources.cloud.auth.captchaError'));
+    }
+  };
+
+  const handleMode = async (next: 'login' | 'register') => {
+    if (busy || mode === next) return;
+    setMode(next);
+    setAuthError(null);
+    setCaptcha(null);
+    setCaptchaAnswer('');
+    if (next === 'register') {
+      const base = await commitBaseUrl();
+      if (base.ok) await refreshCaptcha();
+    }
+  };
+
+  const handleServerBlur = async () => {
+    if (busy) return;
+    if (serverUrl.trim() === (account.baseUrl || cloud.baseUrl)) return;
+    const base = await commitBaseUrl();
+    if (base.ok && mode === 'register' && !captcha) await refreshCaptcha();
+  };
+
+  const handleGoogle = async () => {
+    if (busy) return;
+    setAuthError(null);
+    const base = await commitBaseUrl();
+    if (!base.ok) return;
+    setDeviceStarting(true);
+    const result = await startAccountDeviceFlow();
+    setDeviceStarting(false);
+    if (!result.ok) {
+      setAuthError(localizeAccountError(t, result.error, 'sources.cloud.auth.startSignInError'));
+    }
+  };
+
+  const handleAuthSubmit = async (event: FormEvent) => {
     event.preventDefault();
     if (busy) return;
-    setError(null);
-    setConnecting(true);
-    const result = await configureCloud({
-      baseUrl: baseUrl.trim(),
-      token: token.trim().length > 0 ? token.trim() : undefined
-    });
-    setConnecting(false);
+    setAuthError(null);
+    if (email.trim().length === 0) {
+      setAuthError(t('sources.cloud.auth.enterEmail'));
+      return;
+    }
+    if (password.length === 0) {
+      setAuthError(t('sources.cloud.auth.enterPassword'));
+      return;
+    }
+    if (mode === 'register' && !captcha) {
+      setAuthError(t('sources.cloud.auth.loadingQuestion'));
+      return;
+    }
+    if (captcha && captchaAnswer.trim().length === 0) {
+      setAuthError(t('sources.cloud.auth.enterCaptcha'));
+      return;
+    }
+    setSubmitting(true);
+    const base = await commitBaseUrl();
+    if (!base.ok) {
+      setSubmitting(false);
+      return;
+    }
+    const input = {
+      email: email.trim(),
+      password,
+      ...(captcha ? { captchaId: captcha.id, captchaAnswer: captchaAnswer.trim() } : {})
+    };
+    const result = mode === 'register' ? await registerAccount(input) : await loginAccount(input);
+    setSubmitting(false);
+    if (result.ok) {
+      setPassword('');
+      setCaptcha(null);
+      setCaptchaAnswer('');
+      setAuthError(null);
+      setServerError(null);
+      toast(mode === 'register' ? t('sources.cloud.auth.createdToast') : t('sources.cloud.auth.signedInToast'), 'success');
+      if (mode === 'register') setMode('login');
+      return;
+    }
+    setAuthError(localizeAccountError(t, result.error, mode === 'register' ? 'sources.cloud.auth.createError' : 'sources.cloud.auth.signInError'));
+    if (result.captcha) {
+      setCaptcha(result.captcha);
+      setCaptchaAnswer('');
+    } else if (result.error?.code === 'captcha_required' || result.error?.code === 'captcha_invalid') {
+      await refreshCaptcha();
+    }
+  };
+
+  const handleApiSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy) return;
+    setAdvancedError(null);
+    setApiBusy(true);
+    const result = await configureCloud({ baseUrl: serverUrl.trim(), token: token.trim() });
+    setApiBusy(false);
     if (result.ok) {
       setToken('');
-      toast(`Connected to ${hostLabel(baseUrl)}.`, 'success');
+      toast(t('sources.cloud.auth.connectedToast', { host: hostLabel(serverUrl) }), 'success');
     } else {
-      setError(result.error ?? 'Could not connect to the cloud archive.');
+      setAdvancedError(result.error ?? t('sources.cloud.auth.connectError'));
     }
   };
 
@@ -132,6 +301,336 @@ export function CloudArchiveCard() {
     setDisconnecting(false);
   };
 
+  const handleConnectCloud = async () => {
+    if (connectingCloud) return;
+    setConnectingCloud(true);
+    const result = await configureCloud({ baseUrl: account.baseUrl || cloud.baseUrl });
+    setConnectingCloud(false);
+    if (!result.ok) {
+      toast(result.error ?? t('sources.cloud.auth.connectError'), 'error');
+    }
+  };
+
+  const handleSignOut = async () => {
+    if (signingOut) return;
+    setSigningOut(true);
+    await signOutAccount();
+    setSigningOut(false);
+    setPassword('');
+    setCaptcha(null);
+    setCaptchaAnswer('');
+    setAuthError(null);
+  };
+
+  const renderProfile = () => (
+    <div className="account-profile">
+      <div className="account-profile__identity">
+        <strong>{account.displayName || account.email || t('sources.cloud.accountFallback')}</strong>
+        <span className="selectable">
+          {account.email ?? t('sources.cloud.signedInTo', { host: hostLabel(account.baseUrl || cloud.baseUrl) })}
+        </span>
+      </div>
+      <span
+        className={cx('account-plan-badge', accountPlanLabel(account.plan) === 'Free' ? 'account-plan-badge--free' : 'account-plan-badge--member')}
+      >
+        {planLabel}
+      </span>
+    </div>
+  );
+
+  const renderUsage = () => {
+    if (!usage) {
+      return (
+        <p className="settings-footnote">{t('sources.cloud.usagePending')}</p>
+      );
+    }
+    return (
+      <dl className="stat-grid account-usage" aria-label={t('sources.cloud.usageAria')}>
+        <div className="stat-tile">
+          <dt>{t('sources.cloud.streamsToday')}</dt>
+          <dd>{formatNumber(language, usage.streams.used)}</dd>
+        </div>
+        <div className="stat-tile">
+          <dt>{t('sources.cloud.downloadsToday')}</dt>
+          <dd>{formatNumber(language, usage.downloads.used)}</dd>
+        </div>
+        {isMember ? (
+          <div className="stat-tile">
+            <dt>{t('sources.cloud.downloadTotal')}</dt>
+            <dd>{formatBytes(usage.downloadBytes)}</dd>
+          </div>
+        ) : null}
+      </dl>
+    );
+  };
+
+  const renderDevicePanel = () => {
+    if (!device) return null;
+    if (device.status === 'pending') {
+      return (
+        <div className="account-device" role="status" aria-live="polite">
+          <div className="account-device__head">
+            <strong>{t('sources.cloud.device.pendingTitle')}</strong>
+            <span className="settings-summary">{t('sources.cloud.device.waiting')}</span>
+          </div>
+          <p className="account-device__hint">{t('sources.cloud.device.hint')}</p>
+          <code className="account-code selectable">{device.userCode}</code>
+          <span className="settings-footnote selectable">{device.verificationUrl}</span>
+          <div className="source-actions">
+            <button
+              type="button"
+              className="btn btn--outline btn--sm"
+              onClick={() => void openAccountDevicePage()}
+            >
+              {t('sources.cloud.device.openAgain')}
+            </button>
+            <button
+              type="button"
+              className="btn btn--ghost btn--sm"
+              onClick={() => void cancelAccountDeviceFlow()}
+              disabled={busy}
+            >
+              {t('common.cancel')}
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return (
+      <div className="account-device account-device--ended" role="status" aria-live="polite">
+        <strong>{device.status === 'expired' ? t('sources.cloud.device.expired') : t('sources.cloud.device.declined')}</strong>
+        <p className="account-device__hint">
+          {device.message ?? (device.status === 'expired' ? t('sources.cloud.device.expiredHint') : t('sources.cloud.device.declinedHint'))}
+        </p>
+        <div className="source-actions">
+          <button
+            type="button"
+            className="btn btn--outline btn--sm"
+            onClick={() => void cancelAccountDeviceFlow()}
+            disabled={busy}
+          >
+            {t('sources.cloud.device.dismiss')}
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  const renderAuthPanel = () => (
+    <div className="source-form">
+      <label className="field">
+        <span className="field__label">{t('sources.cloud.auth.serverUrl')}</span>
+        <input
+          className="input"
+          type="url"
+          value={serverUrl}
+          onChange={(event) => {
+            setServerUrl(event.target.value);
+            if (serverError) setServerError(null);
+            setCaptcha(null);
+            setCaptchaAnswer('');
+          }}
+          onBlur={() => void handleServerBlur()}
+          placeholder="https://muify.example"
+          autoComplete="off"
+          spellCheck={false}
+          disabled={busy}
+          aria-invalid={Boolean(serverError)}
+        />
+        <span className="field__hint field__hint--left">{t('sources.cloud.auth.serverHint')}</span>
+      </label>
+      {serverError ? (
+        <p className="form-error" role="alert">
+          {serverError}
+        </p>
+      ) : null}
+
+      <div className="account-tabs" role="tablist" aria-label={t('sources.cloud.auth.tabsAria')}>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === 'login'}
+          className={cx('pill-tab', mode === 'login' && 'is-active')}
+          onClick={() => void handleMode('login')}
+          disabled={busy}
+        >
+          {t('sources.cloud.auth.signIn')}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === 'register'}
+          className={cx('pill-tab', mode === 'register' && 'is-active')}
+          onClick={() => void handleMode('register')}
+          disabled={busy}
+        >
+          {t('sources.cloud.auth.create')}
+        </button>
+      </div>
+
+      <div className="account-oauth">
+        <button
+          type="button"
+          className="btn btn--outline account-google"
+          onClick={() => void handleGoogle()}
+          disabled={busy || device?.status === 'pending'}
+        >
+          {deviceStarting ? t('sources.cloud.auth.openingBrowser') : t('sources.cloud.auth.google')}
+        </button>
+        <span className="settings-summary">{t('sources.cloud.auth.googleHint')}</span>
+      </div>
+
+      {renderDevicePanel()}
+
+      <div className="account-divider">
+        <span>{t('sources.cloud.auth.divider')}</span>
+      </div>
+
+      <form className="source-form" onSubmit={(event) => void handleAuthSubmit(event)} noValidate>
+        <div className="source-form__grid">
+          <label className="field">
+            <span className="field__label">{t('sources.cloud.auth.email')}</span>
+            <input
+              className="input"
+              type="email"
+              inputMode="email"
+              autoComplete="username"
+              value={email}
+              onChange={(event) => {
+                setEmail(event.target.value);
+                if (authError) setAuthError(null);
+              }}
+              placeholder="you@example.com"
+              disabled={busy}
+              aria-invalid={Boolean(authError)}
+            />
+          </label>
+          <label className="field">
+            <span className="field__label">
+              {t('sources.cloud.auth.password')}
+              {mode === 'register' ? <span className="field__optional">{t('sources.cloud.auth.passwordHint')}</span> : null}
+            </span>
+            <input
+              className="input"
+              type="password"
+              autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
+              value={password}
+              onChange={(event) => {
+                setPassword(event.target.value);
+                if (authError) setAuthError(null);
+              }}
+              placeholder={mode === 'register' ? t('sources.cloud.auth.passwordPlaceholderReg') : t('sources.cloud.auth.passwordPlaceholder')}
+              disabled={busy}
+              aria-invalid={Boolean(authError)}
+            />
+          </label>
+        </div>
+
+        {mode === 'register' || captcha ? (
+          <div className="account-captcha">
+            <div className="account-captcha__prompt">
+              <span className="field__label">{t('sources.cloud.auth.securityQuestion')}</span>
+              {captcha ? (
+                <strong className="account-captcha__text" aria-live="polite">
+                  {captcha.prompt}
+                </strong>
+              ) : (
+                <span className="settings-summary">{captchaLoading ? t('common.loading') : t('sources.cloud.auth.notLoaded')}</span>
+              )}
+            </div>
+            <label className="field">
+              <span className="field__label">{t('sources.cloud.auth.answer')}</span>
+              <input
+                className="input"
+                type="text"
+                inputMode="numeric"
+                autoComplete="off"
+                value={captchaAnswer}
+                onChange={(event) => {
+                  setCaptchaAnswer(event.target.value);
+                  if (authError) setAuthError(null);
+                }}
+                placeholder={t('sources.cloud.auth.answerPlaceholder')}
+                disabled={busy || !captcha}
+                aria-invalid={Boolean(authError)}
+              />
+            </label>
+            <button
+              type="button"
+              className="btn btn--ghost btn--sm account-captcha__refresh"
+              onClick={() => {
+                setAuthError(null);
+                void refreshCaptcha();
+              }}
+              disabled={busy}
+            >
+              <RefreshIcon size={16} className={captchaLoading ? 'spin' : undefined} />
+              {captchaLoading ? t('common.loading') : t('sources.cloud.auth.newQuestion')}
+            </button>
+          </div>
+        ) : null}
+
+        {authError ? (
+          <p className="form-error" role="alert">
+            {authError}
+          </p>
+        ) : null}
+
+        <div className="source-actions">
+          <button
+            type="submit"
+            className="btn btn--primary"
+            disabled={
+              busy ||
+              email.trim().length === 0 ||
+              password.length === 0 ||
+              (mode === 'register' && !captcha) ||
+              Boolean(captcha && captchaAnswer.trim().length === 0)
+            }
+          >
+            <CheckCircleIcon size={18} />
+            {submitting ? (mode === 'register' ? t('sources.cloud.auth.creating') : t('sources.cloud.auth.signingIn')) : mode === 'register' ? t('sources.cloud.auth.create') : t('sources.cloud.auth.signIn')}
+          </button>
+        </div>
+      </form>
+
+      <details className="account-advanced">
+        <summary>{t('sources.cloud.auth.advanced')}</summary>
+        <form className="source-form account-advanced__body" onSubmit={(event) => void handleApiSubmit(event)} noValidate>
+          <label className="field">
+            <span className="field__label">{t('sources.cloud.auth.apiToken')}</span>
+            <input
+              className="input"
+              type="password"
+              value={token}
+              onChange={(event) => {
+                setToken(event.target.value);
+                if (advancedError) setAdvancedError(null);
+              }}
+              placeholder={cloud.hasToken ? t('sources.cloud.auth.apiTokenPlaceholderSaved') : 'mfy_…'}
+              autoComplete="off"
+              spellCheck={false}
+              disabled={busy}
+              aria-invalid={Boolean(advancedError)}
+            />
+            <span className="field__hint field__hint--left">{t('sources.cloud.auth.apiTokenHint')}</span>
+          </label>
+          {advancedError ? (
+            <p className="form-error" role="alert">
+              {advancedError}
+            </p>
+          ) : null}
+          <div className="source-actions">
+            <button type="submit" className="btn btn--outline" disabled={busy || token.trim().length === 0}>
+              <CheckCircleIcon size={18} />
+              {apiBusy ? t('common.connecting') : connected ? t('sources.cloud.auth.saveConnection') : t('sources.cloud.auth.connectApiKey')}
+            </button>
+          </div>
+        </form>
+      </details>
+    </div>
+  );
+
   const progress = cloud.progress;
   return (
     <section className="settings-card" id="settings-cloud" aria-labelledby="settings-cloud-title">
@@ -140,120 +639,105 @@ export function CloudArchiveCard() {
           <DownloadIcon size={22} />
         </span>
         <div>
-          <h2 id="settings-cloud-title">Cloud archive</h2>
-          <p>
-            Connect the Muify Cloud archive to merge its artists, albums and tracks into your library. Cloud audio streams
-            straight from the archive; local files and playlists are never removed.
-          </p>
+          <h2 id="settings-cloud-title">{t('sources.cloud.title')}</h2>
+          <p>{t('sources.cloud.description')}</p>
         </div>
       </header>
       <div className="settings-card__body">
         <div className="source-headline">
           <SourceStatus
-            state={connected ? 'connected' : cloud.lastError ? 'error' : 'idle'}
+            state={connected ? 'connected' : expired || cloud.lastError ? 'error' : 'idle'}
             label={
               connected
-                ? `Connected to ${hostLabel(cloud.baseUrl)} · ${cloud.linkedTrackCount.toLocaleString()} cloud tracks linked`
-                : 'Not connected'
+                ? t('sources.cloud.connected', {
+                    host: hostLabel(cloud.baseUrl || account.baseUrl),
+                    count: formatNumber(language, cloud.linkedTrackCount)
+                  })
+                : expired
+                  ? t('sources.cloud.expiredStatus')
+                  : signedIn
+                    ? t('sources.cloud.signedInNotConnected')
+                    : t('sources.cloud.notSignedIn')
             }
           />
-          {connected ? <span className="settings-summary">Streaming &amp; offline downloads</span> : null}
+          {connected ? <span className="settings-summary">{t('sources.cloud.streaming')}</span> : null}
         </div>
 
-        <form className="source-form" onSubmit={(event) => void handleSubmit(event)} noValidate>
-          <div className="source-form__grid">
-            <label className="field">
-              <span className="field__label">Server URL</span>
-              <input
-                className="input"
-                type="url"
-                value={baseUrl}
-                onChange={(event) => {
-                  setBaseUrl(event.target.value);
-                  if (error) setError(null);
-                }}
-                placeholder="https://muify.example"
-                autoComplete="off"
-                spellCheck={false}
-                disabled={busy}
-                aria-invalid={Boolean(error)}
-              />
-              <span className="field__hint field__hint--left">The provider base URL, without /v1.</span>
-            </label>
-            <label className="field">
-              <span className="field__label">API token</span>
-              <input
-                className="input"
-                type="password"
-                value={token}
-                onChange={(event) => {
-                  setToken(event.target.value);
-                  if (error) setError(null);
-                }}
-                placeholder={cloud.hasToken ? 'Saved token — enter a new one to replace' : 'mfy_…'}
-                autoComplete="off"
-                spellCheck={false}
-                disabled={busy}
-                aria-invalid={Boolean(error)}
-              />
-              <span className="field__hint field__hint--left">
-                Stored only in Muify’s local data folder and never shown again.
-              </span>
-            </label>
-          </div>
-          {error ? (
-            <p className="form-error" role="alert">
-              {error}
-            </p>
-          ) : null}
-          <div className="source-actions">
-            <button
-              type="submit"
-              className="btn btn--primary"
-              disabled={busy || baseUrl.trim().length === 0 || (!cloud.hasToken && token.trim().length === 0)}
-            >
-              <CheckCircleIcon size={18} />
-              {connecting ? 'Connecting…' : connected ? 'Save connection' : 'Connect'}
-            </button>
-            {connected ? (
-              <>
+        {signedIn ? (
+          <>
+            {renderProfile()}
+            {renderUsage()}
+            <div className="source-actions">
+              {!connected ? (
+                <button
+                  type="button"
+                  className="btn btn--primary"
+                  onClick={() => void handleConnectCloud()}
+                  disabled={busy}
+                >
+                  <CheckCircleIcon size={18} />
+                  {connectingCloud ? t('common.connecting') : t('sources.cloud.connectCloud')}
+                </button>
+              ) : (
                 <button
                   type="button"
                   className="btn btn--outline"
                   onClick={handleSync}
                   disabled={busy}
-                  title="Fetch new archive updates and merge them into your library"
+                  title={t('sources.cloud.syncTitle')}
                 >
                   <RefreshIcon size={18} className={cloud.syncing ? 'spin' : undefined} />
-                  {cloud.syncing ? 'Syncing…' : 'Sync now'}
+                  {cloud.syncing ? t('common.syncing') : t('sources.cloud.syncNow')}
                 </button>
-                {cloud.syncing ? (
-                  <button type="button" className="btn btn--ghost" onClick={() => void cancelCloudSync()} title="Stop the current cloud sync">
-                    Stop sync
-                  </button>
-                ) : null}
-                <button type="button" className="btn btn--ghost" onClick={() => void handleDisconnect()} disabled={busy}>
-                  Disconnect
+              )}
+              {cloud.syncing ? (
+                <button
+                  type="button"
+                  className="btn btn--ghost"
+                  onClick={() => void cancelCloudSync()}
+                  title={t('sources.cloud.stopSyncTitle')}
+                >
+                  {t('sources.cloud.stopSync')}
                 </button>
-              </>
-            ) : null}
-          </div>
-        </form>
+              ) : null}
+              <button
+                type="button"
+                className="btn btn--ghost"
+                onClick={() => void handleDisconnect()}
+                disabled={busy || !cloud.enabled}
+              >
+                {t('sources.cloud.disconnect')}
+              </button>
+              <button type="button" className="btn btn--ghost" onClick={() => void handleSignOut()} disabled={busy}>
+                {t('sources.cloud.signOut')}
+              </button>
+            </div>
+          </>
+        ) : expired ? (
+          <>
+            {renderProfile()}
+            {renderUsage()}
+            <div className="source-error" role="alert">
+              <AlertIcon size={18} />
+              <span>{t('sources.cloud.sessionExpired')}</span>
+            </div>
+            {renderAuthPanel()}
+            <div className="source-actions">
+              <button type="button" className="btn btn--ghost" onClick={() => void handleSignOut()} disabled={busy}>
+                {signingOut ? t('sources.cloud.signingOut') : t('sources.cloud.signOut')}
+              </button>
+            </div>
+          </>
+        ) : (
+          renderAuthPanel()
+        )}
 
-        <div className="settings-callout settings-callout--inline">
-          Playing a cloud-linked track streams it straight from the archive — nothing is copied to this computer unless you
-          ask. Download and Download missing save offline copies; tracks whose audio is still being acquired are queued in
-          the Cloud archive and download automatically once ready.
-        </div>
+        <div className="settings-callout settings-callout--inline">{t('sources.cloud.streamingNote')}</div>
 
         <label className="switch-row">
           <span className="switch-row__text">
-            <strong>Include unavailable archive tracks</strong>
-            <span>
-              Off by default so your library stays fast: only archive tracks with audio are linked. Turn this on only if you
-              need the full metadata catalog — it can add tens of thousands of non-playable placeholder tracks and requires a
-              full resync.
-            </span>
+            <strong>{t('sources.cloud.includeTitle')}</strong>
+            <span>{t('sources.cloud.includeDescription')}</span>
           </span>
           <input
             type="checkbox"
@@ -262,19 +746,23 @@ export function CloudArchiveCard() {
             checked={cloud.includeUnavailableTracks}
             onChange={(event) => void setCloudIncludeUnavailableTracks(event.target.checked)}
             disabled={!connected || busy}
-            aria-label="Include unavailable archive tracks"
+            aria-label={t('sources.cloud.includeTitle')}
           />
         </label>
 
         {cloud.syncing || progress.running ? (
           <ProgressPanel
-            title={progress.phase || 'Syncing cloud archive'}
-            detail={progress.message || 'Fetching archive updates…'}
+            title={progress.phase ? localizeCloudPhase(t, progress.phase) : t('sources.cloud.syncProgressTitle')}
+            detail={
+              progress.message
+                ? localizeCloudProgressMessage(t, language, progress.message)
+                : t('sources.cloud.syncProgressDetail')
+            }
             counts={[
-              { label: 'Artists', value: progress.artistsFetched },
-              { label: 'Albums', value: progress.albumsFetched },
-              { label: 'Tracks', value: progress.tracksFetched },
-              { label: 'Downloads', value: progress.downloaded }
+              { label: t('sources.cloud.progress.artists'), value: progress.artistsFetched },
+              { label: t('sources.cloud.progress.albums'), value: progress.albumsFetched },
+              { label: t('sources.cloud.progress.tracks'), value: progress.tracksFetched },
+              { label: t('sources.cloud.progress.downloads'), value: progress.downloaded }
             ]}
           />
         ) : null}
@@ -282,7 +770,7 @@ export function CloudArchiveCard() {
         {cloud.lastError ? (
           <div className="source-error" role="alert">
             <AlertIcon size={18} />
-            <span>{cloud.lastError}</span>
+            <span>{localizeBackendMessage(t, language, cloud.lastError)}</span>
           </div>
         ) : null}
 
@@ -290,10 +778,12 @@ export function CloudArchiveCard() {
 
         <p className="settings-footnote settings-footnote--row">
           <span>
-            Last sync: {cloud.lastSyncAt ? `${formatRelativeTime(cloud.lastSyncAt)}` : 'Never'}
-            {cloud.lastSummary ? ` — ${cloud.lastSummary}` : ''}
+            {t('sources.cloud.lastSync', {
+              value: cloud.lastSyncAt ? formatLocalRelative(t, language, cloud.lastSyncAt) : t('common.never')
+            })}
+            {cloud.lastSummary ? ` — ${localizeBackendMessage(t, language, cloud.lastSummary)}` : ''}
           </span>
-          <span>{cloud.linkedTrackCount.toLocaleString()} cloud-linked tracks</span>
+          <span>{t('sources.cloud.linkedTracks', { count: formatNumber(language, cloud.linkedTrackCount) })}</span>
         </p>
       </div>
     </section>
@@ -301,6 +791,7 @@ export function CloudArchiveCard() {
 }
 
 export function TelegramCard() {
+  const { t, language } = useI18n();
   const { telegram, connectTelegram, setTelegramServerUrl, setTelegramProxyUrl, syncTelegram, disconnectTelegram } = useLibrary();
   const { toast } = useToast();
   const [token, setToken] = useState('');
@@ -337,9 +828,9 @@ export function TelegramCard() {
     setConnecting(false);
     if (result.ok) {
       setToken('');
-      toast('Telegram bot connected. Syncing files…', 'success');
+      toast(t('sources.telegram.connectedToast'), 'success');
     } else {
-      setTokenError(result.error ?? 'Could not connect to Telegram.');
+      setTokenError(result.error ?? t('sources.telegram.connectError'));
     }
   };
 
@@ -352,12 +843,12 @@ export function TelegramCard() {
     if (result.ok) {
       toast(
         serverUrl.trim().length === 0
-          ? 'Using the official Telegram Bot API (20 MB file limit).'
-          : `Using local Bot API server ${serverUrl.trim().replace(/\/+$/, '')} (up to 2 GB per file).`,
+          ? t('sources.telegram.serverOfficialToast')
+          : t('sources.telegram.serverLocalToast', { url: serverUrl.trim().replace(/\/+$/, '') }),
         'info'
       );
     } else {
-      setServerError(result.error ?? 'That Telegram server URL is not valid.');
+      setServerError(result.error ?? t('sources.telegram.serverInvalid'));
     }
   };
 
@@ -365,7 +856,7 @@ export function TelegramCard() {
     if (busy) return;
     setProxyError(null);
     if (normalizeTelegramProxyUrl(proxyUrl) === null) {
-      setProxyError('Enter a valid HTTP(S) proxy URL, for example http://127.0.0.1:10808, or leave it blank.');
+      setProxyError(t('sources.telegram.proxyInvalid'));
       return;
     }
     setSavingProxy(true);
@@ -374,12 +865,12 @@ export function TelegramCard() {
     if (result.ok) {
       toast(
         proxyUrl.trim().length === 0
-          ? 'Telegram proxy cleared — connecting directly.'
-          : `Telegram will use proxy ${normalizeTelegramProxyUrl(proxyUrl)} for its checks and downloads.`,
+          ? t('sources.telegram.proxyClearedToast')
+          : t('sources.telegram.proxySetToast', { url: normalizeTelegramProxyUrl(proxyUrl) ?? '' }),
         'info'
       );
     } else {
-      setProxyError(result.error ?? 'That Telegram proxy URL could not be saved.');
+      setProxyError(result.error ?? t('sources.telegram.proxySaveError'));
     }
   };
 
@@ -390,11 +881,8 @@ export function TelegramCard() {
           <InboxIcon size={22} />
         </span>
         <div>
-          <h2 id="settings-telegram-title">Telegram bot inbox</h2>
-          <p>
-            Use your own official @BotFather bot as a private inbox. Add the bot to a channel or group; audio and music files
-            posted after it joined are downloaded into your library and the Telegram Files playlist.
-          </p>
+          <h2 id="settings-telegram-title">{t('sources.telegram.title')}</h2>
+          <p>{t('sources.telegram.description')}</p>
         </div>
       </header>
       <div className="settings-card__body">
@@ -403,13 +891,18 @@ export function TelegramCard() {
             state={connected ? 'connected' : telegram.lastError ? 'error' : 'idle'}
             label={
               connected
-                ? `Connected to ${telegram.botUsername ? `@${telegram.botUsername}` : 'your bot'} · ${songCountLabel(telegram.processedCount)} synced`
-                : 'Not connected'
+                ? t('sources.telegram.connected', {
+                    bot: telegram.botUsername ? `@${telegram.botUsername}` : t('sources.telegram.yourBot'),
+                    songs: songCountLabel(t, language, telegram.processedCount)
+                  })
+                : t('sources.telegram.notConnected')
             }
           />
           {connected && telegram.chatsActive > 0 ? (
             <span className="settings-summary">
-              {telegram.chatsActive} active {telegram.chatsActive === 1 ? 'chat' : 'chats'}
+              {t(telegram.chatsActive === 1 ? 'sources.telegram.activeChat.one' : 'sources.telegram.activeChat.other', {
+                count: formatNumber(language, telegram.chatsActive)
+              })}
             </span>
           ) : null}
         </div>
@@ -417,7 +910,7 @@ export function TelegramCard() {
         <form className="source-form" onSubmit={(event) => void handleConnect(event)} noValidate>
           <div className="source-form__grid">
             <label className="field">
-              <span className="field__label">Bot token</span>
+              <span className="field__label">{t('sources.telegram.botToken')}</span>
               <input
                 className="input"
                 type="password"
@@ -426,19 +919,17 @@ export function TelegramCard() {
                   setToken(event.target.value);
                   if (tokenError) setTokenError(null);
                 }}
-                placeholder={connected ? 'Saved token — enter a new one to replace' : '123456789:AA…'}
+                placeholder={connected ? t('sources.telegram.tokenPlaceholderSaved') : '123456789:AA…'}
                 autoComplete="off"
                 spellCheck={false}
                 disabled={busy}
                 aria-invalid={Boolean(tokenError)}
               />
-              <span className="field__hint field__hint--left">
-                From @BotFather. Stored only in Muify’s local data folder and sent only to Telegram.
-              </span>
+              <span className="field__hint field__hint--left">{t('sources.telegram.tokenHint')}</span>
             </label>
             <label className="field">
               <span className="field__label">
-                Bot API server URL <span className="field__optional">optional</span>
+                {t('sources.telegram.serverUrl')} <span className="field__optional">{t('sources.telegram.optional')}</span>
               </span>
               <input
                 className="input"
@@ -448,19 +939,17 @@ export function TelegramCard() {
                   setServerUrl(event.target.value);
                   if (serverError) setServerError(null);
                 }}
-                placeholder="Official Telegram Bot API (20 MB limit)"
+                placeholder={t('sources.telegram.serverPlaceholder')}
                 autoComplete="off"
                 spellCheck={false}
                 disabled={busy}
                 aria-invalid={Boolean(serverError)}
               />
-              <span className="field__hint field__hint--left">
-                Leave blank for api.telegram.org. A self-hosted local Bot API server raises the limit to 2 GB per file.
-              </span>
+              <span className="field__hint field__hint--left">{t('sources.telegram.serverHint')}</span>
             </label>
             <label className="field">
               <span className="field__label">
-                Proxy URL <span className="field__optional">optional · Telegram only</span>
+                {t('sources.telegram.proxyUrl')} <span className="field__optional">{t('sources.telegram.proxyOptional')}</span>
               </span>
               <input
                 className="input"
@@ -476,9 +965,7 @@ export function TelegramCard() {
                 disabled={connecting || savingServer || disconnecting || savingProxy}
                 aria-invalid={Boolean(proxyError)}
               />
-              <span className="field__hint field__hint--left">
-                HTTP(S) proxy used only for Telegram checks and file downloads. Other features connect directly.
-              </span>
+              <span className="field__hint field__hint--left">{t('sources.telegram.proxyHint')}</span>
             </label>
           </div>
           {tokenError ? (
@@ -503,7 +990,7 @@ export function TelegramCard() {
               disabled={busy || token.trim().length === 0}
             >
               <CheckCircleIcon size={18} />
-              {connecting ? 'Connecting…' : connected ? 'Save new token' : 'Connect'}
+              {connecting ? t('common.connecting') : connected ? t('sources.telegram.saveNewToken') : t('sources.telegram.connect')}
             </button>
             {serverDirty || telegram.apiBaseUrl ? (
               <button
@@ -512,7 +999,7 @@ export function TelegramCard() {
                 onClick={() => void handleSaveServer()}
                 disabled={busy || !serverDirty}
               >
-                {savingServer ? 'Saving…' : 'Save server'}
+                {savingServer ? t('common.saving') : t('sources.telegram.saveServer')}
               </button>
             ) : null}
             {proxyDirty || telegram.proxyUrl ? (
@@ -522,7 +1009,7 @@ export function TelegramCard() {
                 onClick={() => void handleSaveProxy()}
                 disabled={busy || !proxyDirty}
               >
-                {savingProxy ? 'Saving…' : telegram.proxyUrl && proxyUrl.trim().length === 0 ? 'Clear proxy' : 'Save proxy'}
+                {savingProxy ? t('common.saving') : telegram.proxyUrl && proxyUrl.trim().length === 0 ? t('sources.telegram.clearProxy') : t('sources.telegram.saveProxy')}
               </button>
             ) : null}
             {connected ? (
@@ -532,10 +1019,10 @@ export function TelegramCard() {
                   className="btn btn--outline"
                   onClick={() => void syncTelegram()}
                   disabled={busy}
-                  title="Check Telegram for new audio files right now"
+                  title={t('sources.telegram.syncTitle')}
                 >
                   <RefreshIcon size={18} className={telegram.syncing ? 'spin' : undefined} />
-                  {telegram.syncing ? 'Syncing…' : 'Sync now'}
+                  {telegram.syncing ? t('common.syncing') : t('sources.cloud.syncNow')}
                 </button>
                 <button
                   type="button"
@@ -547,7 +1034,7 @@ export function TelegramCard() {
                   }}
                   disabled={busy}
                 >
-                  Disconnect
+                  {t('sources.telegram.disconnect')}
                 </button>
               </>
             ) : null}
@@ -556,14 +1043,18 @@ export function TelegramCard() {
 
         {telegram.syncing || progress.running ? (
           <ProgressPanel
-            title={progress.phase || 'Syncing Telegram'}
-            detail={progress.message || 'Checking for new Telegram files…'}
+            title={progress.phase ? localizeTelegramPhase(t, progress.phase) : t('sources.telegram.progressTitle')}
+            detail={
+              progress.message
+                ? localizeTelegramProgressMessage(t, progress.message)
+                : t('sources.telegram.progressDetail')
+            }
             counts={[
-              { label: 'Chats', value: progress.chats },
-              { label: 'Found', value: progress.found },
-              { label: 'Imported', value: progress.imported },
-              { label: 'Pending over 20 MB', value: progress.pendingLarge },
-              { label: 'Failed', value: progress.failed }
+              { label: t('sources.telegram.progress.chats'), value: progress.chats },
+              { label: t('sources.telegram.progress.found'), value: progress.found },
+              { label: t('sources.telegram.progress.imported'), value: progress.imported },
+              { label: t('sources.telegram.progress.pendingLarge'), value: progress.pendingLarge },
+              { label: t('sources.telegram.progress.failed'), value: progress.failed }
             ]}
           />
         ) : null}
@@ -571,23 +1062,26 @@ export function TelegramCard() {
         {telegram.lastError ? (
           <div className="source-error" role="alert">
             <AlertIcon size={18} />
-            <span>{telegram.lastError}</span>
+            <span>{localizeBackendMessage(t, language, telegram.lastError)}</span>
           </div>
         ) : null}
 
         {telegram.pendingLarge > 0 && !telegram.syncing ? (
           <p className="settings-callout settings-callout--inline">
-            {telegram.pendingLarge} {telegram.pendingLarge === 1 ? 'file is' : 'files are'} over 20 MB and waiting. Configure a
-            local Bot API server and sync again to download them.
+            {t(telegram.pendingLarge === 1 ? 'sources.telegram.pendingLarge.one' : 'sources.telegram.pendingLarge.other', {
+              count: formatNumber(language, telegram.pendingLarge)
+            })}
           </p>
         ) : null}
 
         <p className="settings-footnote settings-footnote--row">
           <span>
-            Last sync: {telegram.lastSyncAt ? formatRelativeTime(telegram.lastSyncAt) : 'Never'}
-            {telegram.lastSummary ? ` — ${telegram.lastSummary}` : ''}
+            {t('sources.telegram.lastSync', {
+              value: telegram.lastSyncAt ? formatLocalRelative(t, language, telegram.lastSyncAt) : t('common.never')
+            })}
+            {telegram.lastSummary ? ` — ${localizeBackendMessage(t, language, telegram.lastSummary)}` : ''}
           </span>
-          <span>Auto-syncs every 5 minutes while Muify is open</span>
+          <span>{t('sources.telegram.autoSync')}</span>
         </p>
       </div>
     </section>
@@ -595,6 +1089,7 @@ export function TelegramCard() {
 }
 
 export function SpotifyImportCard() {
+  const { t, language } = useI18n();
   const { imports, importSpotifyBackups } = useLibrary();
   const [busy, setBusy] = useState<'files' | 'folder' | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -605,7 +1100,7 @@ export function SpotifyImportCard() {
     setBusy(mode);
     const result = await importSpotifyBackups(mode);
     setBusy(null);
-    if (!result.ok) setError(result.error ?? 'That Spotify backup could not be imported.');
+    if (!result.ok) setError(result.error ?? t('sources.spotify.importError'));
   };
 
   return (
@@ -615,13 +1110,11 @@ export function SpotifyImportCard() {
           <MusicNoteIcon size={22} />
         </span>
         <div>
-          <h2 id="settings-spotify-import-title">Spotify backup import</h2>
+          <h2 id="settings-spotify-import-title">{t('sources.spotify.title')}</h2>
           <p>
-            Import metadata only from your own Spotify data export — no audio, no Spotify account is accessed, and nothing is
-            uploaded. Two backup layouts are recognised and labelled separately:
-            <strong> Spotify Account Data</strong> (Playlist1.json, YourLibrary.json, StreamingHistory_music_*.json) and
-            <strong> Spotify Extended Streaming History</strong> (Streaming_History_Audio_*.json). Muify import bundles and
-            Spotify Web API playlists.json backups work too.
+            {t('sources.spotify.descriptionIntro')}{' '}
+            <strong>{t('sources.spotify.accountData')}</strong> {t('sources.spotify.accountFiles')}{' '}
+            <strong>{t('sources.spotify.extended')}</strong> {t('sources.spotify.extendedFiles')}
           </p>
         </div>
       </header>
@@ -629,14 +1122,12 @@ export function SpotifyImportCard() {
         <div className="source-actions">
           <button type="button" className="btn btn--primary" onClick={() => void runImport('files')} disabled={busy !== null}>
             <MusicNoteIcon size={18} />
-            {busy === 'files' ? 'Importing…' : 'Import backup files'}
+            {busy === 'files' ? t('sources.spotify.importing') : t('sources.spotify.importFiles')}
           </button>
           <button type="button" className="btn btn--outline" onClick={() => void runImport('folder')} disabled={busy !== null}>
-            {busy === 'folder' ? 'Importing…' : 'Import backup folder'}
+            {busy === 'folder' ? t('sources.spotify.importing') : t('sources.spotify.importFolder')}
           </button>
-          <span className="settings-summary">
-            Select one or more .zip / .json backups (for example both Spotify exports at once), or a folder of JSON files.
-          </span>
+          <span className="settings-summary">{t('sources.spotify.hint')}</span>
         </div>
 
         {error ? (
@@ -646,7 +1137,7 @@ export function SpotifyImportCard() {
         ) : null}
 
         {imports.backups.length > 0 ? (
-          <ul className="source-list" aria-label="Imported backups">
+          <ul className="source-list" aria-label={t('sources.spotify.importedAria')}>
             {imports.backups.map((backup) => (
               <li key={`${backup.kind}-${backup.backupName}-${backup.sourceLabel}`} className="source-list__item">
                 <div className="source-list__main">
@@ -658,11 +1149,16 @@ export function SpotifyImportCard() {
                 </div>
                 <div className="source-list__meta">
                   <span>
-                    +{backup.tracksAdded} tracks{backup.tracksUpdated ? `, ${backup.tracksUpdated} updated` : ''} • +
-                    {backup.playlistsCreated} playlists
-                    {backup.likedAdded ? ` • +${backup.likedAdded} liked` : ''}
+                    {t('sources.spotify.metaTracks', { count: formatNumber(language, backup.tracksAdded) })}
+                    {backup.tracksUpdated
+                      ? t('sources.spotify.metaUpdated', { count: formatNumber(language, backup.tracksUpdated) })
+                      : ''}{' '}
+                    • {t('sources.spotify.metaPlaylists', { count: formatNumber(language, backup.playlistsCreated) })}
+                    {backup.likedAdded
+                      ? t('sources.spotify.metaLiked', { count: formatNumber(language, backup.likedAdded) })
+                      : ''}
                   </span>
-                  <span>{backup.importedAt ? formatRelativeTime(backup.importedAt) : ''}</span>
+                  <span>{backup.importedAt ? formatLocalRelative(t, language, backup.importedAt) : ''}</span>
                 </div>
               </li>
             ))}
@@ -673,21 +1169,19 @@ export function SpotifyImportCard() {
               <MusicNoteIcon size={22} />
             </span>
             <div>
-              <strong>No Spotify backup imported yet</strong>
-              <p>
-                Imported tracks stay metadata-only until you add audio by importing local files, downloading from the cloud
-                archive, or using Telegram. Playlists and Liked Songs from the backup are merged into your library without
-                deleting anything you already have.
-              </p>
+              <strong>{t('sources.spotify.emptyTitle')}</strong>
+              <p>{t('sources.spotify.emptyDescription')}</p>
             </div>
           </div>
         )}
 
         <p className="settings-footnote settings-footnote--row">
           <span>
-            Last import: {imports.lastImportAt ? formatRelativeTime(imports.lastImportAt) : 'Never'}
+            {t('sources.spotify.lastImport', {
+              value: imports.lastImportAt ? formatLocalRelative(t, language, imports.lastImportAt) : t('common.never')
+            })}
           </span>
-          <span>Metadata only — raw backup files are never copied into your library</span>
+          <span>{t('sources.spotify.metadataOnly')}</span>
         </p>
       </div>
     </section>

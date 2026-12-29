@@ -1,4 +1,4 @@
-import { resolveTracks, songCountLabel } from '../../../shared/library';
+import { resolveTracks } from '../../../shared/library';
 import type { Album, Artist, Mix, Playlist } from '../../../shared/types';
 import { useLibrary } from '../state/library';
 import { useNavigation } from '../state/navigation';
@@ -8,6 +8,9 @@ import { MediaCard } from './Cards';
 import { CoverArt } from './CoverArt';
 import { PlusIcon } from './Icons';
 import { useAlbumMenu, useArtistMenu, useMixMenu, usePlaylistMenu } from './menus';
+import { useI18n } from '../i18n';
+import { localizeMix, localizePlaylist } from '../i18n/helpers';
+import { songCountLabel } from '../i18n/format';
 
 function contextIsActive(
   recentlyPlayed: Array<{ type: string; id: string }>,
@@ -21,11 +24,13 @@ function contextIsActive(
 }
 
 export function PlaylistCard({ playlist }: { playlist: Playlist }) {
+  const { t, language } = useI18n();
   const { tracksById, coverIdsForPlaylist } = useLibrary();
   const { state, currentTrack, playContext, togglePlay } = usePlayer();
   const { navigate } = useNavigation();
   const menu = usePlaylistMenu();
   const ids = resolveTracks(playlist.trackIds, tracksById).map((track) => track.id);
+  const display = localizePlaylist(playlist, t);
   const active = contextIsActive(state.recentlyPlayed, currentTrack?.id ?? null, 'playlist', playlist.id, ids);
   const handlePlay = () => {
     if (ids.length === 0) return;
@@ -34,14 +39,14 @@ export function PlaylistCard({ playlist }: { playlist: Playlist }) {
   };
   return (
     <MediaCard
-      title={playlist.name}
-      subtitle={`${playlist.pinned ? 'Pinned • ' : ''}${playlist.system ? 'Automatic' : 'Playlist'} • ${songCountLabel(ids.length)}`}
+      title={display.name}
+      subtitle={`${playlist.pinned ? `${t('common.pinned')} • ` : ''}${playlist.system ? t('common.automatic') : t('common.playlist')} • ${songCountLabel(t, language, ids.length)}`}
       cover={
         <CoverArt
           kind="playlist"
           coverIds={coverIdsForPlaylist(playlist)}
           seed={playlist.id}
-          alt={`${playlist.name} cover`}
+          alt={t('common.coverAlt', { name: display.name })}
         />
       }
       onOpen={() => navigate({ name: 'playlist', id: playlist.id })}
@@ -49,12 +54,13 @@ export function PlaylistCard({ playlist }: { playlist: Playlist }) {
       playing={active && state.isPlaying}
       onMore={(button) => menu.openFromButton(button, playlist.id)}
       onContextMenu={(event) => menu.openAt(event, playlist)}
-      menuLabel={`More options for ${playlist.name}`}
+      menuLabel={t('common.moreOptionsFor', { name: display.name })}
     />
   );
 }
 
 export function AlbumCard({ album }: { album: Album }) {
+  const { t } = useI18n();
   const { tracksById } = useLibrary();
   const { state, currentTrack, playContext, togglePlay } = usePlayer();
   const { navigate } = useNavigation();
@@ -71,18 +77,19 @@ export function AlbumCard({ album }: { album: Album }) {
     <MediaCard
       title={album.title}
       subtitle={subtitle}
-      cover={<CoverArt kind="album" coverId={album.coverId} seed={album.id} alt={`${album.title} cover`} />}
+      cover={<CoverArt kind="album" coverId={album.coverId} seed={album.id} alt={t('common.coverAlt', { name: album.title })} />}
       onOpen={() => navigate({ name: 'album', id: album.id })}
       onPlay={handlePlay}
       playing={active && state.isPlaying}
       onMore={(button) => menu.openFromButton(button, album)}
       onContextMenu={(event) => menu.openAt(event, album)}
-      menuLabel={`More options for ${album.title}`}
+      menuLabel={t('common.moreOptionsFor', { name: album.title })}
     />
   );
 }
 
 export function ArtistCard({ artist }: { artist: Artist }) {
+  const { t } = useI18n();
   const { state, currentTrack, playContext, togglePlay } = usePlayer();
   const { navigate } = useNavigation();
   const menu = useArtistMenu();
@@ -94,7 +101,7 @@ export function ArtistCard({ artist }: { artist: Artist }) {
   return (
     <MediaCard
       title={artist.name}
-      subtitle="Artist"
+      subtitle={t('common.artist')}
       round
       cover={<CoverArt kind="artist" coverId={artist.coverId} seed={artist.id} alt={`${artist.name}`} />}
       onOpen={() => navigate({ name: 'artist', id: artist.id })}
@@ -102,12 +109,13 @@ export function ArtistCard({ artist }: { artist: Artist }) {
       playing={active && state.isPlaying}
       onMore={(button) => menu.openFromButton(button, artist)}
       onContextMenu={(event) => menu.openAt(event, artist)}
-      menuLabel={`More options for ${artist.name}`}
+      menuLabel={t('common.moreOptionsFor', { name: artist.name })}
     />
   );
 }
 
 export function LikedCard() {
+  const { t, language } = useI18n();
   const { tracksById, playlistsData } = useLibrary();
   const { state, currentTrack, playContext, togglePlay } = usePlayer();
   const { navigate } = useNavigation();
@@ -120,9 +128,9 @@ export function LikedCard() {
   };
   return (
     <MediaCard
-      title="Liked Songs"
-      subtitle={`Playlist • ${songCountLabel(ids.length)}`}
-      cover={<CoverArt kind="liked" alt="Liked Songs" />}
+      title={t('liked.title')}
+      subtitle={`${t('common.playlist')} • ${songCountLabel(t, language, ids.length)}`}
+      cover={<CoverArt kind="liked" alt={t('liked.title')} />}
       onOpen={() => navigate({ name: 'liked' })}
       onPlay={handlePlay}
       playing={active && state.isPlaying}
@@ -130,7 +138,9 @@ export function LikedCard() {
   );
 }
 
-export function MixCard({ mix }: { mix: Mix }) {
+export function MixCard({ mix: rawMix }: { mix: Mix }) {
+  const { t, language } = useI18n();
+  const mix = localizeMix(rawMix, t, language);
   const { state, currentTrack, playContext, togglePlay } = usePlayer();
   const { navigate } = useNavigation();
   const menu = useMixMenu();
@@ -143,18 +153,19 @@ export function MixCard({ mix }: { mix: Mix }) {
     <MediaCard
       title={mix.title}
       subtitle={mix.subtitle}
-      cover={<CoverArt kind="mix" coverIds={mix.coverIds} seed={mix.id} alt={`${mix.title} cover`} />}
+      cover={<CoverArt kind="mix" coverIds={mix.coverIds} seed={mix.id} alt={t('common.coverAlt', { name: mix.title })} />}
       onOpen={() => navigate({ name: 'mix', id: mix.id })}
       onPlay={handlePlay}
       playing={active && state.isPlaying}
       onMore={(button) => menu.openFromButton(button, mix)}
       onContextMenu={(event) => menu.openAt(event, mix)}
-      menuLabel={`More options for ${mix.title}`}
+      menuLabel={t('common.moreOptionsFor', { name: mix.title })}
     />
   );
 }
 
 export function CreatePlaylistCard() {
+  const { t } = useI18n();
   const { openModal } = useUI();
   return (
     <button type="button" className="card card--create" onClick={() => openModal({ type: 'createPlaylist' })}>
@@ -164,8 +175,8 @@ export function CreatePlaylistCard() {
         </span>
       </span>
       <span className="card--create__text">
-        <span className="card__title">Create playlist</span>
-        <span className="card__subtitle">Start a new collection</span>
+        <span className="card__title">{t('cards.createPlaylist')}</span>
+        <span className="card__subtitle">{t('cards.createPlaylistSubtitle')}</span>
       </span>
     </button>
   );

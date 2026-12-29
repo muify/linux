@@ -28,6 +28,9 @@ export interface CloudDownloadRequest {
   artistId?: string;
   albumId?: string;
   trackId?: string;
+  isrc?: string;
+  durationMs?: number;
+  artists?: string[];
 }
 
 export interface CloudDownloadRequestResult {
@@ -43,6 +46,9 @@ export interface CloudDownloadRequestResult {
   artistCreated?: boolean;
   albumCreated?: boolean;
   trackCreated?: boolean;
+  audioAvailable?: boolean;
+  reusedFrom?: string | null;
+  canonicalTrackId?: string | null;
 }
 
 export interface CloudTrackStatus {

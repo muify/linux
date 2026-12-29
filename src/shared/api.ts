@@ -8,8 +8,18 @@ import type {
   Settings,
   Track
 } from './types';
+import type { AppLanguage } from './i18n';
 import type { DownloadInfo, UpdateUiState } from './update-core';
 import type { CloudOfflineDownloadResult, CloudRequestResult, CloudStatus, CloudSyncResult, StreamCacheStatus } from './cloud';
+import type {
+  AccountAuthResult,
+  AccountCaptchaResult,
+  AccountDeviceStartResult,
+  AccountLoginInput,
+  AccountRegisterInput,
+  AccountStatus,
+  AccountStatusResult
+} from './account';
 import type { TelegramStatus, TelegramSyncResult } from './telegram';
 import type { ImportResult, ImportStatus } from './spotify-import';
 import type { HistoryState } from './history';
@@ -68,6 +78,7 @@ export interface BootstrapData {
   updateState: UpdateUiState;
   scan: ScanProgress | null;
   cloud: CloudStatus;
+  account: AccountStatus;
   telegram: TelegramStatus;
   imports: ImportStatus;
   history: HistoryState;
@@ -79,6 +90,7 @@ export interface BootstrapData {
 }
 
 export interface SettingsPatch {
+  language?: AppLanguage;
   autoCheckUpdates?: boolean;
   downloadQuality?: DownloadQuality;
   includeRestrictedLicenses?: boolean;
@@ -123,6 +135,16 @@ export interface MuifyApi {
   cloudRequestArtist(artistId: string): Promise<CloudRequestResult>;
   cloudStreamCacheStatus(): Promise<StreamCacheStatus>;
   cloudClearStreamCache(): Promise<boolean>;
+
+  accountSetBaseUrl(url: string): Promise<AccountStatusResult>;
+  accountGetCaptcha(): Promise<AccountCaptchaResult>;
+  accountRegister(input: AccountRegisterInput): Promise<AccountAuthResult>;
+  accountLogin(input: AccountLoginInput): Promise<AccountAuthResult>;
+  accountDeviceStart(): Promise<AccountDeviceStartResult>;
+  accountDeviceCancel(): Promise<AccountStatus>;
+  accountOpenDevicePage(): Promise<boolean>;
+  accountSignOut(): Promise<AccountStatus>;
+  accountRefresh(): Promise<AccountStatus>;
 
   telegramConnect(token: string): Promise<TelegramStatus>;
   telegramSetServerUrl(url: string): Promise<TelegramStatus>;
@@ -196,6 +218,7 @@ export interface MuifyApi {
   onUpdateProgress(callback: (download: DownloadInfo) => void): () => void;
   onMediaKey(callback: (key: MediaKey) => void): () => void;
   onCloudState(callback: (status: CloudStatus) => void): () => void;
+  onAccountState(callback: (status: AccountStatus) => void): () => void;
   onTelegramState(callback: (status: TelegramStatus) => void): () => void;
   onImportsState(callback: (status: ImportStatus) => void): () => void;
   onHistoryState(callback: (state: HistoryState) => void): () => void;
@@ -239,6 +262,16 @@ export const IPC = {
   cloudStreamCacheStatus: 'cloud:stream-cache-status',
   cloudClearStreamCache: 'cloud:stream-cache-clear',
   cloudState: 'cloud:state',
+  accountSetBaseUrl: 'account:set-base-url',
+  accountGetCaptcha: 'account:get-captcha',
+  accountRegister: 'account:register',
+  accountLogin: 'account:login',
+  accountDeviceStart: 'account:device-start',
+  accountDeviceCancel: 'account:device-cancel',
+  accountOpenDevicePage: 'account:open-device-page',
+  accountSignOut: 'account:sign-out',
+  accountRefresh: 'account:refresh',
+  accountState: 'account:state',
   telegramConnect: 'telegram:connect',
   telegramSetServerUrl: 'telegram:set-server-url',
   telegramSetProxyUrl: 'telegram:set-proxy-url',

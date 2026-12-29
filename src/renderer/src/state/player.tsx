@@ -5,6 +5,8 @@ import { queueUsesUniformFormat } from '../../../shared/seamless-audio';
 import type { PersistedPlaybackState, QueueEntry, Track } from '../../../shared/types';
 import { useLibrary } from './library';
 import { useToast } from './toast';
+import { useI18n } from '../i18n';
+import { localizePlaybackDetail, localizePlaybackError } from '../i18n/helpers';
 import {
   createInitialPlayerState,
   planNextPreload,
@@ -89,6 +91,7 @@ const PERSIST_DEBOUNCE_MS = 150;
 export function PlayerProvider({ initial, children }: { initial: PersistedPlaybackState | null; children: ReactNode }) {
   const { tracksById, settings, cloud } = useLibrary();
   const { toast } = useToast();
+  const { t, language } = useI18n();
   const tracksRef = useRef(tracksById);
   tracksRef.current = tracksById;
   const settingsRef = useRef(settings);
@@ -239,7 +242,7 @@ export function PlayerProvider({ initial, children }: { initial: PersistedPlayba
         sleepTimerRef.current = null;
         dispatch({ type: 'SET_PLAYING', playing: false });
         dispatch({ type: 'SET_POSITION', positionMs: s.durationMs });
-        toast('Sleep timer ended — playback paused.', 'info');
+        toast(t('player.sleepEnded'), 'info');
         return;
       }
       const nextIndex = computeNext(snapshotOf(s), { automatic: true });
@@ -258,12 +261,15 @@ export function PlayerProvider({ initial, children }: { initial: PersistedPlayba
       const canSkip =
         s.isPlaying && nextIndex !== null && nextIndex !== s.currentIndex && streak < s.queue.length;
       if (canSkip && nextIndex !== null) {
-        const detail = message.replace(/^Couldn’t play “[^”]*”\.\s*/, '');
-        toast(`Skipped “${track.title}” — ${detail.charAt(0).toLowerCase()}${detail.slice(1)}`, 'error');
+        let detail = localizePlaybackDetail(t, message);
+        if (language === 'en' && detail.length > 0) {
+          detail = detail.charAt(0).toLowerCase() + detail.slice(1);
+        }
+        toast(t('player.skipped', { title: track.title, detail }), 'error');
         dispatch({ type: 'JUMP', index: nextIndex, play: true });
       } else {
         dispatch({ type: 'ERROR', message });
-        toast(message, 'error');
+        toast(localizePlaybackError(t, message), 'error');
       }
     }
   };
@@ -609,22 +615,22 @@ export function PlayerProvider({ initial, children }: { initial: PersistedPlayba
       if (atTrackEnd) {
         setSleepTimerState({ endsAt: null, atTrackEnd: true });
         sleepTimerRef.current = { endsAt: null, atTrackEnd: true };
-        toast('Playback will pause when this track ends.', 'info');
+        toast(t('player.sleepTrackEnd'), 'info');
         return;
       }
       if (minutes === null || !Number.isFinite(minutes) || minutes <= 0) {
         setSleepTimerState(null);
         sleepTimerRef.current = null;
-        toast('Sleep timer cancelled.', 'info');
+        toast(t('player.sleepCancelled'), 'info');
         return;
       }
       const endsAt = Date.now() + Math.min(12 * 60, Math.max(1, minutes)) * 60 * 1000;
       const next = { endsAt, atTrackEnd: false };
       setSleepTimerState(next);
       sleepTimerRef.current = next;
-      toast(`Sleep timer set for ${minutes} minutes.`, 'info');
+      toast(t('player.sleepSet', { minutes }), 'info');
     },
-    [toast]
+    [toast, t]
   );
 
   // End the sleep timer when its countdown reaches zero.
@@ -635,7 +641,7 @@ export function PlayerProvider({ initial, children }: { initial: PersistedPlayba
       dispatch({ type: 'SET_PLAYING', playing: false });
       setSleepTimerState(null);
       sleepTimerRef.current = null;
-      toast('Sleep timer ended — playback paused.', 'info');
+      toast(t('player.sleepEnded'), 'info');
     }, delay);
     return () => window.clearTimeout(timer);
   }, [sleepTimer, toast]);

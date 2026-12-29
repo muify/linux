@@ -3,6 +3,7 @@ import type { ReactNode, SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { CloseIcon } from './Icons';
 import { cx } from '../utils';
+import { useT } from '../i18n';
 
 interface ModalProps {
   title: string;
@@ -19,6 +20,7 @@ interface ModalProps {
  * background, focus trap and Escape handling come from the platform).
  */
 export function Modal({ title, description, onClose, children, footer, size = 'md', className }: ModalProps) {
+  const t = useT();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const descriptionId = useId();
@@ -83,7 +85,7 @@ export function Modal({ title, description, onClose, children, footer, size = 'm
               </p>
             ) : null}
           </div>
-          <button type="button" className="icon-btn modal__close" onClick={() => onCloseRef.current()} aria-label="Close dialog" title="Close">
+          <button type="button" className="icon-btn modal__close" onClick={() => onCloseRef.current()} aria-label={t('modal.closeDialog')} title={t('common.close')}>
             <CloseIcon size={20} />
           </button>
         </header>

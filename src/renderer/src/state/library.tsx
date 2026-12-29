@@ -3,6 +3,15 @@ import type { ReactNode } from 'react';
 import type { BootstrapData, CloudConfigureInput, DirectUrlInput, SettingsPatch } from '../../../shared/api';
 import { planMissingDownloads } from '../../../shared/cloud';
 import type { CloudStatus, StreamCacheStatus } from '../../../shared/cloud';
+import type {
+  AccountAuthResult,
+  AccountCaptchaResult,
+  AccountDeviceStartResult,
+  AccountLoginInput,
+  AccountRegisterInput,
+  AccountStatus,
+  AccountStatusResult
+} from '../../../shared/account';
 import type { TelegramStatus } from '../../../shared/telegram';
 import type { ImportResult, ImportStatus } from '../../../shared/spotify-import';
 import type { HistoryState } from '../../../shared/history';
@@ -48,6 +57,10 @@ import type {
 } from '../../../shared/types';
 import { cleanErrorMessage } from '../utils';
 import { useToast } from './toast';
+import { useI18n } from '../i18n';
+import { formatNumber } from '../i18n/format';
+import { playlistValidationMessage } from '../i18n/helpers';
+import { localizeBackendMessage } from '../i18n/backend';
 
 interface PlaylistMutationResult {
   ok: boolean;
@@ -82,6 +95,7 @@ interface LibraryContextValue {
   isLiked: (trackId: string) => boolean;
   likedCount: number;
   cloud: CloudStatus;
+  account: AccountStatus;
   telegram: TelegramStatus;
   imports: ImportStatus;
   history: HistoryState;
@@ -123,6 +137,15 @@ interface LibraryContextValue {
   syncCloud: () => Promise<boolean>;
   cancelCloudSync: () => Promise<boolean>;
   disconnectCloud: () => Promise<boolean>;
+  setAccountBaseUrl: (baseUrl: string) => Promise<AccountStatusResult>;
+  getAccountCaptcha: () => Promise<AccountCaptchaResult>;
+  registerAccount: (input: AccountRegisterInput) => Promise<AccountAuthResult>;
+  loginAccount: (input: AccountLoginInput) => Promise<AccountAuthResult>;
+  startAccountDeviceFlow: () => Promise<AccountDeviceStartResult>;
+  cancelAccountDeviceFlow: () => Promise<boolean>;
+  openAccountDevicePage: () => Promise<boolean>;
+  signOutAccount: () => Promise<boolean>;
+  refreshAccount: () => Promise<boolean>;
   downloadCloudTrack: (trackId: string) => Promise<boolean>;
   downloadMissingTracks: (trackIds: string[]) => Promise<void>;
   requestCloudTrack: (trackId: string) => Promise<boolean>;
@@ -156,10 +179,12 @@ function makePlaylistId(): string {
 
 export function LibraryProvider({ initial, children }: { initial: BootstrapData; children: ReactNode }) {
   const { toast } = useToast();
+  const { t, language, setLanguage } = useI18n();
   const [library, setLibrary] = useState<LibraryData>(initial.library);
   const [playlistsData, setPlaylistsData] = useState<PlaylistsData>(initial.playlists);
   const [settings, setSettings] = useState<Settings>(initial.settings);
   const [cloud, setCloud] = useState<CloudStatus>(initial.cloud);
+  const [account, setAccount] = useState<AccountStatus>(initial.account);
   const [telegram, setTelegram] = useState<TelegramStatus>(initial.telegram);
   const [imports, setImports] = useState<ImportStatus>(initial.imports);
   const [history, setHistory] = useState<HistoryState>(initial.history);
@@ -167,6 +192,13 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
   const [isAddingFolder, setIsAddingFolder] = useState(false);
   const playlistsRef = useRef(playlistsData);
   playlistsRef.current = playlistsData;
+  const accountRef = useRef(account);
+  accountRef.current = account;
+
+  // Keep the renderer language (and <html lang dir>) in sync with the saved setting.
+  useEffect(() => {
+    setLanguage(settings.language);
+  }, [settings.language, setLanguage]);
 
   useEffect(() => {
     const offLibrary = window.muify.onLibraryUpdated((updated) => {
@@ -178,6 +210,9 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
     });
     const offCloud = window.muify.onCloudState((status) => {
       setCloud(status);
+    });
+    const offAccount = window.muify.onAccountState((status) => {
+      setAccount(status);
     });
     const offTelegram = window.muify.onTelegramState((status) => {
       setTelegram(status);
@@ -195,6 +230,7 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
       offLibrary();
       offPlaylists();
       offCloud();
+      offAccount();
       offTelegram();
       offImports();
       offHistory();
@@ -222,11 +258,11 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
           playlistsRef.current = previous;
           setPlaylistsData(previous);
         }
-        toast(cleanErrorMessage(error, 'Your playlist changes could not be saved.'), 'error');
+        toast(localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.playlistSaveError'))), 'error');
         return { ok: false, data: previous };
       }
     },
-    [toast]
+    [toast, t, language ]
   );
 
   const addFolders = useCallback(
@@ -238,23 +274,21 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
         const addedCount = updated.folders.length - library.folders.length;
         if (addedCount > 0) {
           toast(
-            paths && paths.length > 0
-              ? addedCount === 1
-                ? 'Folder added. Scanning your music…'
-                : `${addedCount} folders added. Scanning your music…`
-              : 'Folder added. Scanning your music…',
+            addedCount > 1
+              ? t('state.foldersAdded', { count: formatNumber(language, addedCount) })
+              : t('state.folderAdded'),
             'success'
           );
         }
         return true;
       } catch (error) {
-        toast(cleanErrorMessage(error, 'That folder could not be added.'), 'error');
+        toast(localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.folderAddError'))), 'error');
         return false;
       } finally {
         setIsAddingFolder(false);
       }
     },
-    [library.folders.length, toast]
+    [library.folders.length, toast, t, language ]
   );
 
   const removeFolder = useCallback(
@@ -262,27 +296,28 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
       try {
         const updated = await window.muify.removeFolder(folderPath);
         setLibrary(updated);
-        toast('Folder removed. Its tracks are being taken out of your library.', 'info');
+        toast(t('state.folderRemoved'), 'info');
       } catch (error) {
-        toast(cleanErrorMessage(error, 'That folder could not be removed.'), 'error');
+        toast(localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.folderRemoveError'))), 'error');
       }
     },
-    [toast]
+    [toast, t, language ]
   );
 
   const rescan = useCallback(async (): Promise<void> => {
     try {
       await window.muify.rescan();
     } catch (error) {
-      toast(cleanErrorMessage(error, 'The library could not be rescanned.'), 'error');
+      toast(localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.rescanError'))), 'error');
     }
-  }, [toast]);
+  }, [toast, t, language ]);
 
   const createPlaylist = useCallback(
     async (input: { name: string; description: string; addTrackId?: string }): Promise<Playlist | null> => {
       const validation = validatePlaylistFields(input.name, input.description);
-      if (validation.error) {
-        toast(validation.error, 'error');
+      const validationError = playlistValidationMessage(t, input.name, input.description);
+      if (validationError) {
+        toast(validationError, 'error');
         return null;
       }
       let created: Playlist | null = null;
@@ -299,20 +334,21 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
       });
       return result.ok ? created : null;
     },
-    [commitPlaylists, toast]
+    [commitPlaylists, toast, t, language ]
   );
 
   const updatePlaylist = useCallback(
     async (id: string, input: { name: string; description: string }): Promise<boolean> => {
       const validation = validatePlaylistFields(input.name, input.description);
-      if (validation.error) {
-        toast(validation.error, 'error');
+      const validationError = playlistValidationMessage(t, input.name, input.description);
+      if (validationError) {
+        toast(validationError, 'error');
         return false;
       }
       const result = await commitPlaylists((current) => updatePlaylistPure(current, id, input));
       return result.ok;
     },
-    [commitPlaylists, toast]
+    [commitPlaylists, toast, t, language ]
   );
 
   const deletePlaylist = useCallback(
@@ -333,7 +369,7 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
       const result = await commitPlaylists((current) => addTracksPure(current, id, trackIds));
       return result.ok ? newCount : 0;
     },
-    [commitPlaylists]
+    [commitPlaylists, t, language ]
   );
 
   const removeTrackFromPlaylist = useCallback(
@@ -350,10 +386,10 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
       const result = await commitPlaylists((current) => setTrackLiked(current, trackId, !wasLiked));
       if (!result.ok) return wasLiked;
       const nowLiked = result.data.likedTrackIds.includes(trackId);
-      toast(nowLiked ? 'Added to Liked Songs.' : 'Removed from Liked Songs.', nowLiked ? 'success' : 'info');
+      toast(nowLiked ? t('state.likedAdded') : t('state.likedRemoved'), nowLiked ? 'success' : 'info');
       return nowLiked;
     },
-    [commitPlaylists, toast]
+    [commitPlaylists, toast, t, language ]
   );
 
   const updateSettings = useCallback(
@@ -363,11 +399,11 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
         setSettings(saved);
         return true;
       } catch (error) {
-        toast(cleanErrorMessage(error, 'That setting could not be saved.'), 'error');
+        toast(localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.settingSaveError'))), 'error');
         return false;
       }
     },
-    [toast]
+    [toast, t, language ]
   );
 
   const setAutoCheckUpdates = useCallback(
@@ -380,25 +416,25 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
       const current = playlistsRef.current.playlists;
       const pinnedOthers = current.filter((playlist) => playlist.pinned && playlist.id !== id).length;
       if (pinned && pinnedOthers >= 4) {
-        toast('You can pin up to 4 playlists. Unpin one first.', 'error');
+        toast(t('state.pinLimit'), 'error');
         return false;
       }
       const result = await commitPlaylists((data) => setPlaylistPinnedPure(data, id, pinned));
       if (result.ok) {
-        toast(pinned ? 'Pinned to your library.' : 'Unpinned.', 'info');
+        toast(pinned ? t('state.pinned') : t('state.unpinned'), 'info');
       }
       return result.ok;
     },
-    [commitPlaylists, toast]
+    [commitPlaylists, toast, t, language ]
   );
 
   const sortPlaylist = useCallback(
     async (id: string, mode: PlaylistSortMode): Promise<boolean> => {
       const result = await commitPlaylists((data) => sortPlaylistTracks(data, id, mode, library.tracks));
-      if (result.ok) toast('Playlist sorted.', 'success');
+      if (result.ok) toast(t('state.playlistSorted'), 'success');
       return result.ok;
     },
-    [commitPlaylists, library.tracks, toast]
+    [commitPlaylists, library.tracks, toast, t, language ]
   );
 
   const movePlaylistTrack = useCallback(
@@ -440,93 +476,97 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
     try {
       const result = await window.muify.verifyLibraryFiles();
       if (result.missing === 0 && result.unreadable === 0) {
-        toast(`Checked ${result.checked.toLocaleString()} files — everything is readable.`, 'success');
+        toast(t('state.verifyClean', { count: formatNumber(language, result.checked) }), 'success');
       } else {
         toast(
-          `Checked ${result.checked.toLocaleString()} files: ${result.missing} missing, ${result.unreadable} unreadable.`,
+          t('state.verifyIssues', {
+            count: formatNumber(language, result.checked),
+            missing: formatNumber(language, result.missing),
+            unreadable: formatNumber(language, result.unreadable)
+          }),
           result.missing > 0 || result.unreadable > 0 ? 'info' : 'success'
         );
       }
       return result;
     } catch (error) {
-      toast(cleanErrorMessage(error, 'Library files could not be verified.'), 'error');
+      toast(localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.verifyError'))), 'error');
       return null;
     }
-  }, [toast]);
+  }, [toast, t, language ]);
 
   const ensureAlbumTracklist = useCallback(
     async (albumId: string, force = false): Promise<AlbumTracklistResult | null> => {
       try {
         return await window.muify.ensureAlbumTracklist(albumId, force);
       } catch (error) {
-        toast(cleanErrorMessage(error, 'The album’s complete tracklist could not be loaded.'), 'error');
+        toast(localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.tracklistError'))), 'error');
         return null;
       }
     },
-    [toast]
+    [toast, t, language ]
   );
 
   const enrichArtist = useCallback(
     async (artistId: string, nameHint?: string | null, force = false): Promise<ArtistProfile | null> => {
       try {
         const profile = await window.muify.enrichArtist(artistId, nameHint ?? null, force);
-        if (force) toast('Artist details refreshed.', 'success');
+        if (force) toast(t('state.artistRefreshed'), 'success');
         return profile;
       } catch (error) {
-        toast(cleanErrorMessage(error, 'The artist profile could not be loaded.'), 'error');
+        toast(localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.artistError'))), 'error');
         return null;
       }
     },
-    [toast]
+    [toast, t, language ]
   );
 
   const enrichTrack = useCallback(
     async (trackId: string, force = false): Promise<boolean> => {
       try {
         await window.muify.enrichTrack(trackId, force);
-        toast('Track metadata updated.', 'success');
+        toast(t('state.trackUpdated'), 'success');
         return true;
       } catch (error) {
-        toast(cleanErrorMessage(error, 'Track metadata could not be refreshed.'), 'error');
+        toast(localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.trackUpdateError'))), 'error');
         return false;
       }
     },
-    [toast]
+    [toast, t, language ]
   );
 
   const enrichLibraryMissing = useCallback(
     async (force = false): Promise<EnrichmentSummary | null> => {
       try {
         const summary = await window.muify.enrichLibraryMissing(force);
-        toast(summary.note || `Updated ${summary.tracksUpdated} of ${summary.requested} tracks.`, summary.failures > 0 ? 'info' : 'success');
+        toast(localizeBackendMessage(t, language, summary.note) || t('state.enriched', { updated: formatNumber(language, summary.tracksUpdated), requested: formatNumber(language, summary.requested) }), summary.failures > 0 ? 'info' : 'success');
         return summary;
       } catch (error) {
-        toast(cleanErrorMessage(error, 'Library metadata could not be enriched.'), 'error');
+        toast(localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.enrichError'))), 'error');
         return null;
       }
     },
-    [toast]
+    [toast, t, language ]
   );
 
   const cancelEnrichment = useCallback(async (): Promise<void> => {
     try {
       await window.muify.cancelEnrichment();
-      toast('Stopping metadata enrichment…', 'info');
+      toast(t('state.stoppingEnrichment'), 'info');
     } catch {
       // ignore
     }
-  }, [toast]);
+  }, [toast, t, language ]);
 
   const materializeCatalogTrack = useCallback(
     async (hit: CatalogTrackHit): Promise<string | null> => {
       try {
         return await window.muify.materializeCatalogTrack(hit);
       } catch (error) {
-        toast(cleanErrorMessage(error, 'That catalogue track could not be added to your library.'), 'error');
+        toast(localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.catalogueTrackError'))), 'error');
         return null;
       }
     },
-    [toast]
+    [toast, t, language ]
   );
 
   const ensureCatalogAlbum = useCallback(
@@ -534,11 +574,11 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
       try {
         return await window.muify.ensureCatalogAlbum(album);
       } catch (error) {
-        toast(cleanErrorMessage(error, 'That catalogue album could not be loaded.'), 'error');
+        toast(localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.catalogueAlbumError'))), 'error');
         return null;
       }
     },
-    [toast]
+    [toast, t, language ]
   );
 
   const ensureCatalogArtist = useCallback(
@@ -546,11 +586,11 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
       try {
         return await window.muify.ensureCatalogArtist(artist);
       } catch (error) {
-        toast(cleanErrorMessage(error, 'That catalogue artist could not be loaded.'), 'error');
+        toast(localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.catalogueArtistError'))), 'error');
         return null;
       }
     },
-    [toast]
+    [toast, t, language ]
   );
 
   const hasLocalFile = useCallback((track: Track | null | undefined): boolean => Boolean(track?.path), []);
@@ -569,20 +609,20 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
       try {
         const result = await window.muify.smartDownload(trackId);
         if (result.status === 'queued') {
-          toast(result.message, 'success');
+          toast(localizeBackendMessage(t, language, result.message), 'success');
           return true;
         }
         if (result.status === 'failed') {
-          toast(result.message, result.message.includes('Cloud archive') ? 'error' : 'info');
+          toast(localizeBackendMessage(t, language, result.message), result.message.includes('Cloud archive') ? 'error' : 'info');
           return false;
         }
         return true;
       } catch (error) {
-        toast(cleanErrorMessage(error, 'That track could not be downloaded.'), 'error');
+        toast(localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.trackDownloadError'))), 'error');
         return false;
       }
     },
-    [toast]
+    [toast, t, language ]
   );
 
   const smartDownloadTracks = useCallback(
@@ -592,45 +632,45 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
         return track && !hasLocalFile(track);
       });
       if (missing.length === 0) {
-        toast('Those tracks are already on this computer.', 'info');
+        toast(t('state.alreadyLocal'), 'info');
         return;
       }
       try {
-        toast(`Looking for licensed sources for ${missing.length} ${missing.length === 1 ? 'track' : 'tracks'}…`, 'info');
+        toast(t(missing.length === 1 ? 'state.lookingSources.one' : 'state.lookingSources.other', { count: formatNumber(language, missing.length) }), 'info');
         await window.muify.smartDownloadTracks(missing, limit);
       } catch (error) {
-        toast(cleanErrorMessage(error, 'Those tracks could not be downloaded.'), 'error');
+        toast(localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.tracksDownloadError'))), 'error');
       }
     },
-    [hasLocalFile, library.tracks, toast]
+    [hasLocalFile, library.tracks, toast, t, language ]
   );
 
   const downloadDirectUrl = useCallback(
     async (input: DirectUrlInput): Promise<boolean> => {
       try {
         await window.muify.downloadDirectUrl(input);
-        toast('Download started.', 'success');
+        toast(t('state.downloadStarted'), 'success');
         return true;
       } catch (error) {
-        toast(cleanErrorMessage(error, 'That link could not be downloaded.'), 'error');
+        toast(localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.linkDownloadError'))), 'error');
         return false;
       }
     },
-    [toast]
+    [toast, t, language ]
   );
 
   const enqueueTrackDownload = useCallback(
     async (trackId: string): Promise<boolean> => {
       try {
         const task = await window.muify.enqueueTrackDownload(trackId);
-        toast(`Downloading “${task.title || task.artist || 'track'}”…`, 'success');
+        toast(t('state.downloadingTrack', { title: task.title || task.artist || t('downloads.task.trackFallback') }), 'success');
         return true;
       } catch (error) {
-        toast(cleanErrorMessage(error, 'That track could not be downloaded.'), 'error');
+        toast(localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.trackDownloadError'))), 'error');
         return false;
       }
     },
-    [toast]
+    [toast, t, language ]
   );
 
   const configureCloud = useCallback(async (input: CloudConfigureInput): Promise<FormActionResult> => {
@@ -639,82 +679,195 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
       setCloud(status);
       return { ok: true };
     } catch (error) {
-      return { ok: false, error: cleanErrorMessage(error, 'Could not connect to the cloud archive.') };
+      return { ok: false, error: localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.cloudConnectError'))) };
     }
-  }, []);
+  }, [, t, language ]);
 
   const setCloudIncludeUnavailableTracks = useCallback(
     async (value: boolean): Promise<boolean> => {
       try {
         const status = await window.muify.cloudSetIncludeUnavailableTracks(value);
         setCloud(status);
-        toast(
-          value
-            ? 'Unavailable archive tracks will be merged on the next full sync.'
-            : 'Only archive tracks with audio will be linked from now on.',
-          'info'
-        );
+        toast(value ? t('state.cloudIncludeOn') : t('state.cloudIncludeOff'), 'info');
         return true;
       } catch (error) {
-        toast(cleanErrorMessage(error, 'That setting could not be saved.'), 'error');
+        toast(localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.settingSaveError'))), 'error');
         return false;
       }
     },
-    [toast]
+    [toast, t, language ]
   );
+
+  const refreshAccountState = useCallback(async (): Promise<AccountStatus | null> => {
+    try {
+      const status = await window.muify.accountRefresh();
+      setAccount(status);
+      return status;
+    } catch {
+      return null;
+    }
+  }, [, t, language ]);
 
   const syncCloud = useCallback(async (): Promise<boolean> => {
     try {
       const result = await window.muify.cloudSync();
-      toast(result.summary, result.failed > 0 ? 'info' : 'success');
+      toast(localizeBackendMessage(t, language, result.summary), result.failed > 0 ? 'info' : 'success');
+      void refreshAccountState();
       return true;
     } catch (error) {
-      toast(cleanErrorMessage(error, 'The cloud archive could not be synced.'), 'error');
+      toast(localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.cloudSyncError'))), 'error');
+      void refreshAccountState();
       return false;
     }
-  }, [toast]);
+  }, [toast, refreshAccountState, t, language ]);
 
   const cancelCloudSync = useCallback(async (): Promise<boolean> => {
     try {
       const stopped = await window.muify.cloudCancelSync();
-      if (stopped) toast('Stopping cloud sync…', 'info');
+      if (stopped) toast(t('state.cloudStoppingSync'), 'info');
       return stopped;
     } catch (error) {
-      toast(cleanErrorMessage(error, 'The cloud sync could not be stopped.'), 'error');
+      toast(localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.cloudStopError'))), 'error');
       return false;
     }
-  }, [toast]);
+  }, [toast, t, language ]);
 
   const disconnectCloud = useCallback(async (): Promise<boolean> => {
     try {
       const status = await window.muify.cloudDisconnect();
       setCloud(status);
-      toast('Cloud archive disconnected. Cloud-linked tracks stay in your library.', 'info');
+      toast(t('state.cloudDisconnected'), 'info');
       return true;
     } catch (error) {
-      toast(cleanErrorMessage(error, 'The cloud archive could not be disconnected.'), 'error');
+      toast(localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.cloudDisconnectError'))), 'error');
       return false;
     }
-  }, [toast]);
+  }, [toast, t, language ]);
+
+  const setAccountBaseUrl = useCallback(async (baseUrl: string): Promise<AccountStatusResult> => {
+    try {
+      const result = await window.muify.accountSetBaseUrl(baseUrl);
+      setAccount(result.status);
+      return result;
+    } catch (error) {
+      return {
+        ok: false,
+        status: accountRef.current,
+        error: { code: 'invalid_url', message: localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.invalidServerUrl'))) }
+      };
+    }
+  }, [, t, language ]);
+
+  const getAccountCaptcha = useCallback(async (): Promise<AccountCaptchaResult> => {
+    try {
+      const result = await window.muify.accountGetCaptcha();
+      setAccount(result.status);
+      return result;
+    } catch (error) {
+      return {
+        ok: false,
+        status: accountRef.current,
+        error: { code: 'network', message: localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.captchaError'))) }
+      };
+    }
+  }, [, t, language ]);
+
+  const registerAccount = useCallback(async (input: AccountRegisterInput): Promise<AccountAuthResult> => {
+    try {
+      const result = await window.muify.accountRegister(input);
+      setAccount(result.status);
+      return result;
+    } catch (error) {
+      return {
+        ok: false,
+        status: accountRef.current,
+        error: { code: 'network', message: localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.createAccountError'))) }
+      };
+    }
+  }, [, t, language ]);
+
+  const loginAccount = useCallback(async (input: AccountLoginInput): Promise<AccountAuthResult> => {
+    try {
+      const result = await window.muify.accountLogin(input);
+      setAccount(result.status);
+      return result;
+    } catch (error) {
+      return {
+        ok: false,
+        status: accountRef.current,
+        error: { code: 'network', message: localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.signInError'))) }
+      };
+    }
+  }, [, t, language ]);
+
+  const startAccountDeviceFlow = useCallback(async (): Promise<AccountDeviceStartResult> => {
+    try {
+      const result = await window.muify.accountDeviceStart();
+      setAccount(result.status);
+      return result;
+    } catch (error) {
+      return {
+        ok: false,
+        status: accountRef.current,
+        error: { code: 'network', message: localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.startSignInError'))) }
+      };
+    }
+  }, [, t, language ]);
+
+  const cancelAccountDeviceFlow = useCallback(async (): Promise<boolean> => {
+    try {
+      const status = await window.muify.accountDeviceCancel();
+      setAccount(status);
+      return true;
+    } catch (error) {
+      toast(localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.cancelSignInError'))), 'error');
+      return false;
+    }
+  }, [toast, t, language ]);
+
+  const openAccountDevicePage = useCallback(async (): Promise<boolean> => {
+    try {
+      return await window.muify.accountOpenDevicePage();
+    } catch {
+      return false;
+    }
+  }, []);
+
+  const signOutAccount = useCallback(async (): Promise<boolean> => {
+    try {
+      const status = await window.muify.accountSignOut();
+      setAccount(status);
+      toast(t('state.signedOut'), 'info');
+      return true;
+    } catch (error) {
+      toast(localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.signOutError'))), 'error');
+      return false;
+    }
+  }, [toast, t, language ]);
+
+  const refreshAccount = useCallback(async (): Promise<boolean> => {
+    const status = await refreshAccountState();
+    return status !== null;
+  }, [refreshAccountState]);
 
   const downloadCloudTrack = useCallback(
     async (trackId: string): Promise<boolean> => {
       try {
         const result = await window.muify.cloudDownloadTrack(trackId);
         if (result.status === 'already') {
-          toast('Already saved', 'info');
+          toast(t('state.downloadAlready'), 'info');
         } else if (result.status === 'queued') {
-          toast('Queued in Cloud archive — it downloads to this computer when ready', 'success');
+          toast(t('state.downloadQueued'), 'success');
         } else {
-          toast('Saved to this computer', 'success');
+          toast(t('state.downloadSaved'), 'success');
         }
         return true;
       } catch (error) {
-        toast(cleanErrorMessage(error, 'That cloud audio file could not be downloaded.'), 'error');
+        toast(localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.cloudAudioError'))), 'error');
         return false;
       }
     },
-    [toast]
+    [toast, t, language ]
   );
 
   const downloadMissingTracks = useCallback(
@@ -724,25 +877,30 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
         cloud
       );
       if (plan.cloudTrackIds.length === 0 && plan.smartTrackIds.length === 0) {
-        toast('Those tracks are already on this computer.', 'info');
+        toast(t('state.alreadyLocal'), 'info');
         return;
       }
       if (plan.smartTrackIds.length > 0) {
         const count = plan.smartTrackIds.length;
-        toast(`Looking for licensed sources for ${count} ${count === 1 ? 'track' : 'tracks'}…`, 'info');
+        toast(
+          t(count === 1 ? 'state.lookingSources.one' : 'state.lookingSources.other', {
+            count: formatNumber(language, count)
+          }),
+          'info'
+        );
         void window.muify.smartDownloadTracks(plan.smartTrackIds, 25).catch((error: unknown) => {
-          toast(cleanErrorMessage(error, 'Those tracks could not be downloaded.'), 'error');
+          toast(localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.tracksDownloadError'))), 'error');
         });
       }
       for (const trackId of plan.cloudTrackIds) {
         try {
           await window.muify.cloudDownloadTrack(trackId);
         } catch (error) {
-          toast(cleanErrorMessage(error, 'That cloud audio file could not be downloaded.'), 'error');
+          toast(localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.cloudAudioError'))), 'error');
         }
       }
     },
-    [cloud, library.tracks, toast]
+    [cloud, library.tracks, toast, t, language ]
   );
 
   const requestCloudTrack = useCallback(
@@ -751,11 +909,11 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
         await window.muify.cloudRequestTrack(trackId);
         return true;
       } catch (error) {
-        toast(cleanErrorMessage(error, 'The cloud download could not be requested.'), 'error');
+        toast(localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.requestError'))), 'error');
         return false;
       }
     },
-    [toast]
+    [toast, t, language ]
   );
 
   const requestCloudAlbum = useCallback(
@@ -763,18 +921,16 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
       try {
         const result = await window.muify.cloudRequestAlbum(albumId);
         toast(
-          result.queued > 0 || result.alreadyQueued > 0
-            ? 'Album queued in Cloud archive.'
-            : 'That album is already available in the cloud archive.',
+          result.queued > 0 || result.alreadyQueued > 0 ? t('state.albumQueued') : t('state.albumAlready'),
           'success'
         );
         return true;
       } catch (error) {
-        toast(cleanErrorMessage(error, 'The album could not be requested from the cloud archive.'), 'error');
+        toast(localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.albumRequestError'))), 'error');
         return false;
       }
     },
-    [toast]
+    [toast, t, language ]
   );
 
   const requestCloudArtist = useCallback(
@@ -782,43 +938,41 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
       try {
         const result = await window.muify.cloudRequestArtist(artistId);
         toast(
-          result.queued > 0 || result.alreadyQueued > 0
-            ? 'Artist queued in Cloud archive.'
-            : 'That artist is already available in the cloud archive.',
+          result.queued > 0 || result.alreadyQueued > 0 ? t('state.artistQueued') : t('state.artistAlready'),
           'success'
         );
         return true;
       } catch (error) {
-        toast(cleanErrorMessage(error, 'The artist could not be requested from the cloud archive.'), 'error');
+        toast(localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.artistRequestError'))), 'error');
         return false;
       }
     },
-    [toast]
+    [toast, t, language ]
   );
 
   const streamCacheStatus = useCallback(async (): Promise<StreamCacheStatus | null> => {
     try {
       return await window.muify.cloudStreamCacheStatus();
     } catch (error) {
-      toast(cleanErrorMessage(error, 'The stream cache status could not be read.'), 'error');
+      toast(localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.cacheStatusError'))), 'error');
       return null;
     }
-  }, [toast]);
+  }, [toast, t, language ]);
 
   const clearStreamCache = useCallback(async (): Promise<boolean> => {
     try {
       const cleared = await window.muify.cloudClearStreamCache();
       if (!cleared) {
-        toast('The stream cache could not be cleared.', 'error');
+        toast(t('state.cacheClearError'), 'error');
         return false;
       }
-      toast('Stream cache cleared.', 'success');
+      toast(t('state.cacheCleared'), 'success');
       return true;
     } catch (error) {
-      toast(cleanErrorMessage(error, 'The stream cache could not be cleared.'), 'error');
+      toast(localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.cacheClearError'))), 'error');
       return false;
     }
-  }, [toast]);
+  }, [toast, t, language ]);
 
   const connectTelegram = useCallback(async (token: string): Promise<FormActionResult> => {
     try {
@@ -826,9 +980,9 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
       setTelegram(status);
       return { ok: true };
     } catch (error) {
-      return { ok: false, error: cleanErrorMessage(error, 'Could not connect to Telegram.') };
+      return { ok: false, error: localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.telegramConnectError'))) };
     }
-  }, []);
+  }, [, t, language ]);
 
   const setTelegramServerUrl = useCallback(async (url: string): Promise<FormActionResult> => {
     try {
@@ -836,9 +990,9 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
       setTelegram(status);
       return { ok: true };
     } catch (error) {
-      return { ok: false, error: cleanErrorMessage(error, 'That Telegram server URL could not be saved.') };
+      return { ok: false, error: localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.telegramServerError'))) };
     }
-  }, []);
+  }, [, t, language ]);
 
   const setTelegramProxyUrl = useCallback(async (url: string): Promise<FormActionResult> => {
     try {
@@ -846,52 +1000,59 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
       setTelegram(status);
       return { ok: true };
     } catch (error) {
-      return { ok: false, error: cleanErrorMessage(error, 'That Telegram proxy URL could not be saved.') };
+      return { ok: false, error: localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.telegramProxyError'))) };
     }
-  }, []);
+  }, [, t, language ]);
 
   const syncTelegram = useCallback(async (): Promise<boolean> => {
     try {
       const result = await window.muify.telegramSync();
       const needsAttention = result.failed > 0 || result.pendingLarge > 0;
-      toast(result.summary, needsAttention ? 'info' : 'success');
+      toast(localizeBackendMessage(t, language, result.summary), needsAttention ? 'info' : 'success');
       return true;
     } catch (error) {
-      toast(cleanErrorMessage(error, 'Telegram could not be synced.'), 'error');
+      toast(localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.telegramSyncError'))), 'error');
       return false;
     }
-  }, [toast]);
+  }, [toast, t, language ]);
 
   const disconnectTelegram = useCallback(async (): Promise<boolean> => {
     try {
       const status = await window.muify.telegramDisconnect();
       setTelegram(status);
-      toast('Telegram disconnected — synced songs stay in your library.', 'info');
+      toast(t('state.telegramDisconnected'), 'info');
       return true;
     } catch (error) {
-      toast(cleanErrorMessage(error, 'Telegram could not be disconnected.'), 'error');
+      toast(localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.telegramDisconnectError'))), 'error');
       return false;
     }
-  }, [toast]);
+  }, [toast, t, language ]);
 
   const importSpotifyBackups = useCallback(
     async (mode: 'files' | 'folder'): Promise<ImportActionResult> => {
       try {
         const result = await window.muify.importPick(mode);
         if (!result) return { ok: true, canceled: true };
-        const parts = result.backups.map(
-          (backup) =>
-            `${backup.backupName}: +${backup.tracksAdded} tracks${backup.tracksUpdated ? `, ${backup.tracksUpdated} updated` : ''}${
-              backup.playlistsCreated + backup.playlistsUpdated ? `, +${backup.playlistsCreated} playlists` : ''
-            }`
+        const parts = result.backups.map((backup) =>
+          t('state.spotifyPartBackup', {
+            name: backup.backupName,
+            added: formatNumber(language, backup.tracksAdded),
+            updated: backup.tracksUpdated
+              ? t('state.spotifyPartUpdated', { count: formatNumber(language, backup.tracksUpdated) })
+              : '',
+            playlists:
+              backup.playlistsCreated + backup.playlistsUpdated
+                ? t('state.spotifyPartPlaylists', { count: formatNumber(language, backup.playlistsCreated) })
+                : ''
+          })
         );
-        toast(parts.length > 0 ? `Imported ${parts.join(' · ')}` : 'No new tracks were added.', 'success');
+        toast(parts.length > 0 ? t('state.spotifyImported', { parts: parts.join(' · ') }) : t('state.spotifyNothingNew'), 'success');
         return { ok: true, result };
       } catch (error) {
-        return { ok: false, error: cleanErrorMessage(error, 'That Spotify backup could not be imported.') };
+        return { ok: false, error: localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.spotifyImportError'))) };
       }
     },
-    [toast]
+    [toast, t, language ]
   );
 
   const isLiked = useCallback((trackId: string) => playlistsData.likedTrackIds.includes(trackId), [playlistsData.likedTrackIds]);
@@ -953,6 +1114,7 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
       isLiked,
       likedCount: playlistsData.likedTrackIds.filter((id) => Boolean(library.tracks[id])).length,
       cloud,
+      account,
       telegram,
       imports,
       history,
@@ -994,6 +1156,15 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
       syncCloud,
       cancelCloudSync,
       disconnectCloud,
+      setAccountBaseUrl,
+      getAccountCaptcha,
+      registerAccount,
+      loginAccount,
+      startAccountDeviceFlow,
+      cancelAccountDeviceFlow,
+      openAccountDevicePage,
+      signOutAccount,
+      refreshAccount,
       downloadCloudTrack,
       downloadMissingTracks,
       requestCloudTrack,
@@ -1024,6 +1195,7 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
       isAddingFolder,
       isLiked,
       cloud,
+      account,
       telegram,
       imports,
       history,
@@ -1065,6 +1237,15 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
       syncCloud,
       cancelCloudSync,
       disconnectCloud,
+      setAccountBaseUrl,
+      getAccountCaptcha,
+      registerAccount,
+      loginAccount,
+      startAccountDeviceFlow,
+      cancelAccountDeviceFlow,
+      openAccountDevicePage,
+      signOutAccount,
+      refreshAccount,
       downloadCloudTrack,
       downloadMissingTracks,
       requestCloudTrack,

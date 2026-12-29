@@ -1,12 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { BootstrapData } from '../../../shared/api';
-import {
-  formatBytes,
-  formatDate,
-  formatRelativeTime,
-  songCountLabel
-} from '../../../shared/library';
+import { formatBytes } from '../../../shared/library';
 import type { UpdateReason } from '../../../shared/update-core';
 import {
   AlertIcon,
@@ -20,6 +15,7 @@ import {
   InfoIcon,
   MusicNoteIcon,
   RefreshIcon,
+  SettingsIcon,
   ShieldIcon,
   TrashIcon
 } from '../components/Icons';
@@ -36,6 +32,10 @@ import { useNavigation } from '../state/navigation';
 import { useToast } from '../state/toast';
 import { useUI } from '../state/ui';
 import { useUpdates } from '../state/updates';
+import { useI18n, translate } from '../i18n';
+import type { AppLanguage, TFunction } from '../i18n';
+import { albumCountLabel, artistCountLabel, formatLocalDate, formatLocalRelative, formatNumber, songCountLabel } from '../i18n/format';
+import { localizeBackendMessage, localizeInstallInfo, localizeUpdateError } from '../i18n/backend';
 import {
   ISSUES_URL,
   LICENSE_URL,
@@ -57,43 +57,44 @@ function pathIsInside(child: string, parent: string): boolean {
   return child === parent || child.startsWith(prefix);
 }
 
-function ignoredReasonText(reason: UpdateReason | null, latestVersion: string | null): string {
+function ignoredReasonText(t: TFunction, reason: UpdateReason | null, latestVersion: string | null): string {
   switch (reason) {
     case 'draft':
-      return 'The latest release is still a draft, so Muify skipped it.';
+      return t('settings.updates.ignored.draft');
     case 'prerelease':
-      return 'The latest release is a pre-release, so Muify skipped it.';
+      return t('settings.updates.ignored.prerelease');
     case 'no-compatible-asset':
       return latestVersion
-        ? `v${latestVersion} was published, but it doesn’t include an AppImage or .deb package yet. Try again once the packages finish uploading.`
-        : 'The latest release doesn’t include an AppImage or .deb package yet.';
+        ? t('settings.updates.ignored.noAsset', { version: latestVersion })
+        : t('settings.updates.ignored.noAssetGeneric');
     case 'invalid-version':
-      return 'The latest release is not a valid version number, so Muify skipped it.';
+      return t('settings.updates.ignored.invalidVersion');
     case 'invalid-current-version':
-      return 'Muify could not read its own version number.';
+      return t('settings.updates.ignored.invalidCurrent');
     default:
-      return 'The latest release was skipped.';
+      return t('settings.updates.ignored.default');
   }
 }
 
-function phaseLabel(phase: string): string {
+function phaseLabel(t: TFunction, phase: string): string {
   switch (phase) {
     case 'discovering':
-      return 'Finding audio files';
+      return t('settings.library.scan.discovering');
     case 'reading':
-      return 'Reading tags and cover art';
+      return t('settings.library.scan.reading');
     case 'saving':
-      return 'Saving your library';
+      return t('settings.library.scan.saving');
     case 'done':
-      return 'Scan complete';
+      return t('settings.library.scan.done');
     case 'error':
-      return 'Scan failed';
+      return t('settings.library.scan.error');
     default:
-      return 'Scanning';
+      return t('settings.library.scan.scanning');
   }
 }
 
 export function SettingsScreen() {
+  const { t, language } = useI18n();
   const {
     library,
     tracks,
@@ -191,7 +192,13 @@ export function SettingsScreen() {
 
   const handleAutoCheck = async (enabled: boolean) => {
     const ok = await setAutoCheckUpdates(enabled);
-    if (ok) toast(enabled ? 'Automatic update checks are on.' : 'Automatic update checks are off.', 'info');
+    if (ok) toast(enabled ? t('settings.updates.autoOnToast') : t('settings.updates.autoOffToast'), 'info');
+  };
+
+  const handleLanguage = async (next: AppLanguage) => {
+    if (next === settings.language) return;
+    const ok = await updateSettings({ language: next });
+    if (ok) toast(translate(next, 'settings.language.saved'), 'success');
   };
 
   const handleDownload = () => {
@@ -208,12 +215,14 @@ export function SettingsScreen() {
     const ok = await window.muify.copyText(text);
     if (ok) {
       setCopied(true);
-      toast('Command copied to clipboard.', 'success');
+      toast(t('settings.updates.copied'), 'success');
       window.setTimeout(() => setCopied(false), 2000);
     } else {
-      toast('The command couldn’t be copied. Select it and copy manually.', 'error');
+      toast(t('settings.updates.copyFailed'), 'error');
     }
   };
+
+  const localizedInstall = install ? localizeInstallInfo(t, install) : null;
 
   let updateStatusPanel: ReactNode;
   if (error) {
@@ -223,11 +232,11 @@ export function SettingsScreen() {
           <AlertIcon size={22} />
         </span>
         <div className="update-panel__text">
-          <strong>Couldn’t check for updates</strong>
-          <p>{error}</p>
+          <strong>{t('settings.updates.errorTitle')}</strong>
+          <p>{localizeUpdateError(t, error)}</p>
         </div>
         <button type="button" className="btn btn--outline btn--sm" onClick={() => void checkNow()} disabled={checking}>
-          Try again
+          {t('common.tryAgain')}
         </button>
       </div>
     );
@@ -239,27 +248,29 @@ export function SettingsScreen() {
       <div className="release-card">
         <div className="release-card__head">
           <div>
-            <span className="release-card__badge">Update available</span>
+            <span className="release-card__badge">{t('settings.updates.available')}</span>
             <h3 className="release-card__title">{release.title}</h3>
             <p className="release-card__meta">
-              Version {release.versionString}
-              {release.publishedAt ? ` • Released ${formatDate(release.publishedAt)}` : ''}
+              {t('settings.updates.version', { version: release.versionString })}
+              {release.publishedAt
+                ? t('settings.updates.released', { date: formatLocalDate(language, release.publishedAt) })
+                : ''}
             </p>
           </div>
           <button
             type="button"
             className="btn btn--ghost btn--sm"
             onClick={() => safeExternalLink(release.htmlUrl)}
-            title="Open this release on GitHub"
+            title={t('settings.updates.openGithubTitle')}
           >
             <ExternalLinkIcon size={16} />
-            View on GitHub
+            {t('settings.updates.viewGithub')}
           </button>
         </div>
 
         {release.notes.trim().length > 0 ? (
           <div className="release-notes">
-            <h4>What’s new</h4>
+            <h4>{t('settings.updates.whatsNew')}</h4>
             <div className="release-notes__body selectable">{release.notes.trim().slice(0, 6000)}</div>
           </div>
         ) : null}
@@ -271,7 +282,7 @@ export function SettingsScreen() {
           <div className="release-asset__text">
             <strong>{asset.name}</strong>
             <span>
-              {kind === 'appimage' ? 'AppImage package' : 'Debian package'}
+              {kind === 'appimage' ? t('settings.updates.appImagePackage') : t('settings.updates.debPackage')}
               {sizeBytes > 0 ? ` • ${formatBytes(sizeBytes)}` : ''}
             </span>
           </div>
@@ -281,25 +292,26 @@ export function SettingsScreen() {
           <div className="release-download">
             <button type="button" className="btn btn--primary" onClick={handleDownload}>
               <DownloadIcon size={18} />
-              Download update
+              {t('settings.updates.download')}
             </button>
-            <p className="release-hint">
-              Downloads are stored in your Muify data folder and checked against the release’s SHA-256 checksum when one
-              is published.
-            </p>
+            <p className="release-hint">{t('settings.updates.downloadHint')}</p>
           </div>
         ) : download.status === 'downloading' || download.status === 'verifying' ? (
           <div className="download-panel" role="status" aria-live="polite">
             <div className="download-panel__row">
               <strong>
-                {download.status === 'verifying' ? 'Verifying SHA-256 checksum…' : `Downloading ${download.fileName}…`}
+                {download.status === 'verifying'
+                  ? t('settings.updates.verifying')
+                  : t('settings.updates.downloading', { name: download.fileName })}
               </strong>
-              <span>{download.status === 'verifying' ? '100%' : `${Math.round(download.percent)}%`}</span>
+              <span>
+                {download.status === 'verifying' ? '100%' : `${formatNumber(language, Math.round(download.percent))}%`}
+              </span>
             </div>
             <div
               className="progress-bar progress-bar--green"
               role="progressbar"
-              aria-label="Update download progress"
+              aria-label={t('settings.updates.progressAria')}
               aria-valuemin={0}
               aria-valuemax={100}
               aria-valuenow={download.total > 0 ? Math.round(download.percent) : undefined}
@@ -311,8 +323,11 @@ export function SettingsScreen() {
             </div>
             <p className="download-panel__detail">
               {download.total > 0
-                ? `${formatBytes(download.received)} of ${formatBytes(download.total)}`
-                : `${formatBytes(download.received)} downloaded`}
+                ? t('settings.updates.downloadedOf', {
+                    received: formatBytes(download.received),
+                    total: formatBytes(download.total)
+                  })
+                : t('settings.updates.downloadedBytes', { received: formatBytes(download.received) })}
             </p>
           </div>
         ) : download.status === 'error' ? (
@@ -321,11 +336,11 @@ export function SettingsScreen() {
               <AlertIcon size={22} />
             </span>
             <div className="update-panel__text">
-              <strong>The update wasn’t downloaded</strong>
-              <p>{download.error ?? 'The download failed. Please try again.'}</p>
+              <strong>{t('settings.updates.downloadErrorTitle')}</strong>
+              <p>{localizeUpdateError(t, download.error) || t('settings.updates.downloadErrorFallback')}</p>
             </div>
             <button type="button" className="btn btn--outline btn--sm" onClick={handleDownload}>
-              Try again
+              {t('common.tryAgain')}
             </button>
           </div>
         ) : isReady ? (
@@ -335,44 +350,44 @@ export function SettingsScreen() {
                 {download.verified ? <CheckCircleIcon size={20} /> : <InfoIcon size={20} />}
               </span>
               <div>
-                <strong>{download.verified ? 'Download complete and SHA-256 verified' : 'Download complete'}</strong>
+                <strong>
+                  {download.verified ? t('settings.updates.verifiedTitle') : t('settings.updates.completeTitle')}
+                </strong>
                 <p>
-                  {download.verified
-                    ? 'The file matches the checksum published with this release.'
-                    : 'No checksum was published for this asset, so Muify couldn’t verify the file automatically.'}
+                  {download.verified ? t('settings.updates.verifiedText') : t('settings.updates.unverifiedText')}
                 </p>
               </div>
             </div>
 
-            {install?.action === 'revealed' ? (
+            {localizedInstall?.action === 'revealed' ? (
               <div className="install-result" role="status">
-                <strong>{install.message}</strong>
-                {install.instructions ? (
+                <strong>{localizedInstall.message}</strong>
+                {localizedInstall.instructions ? (
                   <>
-                    <p className="install-result__title">{install.instructions.title}</p>
+                    <p className="install-result__title">{localizedInstall.instructions.title}</p>
                     <ol className="install-steps">
-                      {install.instructions.steps.map((step) => (
+                      {localizedInstall.instructions.steps.map((step) => (
                         <li key={step}>{step}</li>
                       ))}
                     </ol>
                     <div className="command-box">
-                      <code className="command-box__code selectable">{install.instructions.command}</code>
+                      <code className="command-box__code selectable">{localizedInstall.instructions.command}</code>
                       <button
                         type="button"
                         className="btn btn--outline btn--sm command-box__copy"
-                        onClick={() => void handleCopy(install.instructions!.command)}
+                        onClick={() => void handleCopy(localizedInstall.instructions!.command)}
                       >
                         <CopyIcon size={16} />
-                        {copied ? 'Copied' : 'Copy'}
+                        {copied ? t('settings.updates.copiedLabel') : t('settings.updates.copy')}
                       </button>
                     </div>
                   </>
                 ) : null}
               </div>
-            ) : install?.action === 'replaced' ? (
+            ) : localizedInstall?.action === 'replaced' ? (
               <div className="install-result" role="status">
-                <strong>{install.message}</strong>
-                <p className="install-result__hint">Muify is restarting from the updated AppImage.</p>
+                <strong>{localizedInstall.message}</strong>
+                <p className="install-result__hint">{t('settings.updates.restarting')}</p>
               </div>
             ) : (
               <>
@@ -381,24 +396,19 @@ export function SettingsScreen() {
                     <>
                       <button type="button" className="btn btn--primary" onClick={handleInstall}>
                         <RefreshIcon size={18} />
-                        Install and restart
+                        {t('settings.updates.installRestart')}
                       </button>
                       <p className="release-hint">
-                        Muify will atomically replace the AppImage at{' '}
-                        <span className="selectable">{baseName(appImagePath)}</span> and relaunch it. Your library,
-                        playlists and playback state are not touched.
+                        {t('settings.updates.installAppImageHint', { name: baseName(appImagePath) })}
                       </p>
                     </>
                   ) : (
                     <>
                       <button type="button" className="btn btn--primary" onClick={handleInstall}>
                         <FolderIcon size={18} />
-                        {kind === 'deb' ? 'Show package and install steps' : 'Show download and install steps'}
+                        {kind === 'deb' ? t('settings.updates.showDebSteps') : t('settings.updates.showInstallSteps')}
                       </button>
-                      <p className="release-hint">
-                        Muify will reveal the downloaded file in your file manager and show the exact command to install
-                        it. Your library, playlists and playback state are not touched.
-                      </p>
+                      <p className="release-hint">{t('settings.updates.installHint')}</p>
                     </>
                   )}
                 </div>
@@ -408,15 +418,15 @@ export function SettingsScreen() {
                       <AlertIcon size={22} />
                     </span>
                     <div className="update-panel__text">
-                      <strong>The update couldn’t be installed</strong>
-                      <p>{installError}</p>
+                      <strong>{t('settings.updates.installErrorTitle')}</strong>
+                      <p>{localizeUpdateError(t, installError)}</p>
                     </div>
                   </div>
                 ) : null}
               </>
             )}
             <p className="release-hint release-hint--small">
-              Downloaded to <span className="selectable">{download.fileName}</span> in your Muify data folder.
+              {t('settings.updates.downloadedTo', { name: download.fileName })}
             </p>
           </div>
         ) : null}
@@ -429,10 +439,11 @@ export function SettingsScreen() {
           <CheckCircleIcon size={22} />
         </span>
         <div className="update-panel__text">
-          <strong>You’re on the latest version</strong>
+          <strong>{t('settings.updates.latestTitle')}</strong>
           <p>
-            Muify {currentVersion} is up to date
-            {result.latestVersion ? ` — the latest release is v${result.latestVersion}.` : '.'}
+            {result.latestVersion
+              ? t('settings.updates.latestTextWith', { version: currentVersion, latest: result.latestVersion })
+              : t('settings.updates.latestText', { version: currentVersion })}
           </p>
         </div>
       </div>
@@ -444,8 +455,8 @@ export function SettingsScreen() {
           <InfoIcon size={22} />
         </span>
         <div className="update-panel__text">
-          <strong>No installable update right now</strong>
-          <p>{ignoredReasonText(result.reason, result.latestVersion)}</p>
+          <strong>{t('settings.updates.noUpdateTitle')}</strong>
+          <p>{ignoredReasonText(t, result.reason, result.latestVersion)}</p>
         </div>
       </div>
     );
@@ -456,8 +467,8 @@ export function SettingsScreen() {
           <RefreshIcon size={22} />
         </span>
         <div className="update-panel__text">
-          <strong>Checking GitHub for the latest release…</strong>
-          <p>This usually takes a couple of seconds.</p>
+          <strong>{t('settings.updates.checkingTitle')}</strong>
+          <p>{t('settings.updates.checkingText')}</p>
         </div>
       </div>
     );
@@ -468,11 +479,11 @@ export function SettingsScreen() {
           <InfoIcon size={22} />
         </span>
         <div className="update-panel__text">
-          <strong>{autoCheckDue ? 'Ready to check for updates' : 'Automatic checks are on'}</strong>
+          <strong>{autoCheckDue ? t('settings.updates.readyTitle') : t('settings.updates.autoOnTitle')}</strong>
           <p>
             {lastChecked
-              ? `Last checked ${formatRelativeTime(lastChecked)}. Muify checks GitHub Releases once every 24 hours.`
-              : 'Muify checks GitHub Releases for new versions once every 24 hours. Use “Check for updates” to look right now.'}
+              ? t('settings.updates.lastCheckedInfo', { relative: formatLocalRelative(t, language, lastChecked) })
+              : t('settings.updates.neverCheckedInfo')}
           </p>
         </div>
       </div>
@@ -487,26 +498,52 @@ export function SettingsScreen() {
   return (
     <div className="screen settings-screen">
       <header className="settings-head">
-        <p className="eyebrow">Preferences</p>
-        <h1 className="page-title">Settings</h1>
-        <p className="page-sub">Manage your music sources, music folders, software updates and app details.</p>
+        <p className="eyebrow">{t('settings.eyebrow')}</p>
+        <h1 className="page-title">{t('settings.title')}</h1>
+        <p className="page-sub">{t('settings.sub')}</p>
       </header>
 
-      <nav className="settings-nav" aria-label="Settings sections">
+      <section className="settings-card" id="settings-language" aria-labelledby="settings-language-title">
+        <header className="settings-card__head">
+          <span className="settings-card__icon" aria-hidden="true">
+            <SettingsIcon size={22} />
+          </span>
+          <div>
+            <h2 id="settings-language-title">{t('settings.language.title')}</h2>
+            <p>{t('settings.language.hint')}</p>
+          </div>
+        </header>
+        <div className="settings-card__body">
+          <label className="field settings-language-select">
+            <span className="field__label">{t('settings.language.label')}</span>
+            <select
+              className="input"
+              value={settings.language}
+              onChange={(event) => void handleLanguage(event.target.value as AppLanguage)}
+              aria-label={t('settings.language.label')}
+            >
+              <option value="fa">{t('settings.language.fa')}</option>
+              <option value="en">{t('settings.language.en')}</option>
+            </select>
+          </label>
+        </div>
+      </section>
+
+      <nav className="settings-nav" aria-label={t('settings.navAria')}>
         <button type="button" className="pill-tab" onClick={() => scrollTo(sourcesRef)}>
-          <ShieldIcon size={16} /> Music sources
+          <ShieldIcon size={16} /> {t('settings.nav.sources')}
         </button>
         <button type="button" className="pill-tab" onClick={() => scrollTo(downloadsRef)}>
-          <DownloadIcon size={16} /> Playback &amp; downloads
+          <DownloadIcon size={16} /> {t('settings.nav.downloads')}
         </button>
         <button type="button" className="pill-tab" onClick={() => scrollTo(libraryRef)}>
-          <FolderIcon size={16} /> Music library
+          <FolderIcon size={16} /> {t('settings.nav.library')}
         </button>
         <button type="button" className="pill-tab" onClick={() => scrollTo(updatesRef)}>
-          <DownloadIcon size={16} /> Software updates
+          <DownloadIcon size={16} /> {t('settings.nav.updates')}
         </button>
         <button type="button" className="pill-tab" onClick={() => scrollTo(aboutRef)}>
-          <InfoIcon size={16} /> About
+          <InfoIcon size={16} /> {t('settings.nav.about')}
         </button>
       </nav>
 
@@ -528,8 +565,8 @@ export function SettingsScreen() {
             <FolderIcon size={22} />
           </span>
           <div>
-            <h2 id="settings-library-title">Music library</h2>
-            <p>Folders Muify scans for music. Your files are read where they are — never moved, edited or uploaded.</p>
+            <h2 id="settings-library-title">{t('settings.library.title')}</h2>
+            <p>{t('settings.library.description')}</p>
           </div>
         </header>
         <div className="settings-card__body">
@@ -539,12 +576,12 @@ export function SettingsScreen() {
                 <FolderPlusIcon size={22} />
               </span>
               <div>
-                <strong>No music folders yet</strong>
-                <p>Add a folder of MP3, FLAC, M4A, OGG, Opus, WAV or WebM files. Muify will read the tags and cover art automatically.</p>
+                <strong>{t('settings.library.emptyTitle')}</strong>
+                <p>{t('settings.library.emptyDescription')}</p>
               </div>
             </div>
           ) : (
-            <ul className="folder-list" aria-label="Music folders">
+            <ul className="folder-list" aria-label={t('settings.library.foldersAria')}>
               {library.folders.map((folder) => {
                 const count = folderCounts.get(folder.path) ?? 0;
                 return (
@@ -557,19 +594,23 @@ export function SettingsScreen() {
                         {folder.path}
                       </span>
                       <span className="folder-row__meta">
-                        {songCountLabel(count)} •{' '}
-                        {folder.lastScanAt ? `Last scanned ${formatRelativeTime(folder.lastScanAt)}` : 'Waiting for first scan'}
+                        {songCountLabel(t, language, count)} •{' '}
+                        {folder.lastScanAt
+                          ? t('settings.library.lastScanned', {
+                              time: formatLocalRelative(t, language, folder.lastScanAt)
+                            })
+                          : t('settings.library.waitingFirstScan')}
                       </span>
                     </div>
                     <button
                       type="button"
                       className="btn btn--outline btn--sm folder-row__remove"
                       onClick={() => openModal({ type: 'removeFolder', folderPath: folder.path })}
-                      aria-label={`Remove folder ${folder.path}`}
-                      title="Stop scanning this folder (files are not deleted)"
+                      aria-label={t('settings.library.removeAria', { path: folder.path })}
+                      title={t('settings.library.removeTitle')}
                     >
                       <TrashIcon size={16} />
-                      Remove
+                      {t('settings.library.removeButton')}
                     </button>
                   </li>
                 );
@@ -587,17 +628,17 @@ export function SettingsScreen() {
               disabled={isAddingFolder}
             >
               <FolderPlusIcon size={18} />
-              {isAddingFolder ? 'Opening…' : 'Add music folder'}
+              {isAddingFolder ? t('common.opening') : t('settings.library.addFolder')}
             </button>
             <button
               type="button"
               className="btn btn--outline"
               onClick={() => void rescan()}
               disabled={isScanning || library.folders.length === 0}
-              title={library.folders.length === 0 ? 'Add a music folder first' : 'Check folders for new, changed or removed files'}
+              title={library.folders.length === 0 ? t('settings.library.rescanTitleAdd') : t('settings.library.rescanTitle')}
             >
               <RefreshIcon size={18} className={isScanning ? 'spin' : undefined} />
-              {isScanning ? 'Scanning…' : 'Rescan library'}
+              {isScanning ? t('settings.library.scanning') : t('settings.library.rescan')}
             </button>
             <button
               type="button"
@@ -607,15 +648,15 @@ export function SettingsScreen() {
                 setVerifying(true);
                 void verifyLibraryFiles().finally(() => setVerifying(false));
               }}
-              title="Check that local audio files are present and readable"
+              title={t('settings.library.verifyTitle')}
             >
               <CheckCircleIcon size={18} />
-              {verifying ? 'Verifying…' : 'Verify files'}
+              {verifying ? t('settings.library.verifying') : t('settings.library.verify')}
             </button>
             <span className="settings-summary">
               {stats.trackCount > 0
-                ? `${songCountLabel(stats.trackCount)} • ${stats.albumCount} ${stats.albumCount === 1 ? 'album' : 'albums'} • ${stats.artistCount} ${stats.artistCount === 1 ? 'artist' : 'artists'}`
-                : 'No songs indexed yet'}
+                ? `${songCountLabel(t, language, stats.trackCount)} • ${albumCountLabel(t, language, stats.albumCount)} • ${artistCountLabel(t, language, stats.artistCount)}`
+                : t('settings.library.noSongs')}
             </span>
           </div>
 
@@ -623,15 +664,19 @@ export function SettingsScreen() {
             <div className="scan-panel" role="status" aria-live="polite">
               <div className="scan-panel__row">
                 <strong>
-                  {phaseLabel(scan.phase)}
-                  {scan.phase === 'discovering' && scan.found > 0 ? ` — ${scan.found} audio files found so far` : ''}
+                  {phaseLabel(t, scan.phase)}
+                  {scan.phase === 'discovering' && scan.found > 0
+                    ? t('settings.library.scan.found', { count: formatNumber(language, scan.found) })
+                    : ''}
                 </strong>
-                <span>{scan.phase === 'discovering' ? '' : `${scanPercent}%`}</span>
+                <span>
+                  {scan.phase === 'discovering' ? '' : `${formatNumber(language, scanPercent)}%`}
+                </span>
               </div>
               <div
                 className="progress-bar progress-bar--green"
                 role="progressbar"
-                aria-label="Library scan progress"
+                aria-label={t('settings.library.scan.progressAria')}
                 aria-valuemin={0}
                 aria-valuemax={100}
                 aria-valuenow={scan.phase === 'discovering' ? undefined : scanPercent}
@@ -643,16 +688,26 @@ export function SettingsScreen() {
               </div>
               <p className="scan-panel__detail">
                 {scan.phase === 'reading'
-                  ? `Reading ${scan.processed} of ${scan.total} files${scan.currentFile ? ` — ${baseName(scan.currentFile)}` : ''}`
+                  ? t('settings.library.scan.readingDetail', {
+                      processed: formatNumber(language, scan.processed),
+                      total: formatNumber(language, scan.total),
+                      current: scan.currentFile
+                        ? t('settings.library.scan.currentFile', { name: baseName(scan.currentFile) })
+                        : ''
+                    })
                   : scan.phase === 'saving'
-                    ? 'Writing your library index and tidying cached artwork…'
+                    ? t('settings.library.scan.savingDetail')
                     : scan.phase === 'error'
-                      ? scan.warnings[scan.warnings.length - 1] ?? 'The scan stopped unexpectedly.'
-                      : 'Walking through your folders. Large libraries can take a moment.'}
+                      ? scan.warnings[scan.warnings.length - 1] ?? t('settings.library.scan.errorDetail')
+                      : t('settings.library.scan.discoveringDetail')}
               </p>
               {scan.added + scan.updated + scan.removed > 0 ? (
                 <p className="scan-panel__counts">
-                  {scan.added} added • {scan.updated} updated • {scan.removed} removed
+                  {t('settings.library.scan.counts', {
+                    added: formatNumber(language, scan.added),
+                    updated: formatNumber(language, scan.updated),
+                    removed: formatNumber(language, scan.removed)
+                  })}
                 </p>
               ) : null}
               {scan.warnings.length > 0 && scan.phase !== 'error' ? (
@@ -665,16 +720,20 @@ export function SettingsScreen() {
             </div>
           ) : scan && scan.phase === 'done' && scan.finishedAt ? (
             <p className="settings-footnote">
-              Last scan finished {formatRelativeTime(scan.finishedAt)}: {scan.added} added, {scan.updated} updated,{' '}
-              {scan.removed} removed. Rescanning only removes files that are missing; your playlists and metadata are kept.
+              {t('settings.library.scan.doneNote', {
+                time: formatLocalRelative(t, language, scan.finishedAt),
+                added: formatNumber(language, scan.added),
+                updated: formatNumber(language, scan.updated),
+                removed: formatNumber(language, scan.removed)
+              })}
               {scan.warnings.length > 0 ? ` ${scan.warnings[0]}` : ''}
             </p>
           ) : null}
 
           <label className="switch-row">
             <span className="switch-row__text">
-              <strong>Watch music folders for changes</strong>
-              <span>Automatically rescan changed, added or removed files (with a periodic fallback check every 15 minutes).</span>
+              <strong>{t('settings.library.watchTitle')}</strong>
+              <span>{t('settings.library.watchDescription')}</span>
             </span>
             <input
               type="checkbox"
@@ -682,14 +741,14 @@ export function SettingsScreen() {
               className="switch"
               checked={settings.autoWatchFolders}
               onChange={(event) => void updateSettings({ autoWatchFolders: event.target.checked })}
-              aria-label="Watch music folders for changes"
+              aria-label={t('settings.library.watchTitle')}
             />
           </label>
 
           <label className="switch-row">
             <span className="switch-row__text">
-              <strong>Auto-enrich after import or download</strong>
-              <span>Fill missing years, genres, labels and artwork for up to 25 newly imported tracks using open metadata providers.</span>
+              <strong>{t('settings.library.autoEnrichTitle')}</strong>
+              <span>{t('settings.library.autoEnrichDescription')}</span>
             </span>
             <input
               type="checkbox"
@@ -697,7 +756,7 @@ export function SettingsScreen() {
               className="switch"
               checked={settings.autoEnrichOnImport}
               onChange={(event) => void updateSettings({ autoEnrichOnImport: event.target.checked })}
-              aria-label="Auto-enrich after import or download"
+              aria-label={t('settings.library.autoEnrichTitle')}
             />
           </label>
 
@@ -711,11 +770,9 @@ export function SettingsScreen() {
             <DownloadIcon size={22} />
           </span>
           <div>
-            <h2 id="settings-updates-title">Software updates</h2>
+            <h2 id="settings-updates-title">{t('settings.updates.title')}</h2>
             <p>
-              Muify checks the public GitHub Releases of <span className="selectable">muify/linux</span> for new versions.
-              When one is available, a small update card slides up from the bottom — swipe it away to dismiss it, or
-              choose <strong>Update</strong> to jump here. Updates never clear your library, playlists or settings.
+              {t('settings.updates.description')}
             </p>
           </div>
         </header>
@@ -726,9 +783,7 @@ export function SettingsScreen() {
               <div className="update-current__text">
                 <strong>Muify {currentVersion}</strong>
                 <span>
-                  {appImagePath
-                    ? 'Running as an AppImage — new versions install in place and restart automatically.'
-                    : 'Downloads are verified and revealed for installation with clear steps.'}
+                  {appImagePath ? t('settings.updates.appImageNote') : t('settings.updates.manualNote')}
                 </span>
               </div>
             </div>
@@ -739,17 +794,14 @@ export function SettingsScreen() {
               disabled={checking}
             >
               <RefreshIcon size={18} className={checking ? 'spin' : undefined} />
-              {checking ? 'Checking…' : 'Check for updates'}
+              {checking ? t('settings.updates.checking') : t('settings.updates.check')}
             </button>
           </div>
 
           <label className="switch-row">
             <span className="switch-row__text">
-              <strong>Check automatically once a day</strong>
-              <span>
-                When Muify starts and every six hours while it stays open, it quietly asks GitHub for the latest release
-                if 24 hours have passed since the last check.
-              </span>
+              <strong>{t('settings.updates.autoTitle')}</strong>
+              <span>{t('settings.updates.autoDescription')}</span>
             </span>
             <input
               type="checkbox"
@@ -757,7 +809,7 @@ export function SettingsScreen() {
               className="switch"
               checked={settings.autoCheckUpdates}
               onChange={(event) => void handleAutoCheck(event.target.checked)}
-              aria-label="Check for updates automatically once a day"
+              aria-label={t('settings.updates.autoTitle')}
             />
           </label>
 
@@ -765,10 +817,17 @@ export function SettingsScreen() {
 
           <p className="settings-footnote settings-footnote--row">
             <span>
-              Last checked: {lastChecked ? `${formatRelativeTime(lastChecked)} (${formatDate(lastChecked)})` : 'Never'}
+              {t('settings.updates.lastChecked', {
+                value: lastChecked
+                  ? t('settings.updates.lastCheckedValue', {
+                      relative: formatLocalRelative(t, language, lastChecked),
+                      date: formatLocalDate(language, lastChecked)
+                    })
+                  : t('common.never')
+              })}
             </span>
             <span>
-              {appImagePath ? 'Update mode: AppImage self-replace' : 'Update mode: download and manual install'}
+              {appImagePath ? t('settings.updates.updateModeAppImage') : t('settings.updates.updateModeManual')}
             </span>
           </p>
         </div>
@@ -780,30 +839,27 @@ export function SettingsScreen() {
             <InfoIcon size={22} />
           </span>
           <div>
-            <h2 id="settings-about-title">About Muify</h2>
-            <p>A local-first desktop music client for Linux, built with Electron and open web technology.</p>
+            <h2 id="settings-about-title">{t('settings.about.title')}</h2>
+            <p>{t('settings.about.description')}</p>
           </div>
         </header>
         <div className="settings-card__body">
           <div className="about-hero">
-            <img className="about-hero__logo" src="./icons/muify-icon.svg" alt="Muify icon" width={72} height={72} draggable={false} />
+            <img className="about-hero__logo" src="./icons/muify-icon.svg" alt={t('settings.about.iconAlt')} width={72} height={72} draggable={false} />
             <div>
               <h3>Muify</h3>
-              <p className="about-hero__version">Version {currentVersion} • MIT License</p>
-              <p className="about-hero__desc">
-                A fast, private home for your music collection. Import your folders, build playlists, and play MP3, FLAC,
-                M4A, OGG, Opus, WAV and WebM files with queues, shuffle, repeat and media-key support — all offline.
-              </p>
+              <p className="about-hero__version">{t('settings.about.versionLicense', { version: currentVersion })}</p>
+              <p className="about-hero__desc">{t('settings.about.longDescription')}</p>
             </div>
           </div>
 
           <dl className="about-grid">
             <div>
-              <dt>Version</dt>
+              <dt>{t('settings.about.version')}</dt>
               <dd>{currentVersion}</dd>
             </div>
             <div>
-              <dt>License</dt>
+              <dt>{t('settings.about.license')}</dt>
               <dd>MIT</dd>
             </div>
             <div>
@@ -819,7 +875,7 @@ export function SettingsScreen() {
               <dd>{nodeVersion}</dd>
             </div>
             <div>
-              <dt>Data folder</dt>
+              <dt>{t('settings.about.dataFolder')}</dt>
               <dd className="selectable" title={dataPath || undefined}>
                 {dataPath || '—'}
               </dd>
@@ -831,41 +887,31 @@ export function SettingsScreen() {
               <ShieldIcon size={22} />
             </span>
             <div>
-              <strong>Private by default</strong>
-              <p>
-                No account, no ads, no telemetry and no analytics. Your library, playlists, queue, history and enrichment
-                profiles stay in the data folder above. Muify contacts GitHub’s public Releases API for update checks (which
-                you can turn off). It only contacts a cloud archive, Telegram, metadata catalogues (MusicBrainz, Wikipedia,
-                Deezer, iTunes, Cover Art Archive, LRCLIB), Internet Archive, torrent indexes or a direct URL when you use
-                those features — tokens stay in the local data folder, and Spotify backup import makes no network requests.
-              </p>
+              <strong>{t('settings.about.privateTitle')}</strong>
+              <p>{t('settings.about.privateText')}</p>
             </div>
           </div>
 
           <div className="about-links">
             <button type="button" className="btn btn--outline btn--sm" onClick={() => safeExternalLink(PROJECT_URL)}>
               <ExternalLinkIcon size={16} />
-              GitHub repository
+              {t('settings.about.github')}
             </button>
             <button type="button" className="btn btn--outline btn--sm" onClick={() => safeExternalLink(RELEASES_URL)}>
               <ExternalLinkIcon size={16} />
-              Releases
+              {t('settings.about.releases')}
             </button>
             <button type="button" className="btn btn--outline btn--sm" onClick={() => safeExternalLink(ISSUES_URL)}>
               <ExternalLinkIcon size={16} />
-              Report an issue
+              {t('settings.about.report')}
             </button>
             <button type="button" className="btn btn--ghost btn--sm" onClick={() => safeExternalLink(LICENSE_URL)}>
               <ExternalLinkIcon size={16} />
-              MIT License
+              {t('settings.about.mitLicense')}
             </button>
           </div>
 
-          <p className="about-credits">
-            This app is an independent project and is not affiliated with any streaming service. The demo tracks in the
-            repository are by Kai Engel and Jason Shaw (Audionautix), used under Creative Commons Attribution 3.0 — see{' '}
-            <span className="selectable">samples/ATTRIBUTION.md</span>.
-          </p>
+          <p className="about-credits">{t('settings.about.credits')}</p>
         </div>
       </section>
     </div>

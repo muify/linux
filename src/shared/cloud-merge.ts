@@ -1,4 +1,10 @@
 import { coverIdForUrl, sha1Hex } from './covers';
+import {
+  matchCloudIdentity,
+  normalizeIsrc,
+  parseTitleVersions,
+  recordingKeys
+} from './cloud-identity';
 import { normalizeText } from './library';
 import { MAX_PLAYLIST_TRACKS } from './playlists';
 import type { CloudTrackLink, LibraryData, Playlist, PlaylistsData, Track } from './types';
@@ -147,6 +153,7 @@ interface PreparedCloudTrack {
   cloudId: string;
   title: string;
   primaryArtist: string;
+  artists: string[];
   albumTitle: string;
   albumArtist: string;
   trackNumber: number | null;
@@ -155,6 +162,10 @@ interface PreparedCloudTrack {
   genre: string | null;
   durationMs: number;
   isrc: string | null;
+  isrcNormalized: string | null;
+  recordingKeys: string[];
+  titleBaseKey: string;
+  variantTags: string[];
   explicit: boolean | undefined;
   coverUrl: string | null;
   coverId: string | null;
@@ -189,6 +200,8 @@ function prepareTrack(
   const artistNames = (Array.isArray(doc.artists) ? doc.artists : []).map((name) => cleanText(name, 200)).filter(Boolean);
   const artistDocName = cleanText(artistDoc?.name, 200);
   const primaryArtist = artistNames[0] ?? (artistDocName || 'Unknown Artist');
+  const allArtists = [...new Set([...artistNames, ...(artistDocName ? [artistDocName] : [])])];
+  if (allArtists.length === 0) allArtists.push(primaryArtist);
   const albumArtistDoc = albumDoc?.artistId ? artistsById.get(albumDoc.artistId) : undefined;
   const albumArtist = cleanText(albumArtistDoc?.name, 200) || artistDocName || primaryArtist;
 
@@ -213,6 +226,9 @@ function prepareTrack(
   const updatedAt =
     typeof doc.updatedAt === 'number' && Number.isFinite(doc.updatedAt) && doc.updatedAt > 0 ? Math.trunc(doc.updatedAt) : now;
   const isrc = cleanText(doc.isrc, 40) || null;
+  const isrcNormalized = normalizeIsrc(isrc);
+  const titleVersions = parseTitleVersions(title);
+  const identityKeys = recordingKeys(allArtists, title);
   const sizeBytes = nonNegativeInt(audio.sizeBytes) ?? 0;
 
   const link: CloudTrackLink = {
@@ -236,6 +252,7 @@ function prepareTrack(
     cloudId,
     title,
     primaryArtist,
+    artists: allArtists,
     albumTitle,
     albumArtist,
     trackNumber: positiveInt(doc.trackNumber),
@@ -244,6 +261,10 @@ function prepareTrack(
     genre,
     durationMs: nonNegativeInt(doc.durationMs) ?? 0,
     isrc,
+    isrcNormalized,
+    recordingKeys: identityKeys,
+    titleBaseKey: titleVersions.base,
+    variantTags: titleVersions.tags,
     explicit: typeof doc.explicit === 'boolean' ? doc.explicit : undefined,
     coverUrl,
     coverId,
@@ -469,11 +490,70 @@ export function mergeCloudArchive(
   const byCloudId = new Map<string, string>();
   const byIsrc = new Map<string, string>();
   const byName = new Map<string, string>();
-  for (const track of Object.values(nextTracks)) {
+  const byRecording = new Map<string, string[]>();
+  const byTitleBase = new Map<string, string[]>();
+  const claimedLocalIds = new Set<string>();
+  const matchedCloudByLocal = new Map<string, PreparedCloudTrack>();
+
+  const titleBaseMapKey = (base: string, tags: string[]): string => `${base}|${tags.join('+')}`;
+
+  const registerLocal = (track: Track): void => {
     if (track.cloud?.trackId) byCloudId.set(track.cloud.trackId, track.id);
-    if (track.isrc) byIsrc.set(track.isrc.toUpperCase(), track.id);
+    const isrc = normalizeIsrc(track.isrc);
+    if (isrc) byIsrc.set(isrc, track.id);
     byName.set(trackNameKey(track.title, track.artist, track.album), track.id);
-  }
+    const versions = parseTitleVersions(track.title);
+    const baseKey = titleBaseMapKey(versions.base, versions.tags);
+    if (versions.base) {
+      const list = byTitleBase.get(baseKey) ?? [];
+      if (!list.includes(track.id)) list.push(track.id);
+      byTitleBase.set(baseKey, list);
+    }
+    for (const key of recordingKeys([track.artist], track.title)) {
+      const list = byRecording.get(key) ?? [];
+      if (!list.includes(track.id)) list.push(track.id);
+      byRecording.set(key, list);
+    }
+  };
+  for (const track of Object.values(nextTracks)) registerLocal(track);
+
+  const localInput = (track: Track) => ({
+    title: track.title,
+    artist: track.artist,
+    album: track.album,
+    durationMs: track.durationMs,
+    isrc: track.isrc,
+    mbid: track.mbid
+  });
+  const cloudInput = (prepared: PreparedCloudTrack) => ({
+    title: prepared.title,
+    artists: prepared.artists,
+    album: prepared.albumTitle,
+    durationMs: prepared.durationMs,
+    isrc: prepared.isrcNormalized
+  });
+  const findIdentityMatch = (prepared: PreparedCloudTrack, includeClaimed: boolean): string | null => {
+    const candidateIds = new Set<string>();
+    for (const key of prepared.recordingKeys) {
+      for (const id of byRecording.get(key) ?? []) candidateIds.add(id);
+    }
+    const baseKey = titleBaseMapKey(prepared.titleBaseKey, prepared.variantTags);
+    for (const id of byTitleBase.get(baseKey) ?? []) candidateIds.add(id);
+    let best: { id: string; score: number } | null = null;
+    for (const id of candidateIds) {
+      const track = nextTracks[id];
+      if (!track) continue;
+      if (!includeClaimed && claimedLocalIds.has(id)) continue;
+      const match = matchCloudIdentity(localInput(track), cloudInput(prepared));
+      if (!match) continue;
+      const albumMatch = normalizeText(track.album) === normalizeText(prepared.albumTitle) ? 5 : 0;
+      const durationDiff = Math.abs((track.durationMs ?? 0) - (prepared.durationMs ?? 0));
+      const durationBonus = durationDiff <= 500 ? 6 : durationDiff <= 1500 ? 4 : durationDiff > 0 ? 2 : 0;
+      const score = match.score + albumMatch + durationBonus;
+      if (!best || score > best.score) best = { id, score };
+    }
+    return best?.id ?? null;
+  };
 
   let tracksAdded = 0;
   let tracksUpdated = 0;
@@ -488,11 +568,47 @@ export function mergeCloudArchive(
     if (!prepared) continue;
     if (prepared.audioAvailable) cloudAudioAvailable += 1;
 
-    let targetId: string | null = byCloudId.get(prepared.cloudId) ?? null;
-    if (!targetId && prepared.isrc) targetId = byIsrc.get(prepared.isrc.toUpperCase()) ?? null;
-    if (!targetId) targetId = byName.get(trackNameKey(prepared.title, prepared.primaryArtist, prepared.albumTitle)) ?? null;
+    let targetId: string | null =
+      byCloudId.get(prepared.cloudId) ??
+      (prepared.isrcNormalized ? byIsrc.get(prepared.isrcNormalized) : undefined) ??
+      null;
+    if (!targetId) {
+      const nameCandidate = byName.get(
+        trackNameKey(prepared.title, prepared.primaryArtist, prepared.albumTitle)
+      );
+      if (nameCandidate && nextTracks[nameCandidate]) {
+        // Exact name matches still respect ISRC / distinct-version conflicts.
+        if (matchCloudIdentity(localInput(nextTracks[nameCandidate]), cloudInput(prepared))) {
+          targetId = nameCandidate;
+        }
+      }
+    }
+    if (!targetId) {
+      targetId = findIdentityMatch(prepared, false);
+      if (!targetId) {
+        // Two cloud docs for the same recording (variant editions): keep one
+        // local entry and prefer whichever carries playable audio.
+        const claimedTarget = findIdentityMatch(prepared, true);
+        const previous = claimedTarget ? matchedCloudByLocal.get(claimedTarget) : undefined;
+        if (claimedTarget && previous && previous.cloudId !== prepared.cloudId) {
+          if (prepared.audioAvailable && !previous.audioAvailable) {
+            targetId = claimedTarget;
+          } else {
+            byCloudId.set(prepared.cloudId, claimedTarget);
+            manifestLocalIds.push(claimedTarget);
+            continue;
+          }
+        }
+      }
+    }
 
     if (targetId && nextTracks[targetId]) {
+      const previous = matchedCloudByLocal.get(targetId);
+      if (previous && previous.cloudId !== prepared.cloudId && !(prepared.audioAvailable && !previous.audioAvailable)) {
+        byCloudId.set(prepared.cloudId, targetId);
+        manifestLocalIds.push(targetId);
+        continue;
+      }
       const existing = nextTracks[targetId];
       const merged = mergeIntoExisting(existing, prepared);
       if (!sameCloudValues(existing, merged)) {
@@ -501,9 +617,10 @@ export function mergeCloudArchive(
         libraryChanged = true;
       }
       tracksMatched += 1;
+      claimedLocalIds.add(targetId);
+      matchedCloudByLocal.set(targetId, prepared);
       byCloudId.set(prepared.cloudId, targetId);
-      if (merged.isrc) byIsrc.set(merged.isrc.toUpperCase(), targetId);
-      byName.set(trackNameKey(merged.title, merged.artist, merged.album), targetId);
+      registerLocal(nextTracks[targetId]);
       manifestLocalIds.push(targetId);
     } else {
       let newId = cloudTrackLocalId(prepared.cloudId);
@@ -511,9 +628,9 @@ export function mergeCloudArchive(
       const created = buildNewCloudTrack({ ...prepared, cloudId: prepared.cloudId }, now);
       const track: Track = { ...created, id: newId };
       nextTracks[newId] = track;
-      byCloudId.set(prepared.cloudId, newId);
-      if (track.isrc) byIsrc.set(track.isrc.toUpperCase(), newId);
-      byName.set(trackNameKey(track.title, track.artist, track.album), newId);
+      claimedLocalIds.add(newId);
+      matchedCloudByLocal.set(newId, prepared);
+      registerLocal(track);
       manifestLocalIds.push(newId);
       tracksAdded += 1;
       libraryChanged = true;

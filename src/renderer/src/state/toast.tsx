@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { AlertIcon, CheckCircleIcon, CloseIcon, InfoIcon } from '../components/Icons';
+import { useT } from '../i18n';
 import { cx } from '../utils';
 
 export type ToastTone = 'info' | 'success' | 'error';
@@ -26,6 +27,7 @@ export function useToast(): ToastContextValue {
 const TOAST_DURATION = 4200;
 
 export function ToastProvider({ children }: { children: ReactNode }) {
+  const t = useT();
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const idRef = useRef(0);
   const timersRef = useRef(new Map<number, number>());
@@ -79,7 +81,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               )}
             </span>
             <span className="toast__message">{item.message}</span>
-            <button type="button" className="toast__close" onClick={() => dismiss(item.id)} aria-label="Dismiss notification">
+            <button type="button" className="toast__close" onClick={() => dismiss(item.id)} aria-label={t('toast.dismiss')}>
               <CloseIcon size={16} />
             </button>
           </div>

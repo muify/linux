@@ -9,10 +9,14 @@ import { useNavigation } from '../state/navigation';
 import { usePlayer } from '../state/player';
 import { useToast } from '../state/toast';
 import { cleanErrorMessage, cx, safeWebLink } from '../utils';
+import { useI18n } from '../i18n';
+import { formatNumber } from '../i18n/format';
+import { localizeBackendMessage } from '../i18n/backend';
 
 type RowState = 'playable' | 'downloading' | 'paused' | 'failed' | 'remote';
 
 export function ArchiveScreen({ identifier }: { identifier: string }) {
+  const { t, language } = useI18n();
   const { tracksById, isTrackPlayable } = useLibrary();
   const { downloads } = useActivity();
   const { playContext } = usePlayer();
@@ -37,20 +41,20 @@ export function ArchiveScreen({ identifier }: { identifier: string }) {
       })
       .catch((reason: unknown) => {
         if (!alive) return;
-        setError(cleanErrorMessage(reason, 'That Internet Archive release could not be loaded.'));
+        setError(localizeBackendMessage(t, language, cleanErrorMessage(reason, t('archive.loadErrorFallback'))));
         setLoading(false);
       });
     return () => {
       alive = false;
     };
-  }, [identifier]);
+  }, [identifier, t]);
 
   useEffect(() => load(), [load]);
 
   useEffect(() => {
-    if (item) document.title = `${item.title} • Internet Archive • Muify`;
-    else document.title = 'Internet Archive • Muify';
-  }, [item]);
+    if (item) document.title = `${item.title} • ${t('title.archive')}`;
+    else document.title = t('title.archive');
+  }, [item, t]);
 
   const taskFor = useCallback(
     (trackId: string) => downloads.find((task) => task.trackId === trackId) ?? null,
@@ -85,9 +89,9 @@ export function ArchiveScreen({ identifier }: { identifier: string }) {
     setBusyTrack(track.id);
     try {
       await window.muify.archiveDownloadTrack(identifier, track.fileName);
-      toast(`Downloading “${track.title}” from Internet Archive…`, 'success');
+      toast(t('archive.downloadingToast', { title: track.title }), 'success');
     } catch (reason) {
-      toast(cleanErrorMessage(reason, 'That release track could not be downloaded.'), 'error');
+      toast(localizeBackendMessage(t, language, cleanErrorMessage(reason, t('archive.trackDownloadError'))), 'error');
     } finally {
       setBusyTrack(null);
     }
@@ -100,12 +104,16 @@ export function ArchiveScreen({ identifier }: { identifier: string }) {
       const result = await window.muify.archiveDownloadRelease(identifier);
       toast(
         result.queued > 0
-          ? `Queued ${result.queued} of ${result.tracks} tracks from “${item.title}”.`
-          : 'Every track in this release is already on this computer.',
+          ? t('archive.queuedToast', {
+              queued: formatNumber(language, result.queued),
+              total: formatNumber(language, result.tracks),
+              title: item.title
+            })
+          : t('archive.allQueued'),
         result.queued > 0 ? 'success' : 'info'
       );
     } catch (reason) {
-      toast(cleanErrorMessage(reason, 'That release could not be downloaded.'), 'error');
+      toast(localizeBackendMessage(t, language, cleanErrorMessage(reason, t('archive.releaseDownloadError'))), 'error');
     } finally {
       setDownloadingRelease(false);
     }
@@ -116,7 +124,7 @@ export function ArchiveScreen({ identifier }: { identifier: string }) {
       <div className="screen archive-screen">
         <div className="source-loading" role="status" aria-live="polite">
           <span className="spinner" aria-hidden="true" />
-          Loading release from Internet Archive…
+          {t('archive.loading')}
         </div>
       </div>
     );
@@ -130,13 +138,13 @@ export function ArchiveScreen({ identifier }: { identifier: string }) {
             <AlertIcon size={22} />
           </span>
           <div>
-            <strong>Couldn’t load this release</strong>
-            <p>{error ?? 'The release was not found.'}</p>
+            <strong>{t('archive.loadErrorTitle')}</strong>
+            <p>{error ?? t('archive.notFound')}</p>
           </div>
         </div>
         <div className="source-actions">
           <button type="button" className="btn btn--outline" onClick={() => navigate({ name: 'search' })}>
-            Back to search
+            {t('archive.backToSearch')}
           </button>
         </div>
       </div>
@@ -148,12 +156,12 @@ export function ArchiveScreen({ identifier }: { identifier: string }) {
   return (
     <div className="screen detail-screen archive-screen">
       <header className="detail-hero">
-        <CoverArt kind="album" coverUrl={item.coverUrl || null} seed={item.identifier} className="detail-hero__art" alt={`${item.title} cover`} />
+        <CoverArt kind="album" coverUrl={item.coverUrl || null} seed={item.identifier} className="detail-hero__art" alt={t('common.coverAlt', { name: item.title })} />
         <div className="detail-hero__info">
-          <p className="detail-hero__type">Internet Archive release</p>
+          <p className="detail-hero__type">{t('archive.releaseType')}</p>
           <h1 className="detail-hero__title">{item.title}</h1>
           <p className="detail-hero__meta">
-            <span>{item.creator || 'Unknown creator'}</span>
+            <span>{item.creator || t('common.unknownCreator')}</span>
             {item.year ? (
               <>
                 <span className="dot" aria-hidden="true">•</span>
@@ -161,7 +169,7 @@ export function ArchiveScreen({ identifier }: { identifier: string }) {
               </>
             ) : null}
             <span className="dot" aria-hidden="true">•</span>
-            <span>{item.tracks.length} {item.tracks.length === 1 ? 'track' : 'tracks'}</span>
+            <span>{t(item.tracks.length === 1 ? 'common.trackCount.one' : 'common.trackCount.other', { count: formatNumber(language, item.tracks.length) })}</span>
             <span className="dot" aria-hidden="true">•</span>
             <span>{item.licenseLabel}</span>
           </p>
@@ -169,12 +177,12 @@ export function ArchiveScreen({ identifier }: { identifier: string }) {
           <div className="archive-links">
             <button type="button" className="btn btn--outline btn--sm" onClick={() => safeWebLink(item.pageUrl)}>
               <ExternalLinkIcon size={15} />
-              View on Internet Archive
+              {t('archive.viewOnArchive')}
             </button>
             {item.licenseUrl ? (
               <button type="button" className="btn btn--ghost btn--sm" onClick={() => safeWebLink(item.licenseUrl)}>
                 <ShieldIcon size={15} />
-                Licence details
+                {t('archive.licenceDetails')}
               </button>
             ) : null}
           </div>
@@ -191,7 +199,7 @@ export function ArchiveScreen({ identifier }: { identifier: string }) {
           }}
         >
           <PlayIcon size={18} />
-          Play downloaded tracks
+          {t('archive.playDownloaded')}
         </button>
         <button
           type="button"
@@ -200,7 +208,7 @@ export function ArchiveScreen({ identifier }: { identifier: string }) {
           onClick={() => void downloadRelease()}
         >
           <DownloadIcon size={18} />
-          {downloadingRelease ? 'Queueing release…' : remoteCount > 0 ? `Download release (${remoteCount})` : 'Download release'}
+          {downloadingRelease ? t('archive.queueing') : remoteCount > 0 ? t('archive.downloadReleaseCount', { count: formatNumber(language, remoteCount) }) : t('archive.downloadRelease')}
         </button>
       </div>
 
@@ -210,14 +218,11 @@ export function ArchiveScreen({ identifier }: { identifier: string }) {
             <span className="panel-empty__icon" aria-hidden="true">
               <AlertIcon size={24} />
             </span>
-            <p className="panel-empty__title">No downloadable audio tracks</p>
-            <p className="panel-empty__text">
-              This release does not include permissively licensed audio files that Muify can download. Try another result or
-              enable permissive filtering in Settings → Music sources.
-            </p>
+            <p className="panel-empty__title">{t('archive.noTracksTitle')}</p>
+            <p className="panel-empty__text">{t('archive.noTracksDescription')}</p>
           </div>
         ) : (
-          <ol className="archive-tracks" aria-label={`Tracks on ${item.title}`}>
+          <ol className="archive-tracks" aria-label={t('archive.tracksOn', { title: item.title })}>
             {item.tracks.map((track, index) => {
               const state = rowState(track);
               const local = tracksById[track.id];
@@ -228,7 +233,7 @@ export function ArchiveScreen({ identifier }: { identifier: string }) {
                   <div className="archive-track__text">
                     <strong>{track.title}</strong>
                     <span>
-                      {track.artists.join(', ') || item.creator || 'Unknown artist'}
+                      {track.artists.join(', ') || item.creator || t('archive.unknownArtist')}
                       {track.durationMs > 0 ? ` · ${formatDuration(track.durationMs)}` : ''}
                       {track.sizeBytes > 0 ? ` · ${formatBytes(track.sizeBytes)}` : ''}
                     </span>
@@ -241,21 +246,21 @@ export function ArchiveScreen({ identifier }: { identifier: string }) {
                         className="btn btn--primary btn--sm"
                         onClick={() => playContext(playableIds, { startTrackId: local?.id ?? track.id, recent: { type: 'album', id: `archive:${item.identifier}` } })}
                       >
-                        <PlayIcon size={14} /> Play
+                        <PlayIcon size={14} /> {t('common.play')}
                       </button>
                     ) : state === 'downloading' ? (
                       <span className="archive-track__state archive-track__state--downloading" role="status">
                         <DownloadIcon size={15} />
                         {task && task.totalBytes > 0
-                          ? `${Math.round((task.bytesDownloaded / task.totalBytes) * 100)}%`
+                          ? `${formatNumber(language, Math.round((task.bytesDownloaded / task.totalBytes) * 100))}%`
                           : task?.status === 'queued'
-                            ? 'Queued'
-                            : 'Downloading…'}
+                            ? t('archive.queued')
+                            : t('archive.downloading')}
                       </span>
                     ) : state === 'paused' ? (
                       <span className="archive-track__state">
                         <button type="button" className="btn btn--outline btn--sm" onClick={() => navigate({ name: 'downloads' })}>
-                          Paused — open Downloads
+                          {t('archive.pausedOpenDownloads')}
                         </button>
                       </span>
                     ) : state === 'failed' ? (
@@ -265,7 +270,7 @@ export function ArchiveScreen({ identifier }: { identifier: string }) {
                         disabled={busyTrack === track.id}
                         onClick={() => void downloadTrack(track)}
                       >
-                        <RefreshIcon size={14} /> Retry
+                        <RefreshIcon size={14} /> {t('common.retry')}
                       </button>
                     ) : (
                       <button
@@ -275,7 +280,7 @@ export function ArchiveScreen({ identifier }: { identifier: string }) {
                         onClick={() => void downloadTrack(track)}
                       >
                         <DownloadIcon size={14} />
-                        {busyTrack === track.id ? 'Starting…' : 'Download'}
+                        {busyTrack === track.id ? t('common.starting') : t('common.download')}
                       </button>
                     )}
                   </div>
@@ -286,16 +291,16 @@ export function ArchiveScreen({ identifier }: { identifier: string }) {
         )}
 
         {item.truncated ? (
-          <p className="settings-note">This release has more than 80 tracks; Muify lists the first 80 eligible tracks.</p>
+          <p className="settings-note">{t('archive.truncated')}</p>
         ) : null}
 
         <footer className="archive-credit">
           <CheckCircleIcon size={16} />
           <div>
-            <strong>Licence &amp; attribution</strong>
+            <strong>{t('archive.licenceTitle')}</strong>
             <p>
-              {item.licenseLabel}. {item.creator ? `Credit: ${item.creator}. ` : ''}
-              Downloaded tracks keep this credit and link to the original release. Verify the licence before redistributing.
+              {item.licenseLabel}. {item.creator ? `${t('archive.credit', { creator: item.creator })} ` : ''}
+              {t('archive.licenceNote')}
             </p>
           </div>
         </footer>

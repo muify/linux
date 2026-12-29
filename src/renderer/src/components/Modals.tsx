@@ -1,16 +1,10 @@
 import { useId, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { MAX_PLAYLIST_DESCRIPTION, MAX_PLAYLIST_NAME, validatePlaylistFields } from '../../../shared/playlists';
-import {
-  compareText,
-  countTracks,
-  formatDuration,
-  formatLongDuration,
-  normalizeText,
-  pluralize,
-  playlistDurationMs,
-  songCountLabel
-} from '../../../shared/library';
+import { compareText, countTracks, formatDuration, normalizeText, playlistDurationMs } from '../../../shared/library';
+import { useI18n } from '../i18n';
+import { formatLocalLongDuration, formatNumber, songCountLabel } from '../i18n/format';
+import { localizePlaylist, playlistValidationMessage } from '../i18n/helpers';
 import { useLibrary } from '../state/library';
 import { useNavigation } from '../state/navigation';
 import { useToast } from '../state/toast';
@@ -70,6 +64,7 @@ interface PlaylistFormProps {
 }
 
 function PlaylistFormModal({ mode, playlistId, addTrackId, onClose }: PlaylistFormProps) {
+  const { t } = useI18n();
   const { playlists, createPlaylist, updatePlaylist, suggestPlaylistName } = useLibrary();
   const { navigate } = useNavigation();
   const { toast } = useToast();
@@ -86,8 +81,9 @@ function PlaylistFormModal({ mode, playlistId, addTrackId, onClose }: PlaylistFo
     event.preventDefault();
     if (busy) return;
     const validation = validatePlaylistFields(name, description);
-    if (validation.error) {
-      setError(validation.error);
+    const validationError = playlistValidationMessage(t, name, description);
+    if (validationError) {
+      setError(validationError);
       return;
     }
     setError(null);
@@ -98,10 +94,7 @@ function PlaylistFormModal({ mode, playlistId, addTrackId, onClose }: PlaylistFo
       if (created) {
         onClose();
         navigate({ name: 'playlist', id: created.id });
-        toast(
-          addTrackId ? `Created “${created.name}” and added the song.` : `Created “${created.name}”.`,
-          'success'
-        );
+        toast(addTrackId ? t('modal.createdWithTrack', { name: created.name }) : t('modal.created', { name: created.name }), 'success');
       }
       return;
     }
@@ -110,35 +103,31 @@ function PlaylistFormModal({ mode, playlistId, addTrackId, onClose }: PlaylistFo
       setBusy(false);
       if (ok) {
         onClose();
-        toast('Playlist details updated.', 'success');
+        toast(t('modal.updated'), 'success');
       }
     }
   };
 
   return (
     <Modal
-      title={mode === 'create' ? 'Create playlist' : 'Edit playlist details'}
-      description={
-        mode === 'create'
-          ? 'Name your playlist and add a note about what belongs in it.'
-          : 'Change the name or description of your playlist.'
-      }
+      title={mode === 'create' ? t('modal.createPlaylistTitle') : t('modal.editPlaylistTitle')}
+      description={mode === 'create' ? t('modal.createPlaylistDesc') : t('modal.editPlaylistDesc')}
       onClose={onClose}
       size="sm"
       footer={
         <>
           <button type="button" className="btn btn--ghost" onClick={onClose} disabled={busy}>
-            Cancel
+            {t('common.cancel')}
           </button>
           <button type="submit" form={formId} className="btn btn--primary" disabled={busy || name.trim().length === 0}>
-            {busy ? 'Saving…' : mode === 'create' ? 'Create playlist' : 'Save changes'}
+            {busy ? t('common.saving') : mode === 'create' ? t('modal.createPlaylistTitle') : t('modal.saveChanges')}
           </button>
         </>
       }
     >
       <form id={formId} className="form-stack" onSubmit={handleSubmit} noValidate>
         <label className="field">
-          <span className="field__label">Name</span>
+          <span className="field__label">{t('modal.name')}</span>
           <input
             className={cx('input', error && 'input--invalid')}
             type="text"
@@ -148,7 +137,7 @@ function PlaylistFormModal({ mode, playlistId, addTrackId, onClose }: PlaylistFo
               if (error) setError(null);
             }}
             maxLength={MAX_PLAYLIST_NAME + 20}
-            placeholder="My playlist"
+            placeholder={t('modal.playlistNamePlaceholder')}
             autoComplete="off"
             spellCheck={false}
             data-autofocus
@@ -158,7 +147,7 @@ function PlaylistFormModal({ mode, playlistId, addTrackId, onClose }: PlaylistFo
         </label>
         <label className="field">
           <span className="field__label">
-            Description <span className="field__optional">optional</span>
+            {t('modal.description')} <span className="field__optional">{t('modal.optional')}</span>
           </span>
           <textarea
             className="input textarea"
@@ -169,7 +158,7 @@ function PlaylistFormModal({ mode, playlistId, addTrackId, onClose }: PlaylistFo
             }}
             rows={3}
             maxLength={MAX_PLAYLIST_DESCRIPTION + 40}
-            placeholder="What’s this playlist about?"
+            placeholder={t('modal.playlistDescPlaceholder')}
           />
           <span className="field__hint">
             {description.trim().length}/{MAX_PLAYLIST_DESCRIPTION}
@@ -190,6 +179,7 @@ function PlaylistFormModal({ mode, playlistId, addTrackId, onClose }: PlaylistFo
 // ---------------------------------------------------------------------------
 
 function DeletePlaylistModal({ playlistId, onClose }: { playlistId: string; onClose: () => void }) {
+  const { t, language } = useI18n();
   const { playlists, tracksById, deletePlaylist } = useLibrary();
   const { route, navigate } = useNavigation();
   const { toast } = useToast();
@@ -206,22 +196,22 @@ function DeletePlaylistModal({ playlistId, onClose }: { playlistId: string; onCl
     if (!ok) return;
     onClose();
     if (route.name === 'playlist' && route.id === playlist.id) navigate({ name: 'home' });
-    toast(`Deleted “${playlist.name}”.`, 'info');
+    toast(t('modal.deleted', { name: playlist.name }), 'info');
   };
 
   return (
     <Modal
-      title="Delete playlist?"
+      title={t('modal.deletePlaylistTitle')}
       onClose={onClose}
       size="sm"
       footer={
         <>
           <button type="button" className="btn btn--ghost" onClick={onClose} disabled={busy} data-autofocus>
-            Cancel
+            {t('common.cancel')}
           </button>
           <button type="button" className="btn btn--danger" onClick={handleDelete} disabled={busy}>
             <TrashIcon size={16} />
-            {busy ? 'Deleting…' : 'Delete playlist'}
+            {busy ? t('modal.deleting') : t('modal.deletePlaylistButton')}
           </button>
         </>
       }
@@ -230,11 +220,9 @@ function DeletePlaylistModal({ playlistId, onClose }: { playlistId: string; onCl
         <span className="confirm-box__icon confirm-box__icon--danger" aria-hidden="true">
           <TrashIcon size={22} />
         </span>
-        <p>
-          <strong>“{playlist.name}”</strong> and its {songCountLabel(count)} will be removed from your library.
-        </p>
+        <p>{t('modal.deletePlaylistBody', { name: localizePlaylist(playlist, t).name, songs: songCountLabel(t, language, count) })}</p>
       </div>
-      <p className="modal-note">Your audio files stay right where they are on disk. This can’t be undone.</p>
+      <p className="modal-note">{t('modal.deletePlaylistNote')}</p>
     </Modal>
   );
 }
@@ -244,6 +232,7 @@ function DeletePlaylistModal({ playlistId, onClose }: { playlistId: string; onCl
 // ---------------------------------------------------------------------------
 
 function AddToPlaylistModal({ trackId, onClose }: { trackId: string; onClose: () => void }) {
+  const { t, language } = useI18n();
   const { tracksById, playlists, addTracksToPlaylist, coverIdsForPlaylist } = useLibrary();
   const { openModal } = useUI();
   const { toast } = useToast();
@@ -259,27 +248,28 @@ function AddToPlaylistModal({ trackId, onClose }: { trackId: string; onClose: ()
   const handleChoose = async (playlistId: string) => {
     const playlist = playlists.find((item) => item.id === playlistId);
     if (!playlist || busyId) return;
+    const shown = localizePlaylist(playlist, t);
     setBusyId(playlistId);
     const added = await addTracksToPlaylist(playlistId, [track.id]);
     setBusyId(null);
     onClose();
     toast(
       added > 0
-        ? `Added “${track.title}” to “${playlist.name}”.`
-        : `“${track.title}” is already in “${playlist.name}”.`,
+        ? t('modal.addedToPlaylist', { title: track.title, playlist: shown.name })
+        : t('modal.alreadyInPlaylist', { title: track.title, playlist: shown.name }),
       added > 0 ? 'success' : 'info'
     );
   };
 
   return (
     <Modal
-      title="Add to playlist"
-      description="Choose where this song should go."
+      title={t('modal.addToPlaylistTitle')}
+      description={t('modal.addToPlaylistDesc')}
       onClose={onClose}
       size="sm"
       footer={
         <button type="button" className="btn btn--ghost" onClick={onClose}>
-          Done
+          {t('common.done')}
         </button>
       }
     >
@@ -302,8 +292,8 @@ function AddToPlaylistModal({ trackId, onClose }: { trackId: string; onClose: ()
           <PlusIcon size={20} />
         </span>
         <span className="picker-new__text">
-          <span className="picker-new__title">New playlist</span>
-          <span className="picker-new__sub">Create a playlist and add this song</span>
+          <span className="picker-new__title">{t('modal.newPlaylist')}</span>
+          <span className="picker-new__sub">{t('modal.newPlaylistSub')}</span>
         </span>
       </button>
       {playlists.length > 5 ? (
@@ -314,18 +304,18 @@ function AddToPlaylistModal({ trackId, onClose }: { trackId: string; onClose: ()
             type="search"
             value={filter}
             onChange={(event) => setFilter(event.target.value)}
-            placeholder="Find a playlist"
-            aria-label="Find a playlist"
+            placeholder={t('modal.findPlaylist')}
+            aria-label={t('modal.findPlaylist')}
             spellCheck={false}
           />
         </div>
       ) : null}
       {playlists.length === 0 ? (
-        <p className="picker-empty">You don’t have any playlists yet. Create one above to start organizing your music.</p>
+        <p className="picker-empty">{t('modal.noPlaylistsYet')}</p>
       ) : visible.length === 0 ? (
-        <p className="picker-empty">No playlists match “{filter.trim()}”.</p>
+        <p className="picker-empty">{t('modal.noPlaylistsMatch', { query: filter.trim() })}</p>
       ) : (
-        <ul className="picker-list" aria-label="Your playlists">
+        <ul className="picker-list" aria-label={t('modal.yourPlaylists')}>
           {visible.map((playlist) => {
             const includes = playlist.trackIds.includes(track.id);
             const count = countTracks(playlist.trackIds, tracksById);
@@ -344,8 +334,8 @@ function AddToPlaylistModal({ trackId, onClose }: { trackId: string; onClose: ()
                     className="picker-row__art"
                   />
                   <span className="picker-row__text">
-                    <span className="picker-row__title">{playlist.name}</span>
-                    <span className="picker-row__sub">{songCountLabel(count)}</span>
+                    <span className="picker-row__title">{localizePlaylist(playlist, t).name}</span>
+                    <span className="picker-row__sub">{songCountLabel(t, language, count)}</span>
                   </span>
                   <span className={cx('picker-row__mark', includes && 'picker-row__mark--on')} aria-hidden="true">
                     {includes ? <CheckIcon size={18} /> : <PlusIcon size={18} />}
@@ -365,6 +355,7 @@ function AddToPlaylistModal({ trackId, onClose }: { trackId: string; onClose: ()
 // ---------------------------------------------------------------------------
 
 function AddTracksModal({ playlistId, onClose }: { playlistId: string; onClose: () => void }) {
+  const { t, language } = useI18n();
   const { playlists, tracks, tracksById, addTracksToPlaylist, removeTrackFromPlaylist } = useLibrary();
   const [query, setQuery] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -396,27 +387,27 @@ function AddTracksModal({ playlistId, onClose }: { playlistId: string; onClose: 
     setBusyId(trackId);
     if (inPlaylist.has(trackId)) {
       const ok = await removeTrackFromPlaylist(playlist.id, trackId);
-      if (ok) setStatus(`Removed “${title}”.`);
+      if (ok) setStatus(t('modal.removedTrack', { title }));
     } else {
       const added = await addTracksToPlaylist(playlist.id, [trackId]);
-      if (added > 0) setStatus(`Added “${title}”.`);
+      if (added > 0) setStatus(t('modal.addedTrack', { title }));
     }
     setBusyId(null);
   };
 
   return (
     <Modal
-      title="Add to playlist"
-      description={`${playlist.name} · ${songCountLabel(count)}${count > 0 && duration > 0 ? ` · ${formatLongDuration(duration)}` : ''}`}
+      title={t('modal.addTracksTitle')}
+      description={`${localizePlaylist(playlist, t).name} · ${songCountLabel(t, language, count)}${count > 0 && duration > 0 ? ` · ${formatLocalLongDuration(t, language, duration)}` : ''}`}
       onClose={onClose}
       size="lg"
       footer={
         <>
           <span className="modal__footer-note" aria-live="polite">
-            {status || 'Tap a song to add or remove it.'}
+            {status || t('modal.addTracksStatus')}
           </span>
           <button type="button" className="btn btn--primary" onClick={onClose}>
-            Done
+            {t('common.done')}
           </button>
         </>
       }
@@ -428,19 +419,19 @@ function AddTracksModal({ playlistId, onClose }: { playlistId: string; onClose: 
           type="search"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder="Find songs by title, artist or album"
-          aria-label="Find songs in your library"
+          placeholder={t('modal.addTracksSearch')}
+          aria-label={t('modal.addTracksSearchAria')}
           spellCheck={false}
           data-autofocus
         />
       </div>
       {tracks.length === 0 ? (
-        <p className="picker-empty">Your library is empty. Add a music folder first, then come back to build this playlist.</p>
+        <p className="picker-empty">{t('modal.addTracksEmptyLibrary')}</p>
       ) : shown.length === 0 ? (
-        <p className="picker-empty">No songs in your library match “{query.trim()}”.</p>
+        <p className="picker-empty">{t('modal.addTracksNoMatch', { query: query.trim() })}</p>
       ) : (
         <>
-          <ul className="picker-list picker-list--tracks" aria-label="Songs in your library">
+          <ul className="picker-list picker-list--tracks" aria-label={t('modal.librarySongsAria')}>
             {shown.map((track) => {
               const selected = inPlaylist.has(track.id);
               return (
@@ -449,7 +440,7 @@ function AddTracksModal({ playlistId, onClose }: { playlistId: string; onClose: 
                     type="button"
                     className={cx('picker-row picker-row--track', selected && 'picker-row--selected')}
                     aria-pressed={selected}
-                    aria-label={`${selected ? 'Remove' : 'Add'} ${track.title} by ${track.artist}`}
+                    aria-label={selected ? t('modal.removeTrackAria', { title: track.title, artist: track.artist }) : t('modal.addTrackAria', { title: track.title, artist: track.artist })}
                     onClick={() => void toggle(track.id, track.title)}
                     disabled={busyId === track.id}
                   >
@@ -471,8 +462,10 @@ function AddTracksModal({ playlistId, onClose }: { playlistId: string; onClose: 
           </ul>
           {visible.length > shown.length ? (
             <p className="picker-more">
-              Showing the first {shown.length} of {pluralize(visible.length, 'match', 'matches')}. Refine your search to see
-              more.
+              {t('modal.showingFirst', {
+                shown: formatNumber(language, shown.length),
+                total: formatNumber(language, visible.length)
+              })}
             </p>
           ) : null}
         </>
@@ -486,6 +479,7 @@ function AddTracksModal({ playlistId, onClose }: { playlistId: string; onClose: 
 // ---------------------------------------------------------------------------
 
 function RemoveFolderModal({ folderPath, onClose }: { folderPath: string; onClose: () => void }) {
+  const { t, language } = useI18n();
   const { removeFolder, library } = useLibrary();
   const [busy, setBusy] = useState(false);
   const folder = library.folders.find((item) => item.path === folderPath);
@@ -502,17 +496,17 @@ function RemoveFolderModal({ folderPath, onClose }: { folderPath: string; onClos
 
   return (
     <Modal
-      title="Remove this folder?"
+      title={t('modal.removeFolderTitle')}
       onClose={onClose}
       size="sm"
       footer={
         <>
           <button type="button" className="btn btn--ghost" onClick={onClose} disabled={busy} data-autofocus>
-            Cancel
+            {t('common.cancel')}
           </button>
           <button type="button" className="btn btn--danger" onClick={handleRemove} disabled={busy}>
             <FolderIcon size={16} />
-            {busy ? 'Removing…' : 'Remove folder'}
+            {busy ? t('modal.removing') : t('modal.removeFolderButton')}
           </button>
         </>
       }
@@ -522,12 +516,9 @@ function RemoveFolderModal({ folderPath, onClose }: { folderPath: string; onClos
         <span className="selectable">{folder?.path ?? folderPath}</span>
       </div>
       <p className="modal-paragraph">
-        Muify will stop scanning this folder and remove its {songCountLabel(trackCount)} from your library.
+        {t('modal.removeFolderBody', { songs: songCountLabel(t, language, trackCount) })}
       </p>
-      <p className="modal-note">
-        Your audio files stay untouched on disk. Playlists keep their entries, so these songs reappear if you add the folder
-        again later.
-      </p>
+      <p className="modal-note">{t('modal.removeFolderNote')}</p>
     </Modal>
   );
 }

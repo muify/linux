@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { albumIdFor, artistIdFor, formatLongDuration, resolveTracks, songCountLabel } from '../../../shared/library';
+import { artistIdFor, resolveTracks } from '../../../shared/library';
 import { DetailActions } from '../components/DetailActions';
 import { CoverArt } from '../components/CoverArt';
 import { AlbumCard } from '../components/LibraryCards';
@@ -13,10 +13,13 @@ import { useLibrary } from '../state/library';
 import { useNavigation } from '../state/navigation';
 import { usePlayer } from '../state/player';
 import { useToast } from '../state/toast';
+import { useI18n } from '../i18n';
+import { formatLocalLongDuration, formatNumber, songCountLabel } from '../i18n/format';
 
 const STALE_MS = 7 * 24 * 60 * 60 * 1000;
 
 export function AlbumScreen({ albumId }: { albumId: string }) {
+  const { t, language } = useI18n();
   const {
     albums,
     tracksById,
@@ -61,10 +64,7 @@ export function AlbumScreen({ albumId }: { albumId: string }) {
 
   if (!album) {
     return (
-      <NotFound
-        title="Album not found"
-        message="This album isn’t in your library anymore. Its files may have been moved or removed from a music folder."
-      />
+      <NotFound title={t('album.notFoundTitle')} message={t('album.notFoundMessage')} />
     );
   }
 
@@ -97,8 +97,12 @@ export function AlbumScreen({ albumId }: { albumId: string }) {
     if (result) {
       toast(
         result.added > 0 || result.updated > 0
-          ? `Album updated${result.added > 0 ? ` · ${result.added} tracks added` : ''}${result.updated > 0 ? ` · ${result.updated} updated` : ''}.`
-          : 'Album metadata refreshed.',
+          ? `${t('album.updated')}${
+              result.added > 0
+                ? t('album.updatedAdded', { count: formatNumber(language, result.added) })
+                : ''
+            }${result.updated > 0 ? t('album.updatedUpdated', { count: formatNumber(language, result.updated) }) : ''}.`
+          : t('album.metadataRefreshed'),
         'success'
       );
     }
@@ -115,19 +119,19 @@ export function AlbumScreen({ albumId }: { albumId: string }) {
           coverUrl={profile?.coverUrl ?? null}
           seed={album.id}
           className="detail-hero__art"
-          alt={`${album.title} cover`}
+          alt={t('common.coverAlt', { name: album.title })}
         />
         <div className="detail-hero__info">
-          <p className="detail-hero__type">{profile?.albumType ? profile.albumType : 'Album'}</p>
+          <p className="detail-hero__type">{profile?.albumType ? profile.albumType : t('album.type')}</p>
           <h1 className="detail-hero__title">{album.title}</h1>
           <p className="detail-hero__meta">
             <button
               type="button"
               className="text-link detail-hero__artist"
               onClick={() => navigate({ name: 'artist', id: artistIdFor(albumArtist) })}
-              title={`Go to artist: ${albumArtist}`}
+              title={t('album.goToArtist', { artist: albumArtist })}
             >
-              {albumArtist || 'Unknown Artist'}
+              {albumArtist || t('common.unknownArtist')}
             </button>
             {album.year || profile?.year ? (
               <>
@@ -142,17 +146,17 @@ export function AlbumScreen({ albumId }: { albumId: string }) {
               </>
             ) : null}
             <span className="dot" aria-hidden="true">•</span>
-            <span>{songCountLabel(tracks.length)}</span>
+            <span>{songCountLabel(t, language, tracks.length)}</span>
             {durationMs > 0 ? (
               <>
                 <span className="dot" aria-hidden="true">•</span>
-                <span>{formatLongDuration(durationMs)}</span>
+                <span>{formatLocalLongDuration(t, language, durationMs)}</span>
               </>
             ) : null}
             {missingIds.length > 0 ? (
               <>
                 <span className="dot" aria-hidden="true">•</span>
-                <span className="album-missing-note">{missingIds.length} not downloaded</span>
+                <span className="album-missing-note">{t('playlist.notDownloaded', { count: missingIds.length })}</span>
               </>
             ) : null}
           </p>
@@ -170,10 +174,10 @@ export function AlbumScreen({ albumId }: { albumId: string }) {
           {profile?.description ? <p className="detail-hero__desc album-description">{profile.description}</p> : null}
           {completing ? (
             <p className="album-status" role="status">
-              <span className="spinner" aria-hidden="true" /> Loading the complete tracklist…
+              <span className="spinner" aria-hidden="true" /> {t('album.loadingTracklist')}
             </p>
           ) : stale ? (
-            <p className="album-status album-status--stale">Tracklist details may be out of date — refresh metadata to update.</p>
+            <p className="album-status album-status--stale">{t('album.stale')}</p>
           ) : null}
         </div>
       </header>
@@ -185,7 +189,7 @@ export function AlbumScreen({ albumId }: { albumId: string }) {
         onPlay={handlePlay}
         onShuffle={handleShuffle}
         onMore={(button) => albumMenu.openFromButton(button, album)}
-        moreLabel={`More options for ${album.title}`}
+        moreLabel={t('common.moreOptionsFor', { name: album.title })}
       >
         {missingIds.length > 0 ? (
           <button
@@ -194,12 +198,12 @@ export function AlbumScreen({ albumId }: { albumId: string }) {
             onClick={() => void downloadMissingTracks(missingIds)}
           >
             <DownloadIcon size={18} />
-            Download missing ({missingIds.length})
+            {t('playlist.downloadMissing', { count: missingIds.length })}
           </button>
         ) : null}
         <button type="button" className="btn btn--ghost detail-actions__add" onClick={() => void handleRefresh()} disabled={refreshing || completing}>
           <RefreshIcon size={18} className={refreshing || completing ? 'spin' : undefined} />
-          {refreshing ? 'Refreshing…' : 'Refresh metadata'}
+          {refreshing ? t('common.loading') : t('album.refreshMetadata')}
         </button>
       </DetailActions>
 
@@ -210,12 +214,12 @@ export function AlbumScreen({ albumId }: { albumId: string }) {
           recent={recentInput}
           showCover={false}
           numberMode="track"
-          label={`Songs on ${album.title}`}
+          label={t('album.songsLabel', { title: album.title })}
         />
 
         {moreByArtist.length > 0 ? (
-          <section className="home-section" aria-label={`More by ${albumArtist}`}>
-            <SectionHeader title={`More by ${albumArtist}`} />
+          <section className="home-section" aria-label={t('album.moreBy', { artist: albumArtist })}>
+            <SectionHeader title={t('album.moreBy', { artist: albumArtist })} />
             <div className="card-grid">
               {moreByArtist.map((other) => (
                 <AlbumCard key={other.id} album={other} />
@@ -225,7 +229,7 @@ export function AlbumScreen({ albumId }: { albumId: string }) {
         ) : null}
 
         {profile?.sources && profile.sources.length > 0 ? (
-          <p className="detail-source-note">Metadata from {profile.sources.join(', ')}.</p>
+          <p className="detail-source-note">{t('album.metadataFrom', { sources: profile.sources.join(', ') })}</p>
         ) : null}
       </div>
     </div>
