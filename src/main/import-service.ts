@@ -120,6 +120,47 @@ async function readZipFile(filePath: string, label: string): Promise<ImportFileI
   }
 }
 
+export interface ImportSourceInputs {
+  label: string;
+  inputs: ImportFileInput[];
+}
+
+/** Read a single backup path (.zip, .json or a folder of JSON files) into parser inputs. */
+export async function readImportSource(raw: string): Promise<ImportSourceInputs> {
+  if (typeof raw !== 'string' || raw.length === 0 || raw.length > 4096) {
+    throw new ImportServiceError('Invalid backup path.');
+  }
+  const resolved = path.resolve(raw);
+  const label = baseLabel(resolved);
+  let stat;
+  try {
+    stat = await fs.stat(resolved);
+  } catch {
+    throw new ImportServiceError(`“${label}” does not exist or could not be read.`);
+  }
+  let inputs: ImportFileInput[];
+  if (stat.isDirectory()) {
+    inputs = await readJsonDirectory(resolved);
+  } else if (stat.isFile()) {
+    const ext = path.extname(resolved).toLowerCase();
+    if (ext === '.zip') {
+      inputs = await readZipFile(resolved, label);
+    } else if (ext === JSON_EXT) {
+      if (stat.size > MAX_JSON_BYTES) throw new ImportServiceError(`“${label}” is too large to import.`);
+      try {
+        inputs = [{ name: label, text: await fs.readFile(resolved, 'utf8') }];
+      } catch {
+        throw new ImportServiceError(`Could not read “${label}”.`);
+      }
+    } else {
+      throw new ImportServiceError(`“${label}” isn't a Spotify backup (.zip, .json or a folder of JSON files).`);
+    }
+  } else {
+    throw new ImportServiceError(`“${label}” isn't a Spotify backup (.zip, .json or a folder of JSON files).`);
+  }
+  return { label, inputs };
+}
+
 export class ImportService {
   private now: () => number;
 
@@ -137,37 +178,7 @@ export class ImportService {
     }
     const entries: Array<{ backup: ParsedBackup; sourceLabel: string }> = [];
     for (const raw of rawPaths) {
-      if (typeof raw !== 'string' || raw.length === 0 || raw.length > 4096) {
-        throw new ImportServiceError('Invalid backup path.');
-      }
-      const resolved = path.resolve(raw);
-      const label = baseLabel(resolved);
-      let stat;
-      try {
-        stat = await fs.stat(resolved);
-      } catch {
-        throw new ImportServiceError(`“${label}” does not exist or could not be read.`);
-      }
-      let inputs: ImportFileInput[];
-      if (stat.isDirectory()) {
-        inputs = await readJsonDirectory(resolved);
-      } else if (stat.isFile()) {
-        const ext = path.extname(resolved).toLowerCase();
-        if (ext === '.zip') {
-          inputs = await readZipFile(resolved, label);
-        } else if (ext === JSON_EXT) {
-          if (stat.size > MAX_JSON_BYTES) throw new ImportServiceError(`“${label}” is too large to import.`);
-          try {
-            inputs = [{ name: label, text: await fs.readFile(resolved, 'utf8') }];
-          } catch {
-            throw new ImportServiceError(`Could not read “${label}”.`);
-          }
-        } else {
-          throw new ImportServiceError(`“${label}” isn't a Spotify backup (.zip, .json or a folder of JSON files).`);
-        }
-      } else {
-        throw new ImportServiceError(`“${label}” isn't a Spotify backup (.zip, .json or a folder of JSON files).`);
-      }
+      const { label, inputs } = await readImportSource(raw);
       const parsed = parseSpotifyBackupFiles(inputs);
       if (parsed.length === 0) {
         throw new ImportServiceError(`No Spotify backup data was found in “${label}”.`);
@@ -213,7 +224,8 @@ export class ImportService {
       backups: reports,
       tracksAdded: reports.reduce((sum, report) => sum + report.tracksAdded, 0),
       tracksUpdated: reports.reduce((sum, report) => sum + report.tracksUpdated, 0),
-      playlistsCreated: reports.reduce((sum, report) => sum + report.playlistsCreated, 0)
+      playlistsCreated: reports.reduce((sum, report) => sum + report.playlistsCreated, 0),
+      playlistsSkipped: reports.reduce((sum, report) => sum + report.playlistsSkipped, 0)
     };
   }
 }

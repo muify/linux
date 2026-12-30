@@ -158,7 +158,13 @@ Built with Electron, React, TypeScript and Vite. Version **1.3.6**.
   (`Streaming_History_Audio_*.json`), Muify's `muify-import-v1` bundles and Spotify Web API
   `playlists.json` backups. `.zip` files, JSON files and folders are accepted; each backup gets
   its own name, native history playlists, imported playlists and Liked Songs merge without
-  touching existing local music, and no network request is made.
+  touching existing local music, and no network request is made. Empty-name Spotify Account
+  Data playlist records (for example repeated generated/recommended collections) are skipped
+  and counted in the import report; tracks that only appear in them are still imported as
+  metadata-only library tracks. Previously imported unnamed playlists can be previewed,
+  backed up, and cleaned up reversibly with `npm run recovery:spotify -- --profile
+  <profile-dir> --export <spotify-export-path>` (dry-run by default; see `--help` for
+  `--apply` and `--restore`).
 - **In-app updates** — public GitHub Releases of [`muify/linux`](https://github.com/muify/linux)
   with SemVer comparison, AppImage-over-deb asset selection, release notes, download
   progress, SHA-256 verification and self-replacing AppImage installs. A compact update
@@ -312,10 +318,11 @@ npm run dist:dir     # unpacked Linux build only
 - `tests/telegram.test.ts`, `tests/telegram-client.test.ts`, `tests/telegram-service.test.ts` —
   token/server policy, update parsing/planning, Bot API errors, file downloads and limits,
   Telegram Files imports and pending-large retries.
-- `tests/spotify-import.test.ts`, `tests/import-service.test.ts`, `tests/zip.test.ts`,
-  `tests/library-external.test.ts`, `tests/playlist-service.test.ts` — both Spotify backup
-  schemas, backup naming, metadata-only imports, ZIP reading limits, external track
-  preservation across rescans and serialized playlist writes.
+- `tests/spotify-import.test.ts`, `tests/import-service.test.ts`, `tests/spotify-recovery.test.ts`,
+  `tests/zip.test.ts`, `tests/library-external.test.ts`, `tests/playlist-service.test.ts` —
+  both Spotify backup schemas, backup naming, skipped unnamed playlist reporting, metadata-only
+  imports, ZIP reading limits, external track preservation across rescans, serialized
+  playlist writes, and provenance-verified, reversible Spotify playlist cleanup/restore.
 - `tests/validation.test.ts` — IPC payload validation, path containment, playback-state
   sanitisation and the `openExternal` allowlist.
 - `tests/update-core.test.ts` — SemVer parsing/precedence, release evaluation (drafts,

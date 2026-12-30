@@ -1083,6 +1083,9 @@ export function SpotifyImportCard() {
                       ? t('sources.spotify.metaUpdated', { count: formatNumber(language, backup.tracksUpdated) })
                       : ''}{' '}
                     • {t('sources.spotify.metaPlaylists', { count: formatNumber(language, backup.playlistsCreated) })}
+                    {backup.playlistsSkipped
+                      ? t('sources.spotify.metaSkipped', { count: formatNumber(language, backup.playlistsSkipped) })
+                      : ''}
                     {backup.likedAdded
                       ? t('sources.spotify.metaLiked', { count: formatNumber(language, backup.likedAdded) })
                       : ''}
@@ -1103,6 +1106,10 @@ export function SpotifyImportCard() {
             </div>
           </div>
         )}
+
+        {imports.backups.some((backup) => backup.playlistsSkipped > 0) ? (
+          <p className="settings-callout settings-callout--inline">{t('sources.spotify.skippedNote')}</p>
+        ) : null}
 
         <p className="settings-footnote settings-footnote--row">
           <span>

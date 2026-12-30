@@ -1444,6 +1444,9 @@ export const fa: Record<TranslationKey, string> = {
   'sources.spotify.metaUpdated': '، {count} به‌روزرسانی‌شده',
   'sources.spotify.metaPlaylists': ' • +{count} پلی‌لیست',
   'sources.spotify.metaLiked': ' • +{count} پسندیده',
+  'sources.spotify.metaSkipped': ' • {count} پلی‌لیست بی‌نام رد شد',
+  'sources.spotify.skippedNote':
+    'رکوردهای پلی‌لیست بی‌نام از خروجی Spotify Account Data رد می‌شوند. آهنگ‌هایی که فقط در آن رکوردها بوده‌اند همچنان بدون پلی‌لیست در کتابخانهٔ شما وارد می‌شوند.',
   'sources.spotify.emptyTitle': 'هنوز پشتیبانی از اسپاتیفای وارد نشده',
   'sources.spotify.emptyDescription':
     'قطعه‌های واردشده تا زمانی که با ورود فایل‌های محلی، دانلود از آرشیو ابری یا استفاده از تلگرام صدا اضافه کنید فقط-فراداده می‌مانند. پلی‌لیست‌ها و آهنگ‌های پسندیدهٔ پشتیبان بدون حذف چیزهای فعلی شما در کتابخانه ادغام می‌شوند.',
@@ -1537,7 +1540,8 @@ export const fa: Record<TranslationKey, string> = {
   'state.spotifyNothingNew': 'آهنگ تازه‌ای افزوده نشد.',
   'state.spotifyPartUpdated': '، {count} به‌روزرسانی‌شده',
   'state.spotifyPartPlaylists': '، +{count} پلی‌لیست',
-  'state.spotifyPartBackup': '{name}: +{added} آهنگ{updated}{playlists}',
+  'state.spotifyPartSkipped': '، {count} پلی‌لیست بی‌نام رد شد',
+  'state.spotifyPartBackup': '{name}: +{added} آهنگ{updated}{playlists}{skipped}',
 
   // -------------------------------------------------------------------------
   // Activity / updates / player / toast
