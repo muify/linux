@@ -356,3 +356,33 @@ describe('EnrichmentService', () => {
     expect(h.states.length).toBe(afterFirst);
   });
 });
+
+it('ignores placeholder cloud album seeds that would only add unknown metadata', async () => {
+  const h = await createHarness();
+  await h.service.applyCloudProfiles({
+    albums: [
+      {
+        albumId: 'album:placeholder|stub',
+        title: 'Stub',
+        artistName: 'Placeholder',
+        albumType: 'unknown',
+        releaseDate: null,
+        year: null,
+        genres: [],
+        tags: [],
+        label: null,
+        description: null,
+        coverUrl: null,
+        coverId: null,
+        trackCount: 0,
+        externalIds: {},
+        tracklist: [],
+        tracklistUpdatedAt: 0,
+        sources: [],
+        enrichedAt: 100
+      }
+    ],
+    artists: []
+  });
+  expect(h.enrichmentStore.get().albums['album:placeholder|stub']).toBeUndefined();
+});

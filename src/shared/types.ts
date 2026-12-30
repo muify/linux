@@ -81,6 +81,14 @@ export interface Track {
   enrichedAt?: number;
   enrichmentSources?: string[];
   enrichmentConfidence?: number;
+  /** Canonical album identity key the current cover was chosen for (heals wrong covers). */
+  coverAlbumKey?: string | null;
+  /** Source that supplied the current cover (e.g. `cloud`, `itunes`, `wikipedia`). */
+  coverSource?: string | null;
+  /** Kind of the current cover: `cover`, `photo`, `logo`, ... (logos can be upgraded). */
+  coverKind?: string | null;
+  /** User pinned this cover; automated refreshes must not replace it. */
+  coverPinned?: boolean;
   downloadUrl?: string | null;
   license?: string | null;
   previewUrl?: string | null;

@@ -1,5 +1,5 @@
 import { coverIdForUrl, sha1Hex } from './covers';
-import { albumIdFor, normalizeText } from './library';
+import { albumIdFor, albumIdentityKey, canonicalAlbumTitle, canonicalizeStoredAlbumKey, normalizeText } from './library';
 import type { CatalogAlbum, CatalogTrack, CatalogTrackHit, TrackEnrichment } from './catalog';
 import type { LibraryData, Track } from './types';
 
@@ -44,12 +44,16 @@ export interface AlbumProfile {
   description?: string | null;
   coverUrl?: string | null;
   coverId?: string | null;
+  coverSource?: string | null;
+  coverKind?: string | null;
   trackCount?: number | null;
   externalIds: Record<string, string>;
   tracklist: AlbumTrackEntry[];
   tracklistUpdatedAt: number;
   sources: string[];
   enrichedAt: number;
+  /** Field names pinned by the user; automated merges must not overwrite them. */
+  pinnedFields?: string[];
 }
 
 export interface ArtistProfile {
@@ -62,6 +66,8 @@ export interface ArtistProfile {
   shortBio?: string | null;
   imageUrl?: string | null;
   coverId?: string | null;
+  imageSource?: string | null;
+  imageKind?: string | null;
   genres: string[];
   tags: string[];
   country?: string | null;
@@ -74,6 +80,8 @@ export interface ArtistProfile {
   sourceUrls: Record<string, string>;
   sources: string[];
   enrichedAt: number;
+  /** Field names pinned by the user; automated merges must not overwrite them. */
+  pinnedFields?: string[];
 }
 
 export interface EnrichmentState {
@@ -148,6 +156,110 @@ function safeUrl(value: unknown): string | null {
   }
 }
 
+const ALBUM_PIN_FIELDS = new Set([
+  'title',
+  'artistName',
+  'albumType',
+  'releaseDate',
+  'year',
+  'genres',
+  'tags',
+  'label',
+  'coverUrl',
+  'description',
+  'trackCount'
+]);
+const ARTIST_PIN_FIELDS = new Set([
+  'name',
+  'sortName',
+  'disambiguation',
+  'bio',
+  'shortBio',
+  'imageUrl',
+  'genres',
+  'tags',
+  'country',
+  'area',
+  'formedYear',
+  'disbandedYear',
+  'members',
+  'aliases'
+]);
+
+export function allowedAlbumPinFields(): string[] {
+  return [...ALBUM_PIN_FIELDS];
+}
+
+export function allowedArtistPinFields(): string[] {
+  return [...ARTIST_PIN_FIELDS];
+}
+
+export function pinnedFieldList(value: unknown, kind: 'album' | 'artist'): string[] {
+  const allowed = kind === 'album' ? ALBUM_PIN_FIELDS : ARTIST_PIN_FIELDS;
+  if (!Array.isArray(value)) return [];
+  const out: string[] = [];
+  for (const entry of value) {
+    if (typeof entry !== 'string') continue;
+    const clean = entry.trim();
+    if (allowed.has(clean) && !out.includes(clean)) out.push(clean);
+    if (out.length >= 16) break;
+  }
+  return out;
+}
+
+export function isFieldPinned(profile: { pinnedFields?: string[] } | null | undefined, field: string): boolean {
+  return Boolean(profile?.pinnedFields?.includes(field));
+}
+
+function meaningfulText(value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+  const clean = value.trim().toLowerCase();
+  return clean.length > 0 && clean !== 'unknown' && clean !== 'unknown album' && clean !== 'unknown artist';
+}
+
+function meaningfulAlbumType(value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+  const clean = value.trim().toLowerCase();
+  return clean.length > 0 && clean !== 'unknown' && clean !== 'other';
+}
+
+function meaningfulNumber(value: unknown): boolean {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0;
+}
+
+/** True when a cloud album seed carries real metadata rather than a placeholder stub. */
+export function hasMeaningfulAlbumData(profile: AlbumProfile): boolean {
+  return (
+    meaningfulAlbumType(profile.albumType) ||
+    meaningfulText(profile.releaseDate) ||
+    meaningfulNumber(profile.year) ||
+    meaningfulText(profile.label) ||
+    Boolean(profile.coverUrl) ||
+    meaningfulNumber(profile.trackCount) ||
+    profile.genres.length > 0 ||
+    profile.sources.length > 0 ||
+    Object.keys(profile.externalIds ?? {}).length > 0
+  );
+}
+
+/** True when a cloud artist seed carries real metadata rather than a bare name. */
+export function hasMeaningfulArtistData(profile: ArtistProfile): boolean {
+  return (
+    meaningfulText(profile.name) &&
+    (meaningfulText(profile.bio) ||
+      meaningfulText(profile.shortBio) ||
+      Boolean(profile.imageUrl) ||
+      profile.genres.length > 0 ||
+      profile.tags.length > 0 ||
+      meaningfulText(profile.country) ||
+      meaningfulText(profile.area) ||
+      meaningfulNumber(profile.formedYear) ||
+      profile.members.length > 0 ||
+      profile.aliases.length > 0 ||
+      profile.sources.length > 0)
+  );
+}
+
 export function catalogTrackLocalId(albumId: string, entry: Pick<CatalogTrack, 'title' | 'trackNumber' | 'discNumber'>): string {
   const key = `catalog:${albumId}:${Math.max(1, entry.discNumber || 1)}:${entry.trackNumber || 0}:${normalizeText(entry.title)}`;
   return `t_${sha1Hex(key).slice(0, 16)}`;
@@ -209,16 +321,39 @@ export function applyTrackEnrichment(track: Track, enrichment: TrackEnrichment, 
     next.tags = tags;
     changed = true;
   }
+  // Heal a cover selected for a different album (bad catalogue match): clear it so
+  // the next enrichment pass can attach the correct artwork.
+  const trackAlbumKey = albumIdentityKey(next.albumArtist, next.album);
+  const storedCoverAlbumKey = next.coverAlbumKey ? canonicalizeStoredAlbumKey(next.coverAlbumKey) : null;
+  if (!next.coverPinned && next.coverId && storedCoverAlbumKey && storedCoverAlbumKey !== trackAlbumKey) {
+    next.coverUrl = null;
+    next.coverId = null;
+    next.coverAlbumKey = null;
+    next.coverSource = null;
+    next.coverKind = null;
+    changed = true;
+  }
   const coverUrl = safeUrl(enrichment.coverUrl);
-  if (coverUrl) {
+  const enrichmentAlbumKey = enrichment.coverAlbumKey ? canonicalizeStoredAlbumKey(enrichment.coverAlbumKey) : null;
+  const coverMatchesTrack = !enrichmentAlbumKey || enrichmentAlbumKey === trackAlbumKey;
+  if (coverUrl && coverMatchesTrack && !next.coverPinned) {
     if (!next.coverUrl) {
       next.coverUrl = coverUrl;
       changed = true;
     }
-    if (!next.coverId) {
+    const shouldReplace =
+      !next.coverId ||
+      next.coverKind === 'logo' ||
+      next.coverKind === 'clearart' ||
+      (storedCoverAlbumKey !== null && storedCoverAlbumKey !== trackAlbumKey);
+    if (shouldReplace) {
       const coverId = enrichmentCoverId(coverUrl);
       if (coverId) {
+        next.coverUrl = coverUrl;
         next.coverId = coverId;
+        next.coverAlbumKey = enrichmentAlbumKey ?? trackAlbumKey;
+        next.coverSource = enrichment.coverSource?.trim() || enrichment.sources?.[0] || next.coverSource || null;
+        next.coverKind = enrichment.coverKind?.trim() || 'cover';
         changed = true;
       }
     }
@@ -344,6 +479,9 @@ export function applyAlbumTracklist(
       tags: album.tags,
       label: album.label ?? null,
       coverUrl,
+      coverAlbumKey: albumIdentityKey(album.artistName, album.title),
+      coverSource: album.providerId ?? album.sources[0] ?? null,
+      coverKind: 'cover',
       sources: uniqueSources([album.providerId, ...album.sources]),
       confidence: 1,
       enrichedAt: now
@@ -397,6 +535,9 @@ export function applyAlbumTracklist(
       updatedAt: now,
       source: 'catalog',
       coverUrl: coverId ? coverUrl : null,
+      coverAlbumKey: coverId ? albumIdentityKey(album.artistName, album.title) : null,
+      coverSource: coverId ? album.providerId ?? album.sources[0] ?? null : null,
+      coverKind: coverId ? 'cover' : null,
       isrc,
       mbid,
       explicit: entry.explicit,
@@ -515,6 +656,10 @@ function isWikimediaImageUrl(url: string | null): boolean {
   }
 }
 
+function pinnedSet(profile: { pinnedFields?: string[] } | undefined | null): Set<string> {
+  return new Set(profile?.pinnedFields ?? []);
+}
+
 export function mergeAlbumProfile(existing: AlbumProfile | undefined, incoming: AlbumProfile): AlbumProfile {
   if (!existing) {
     const cover = resolveCoverPair(incoming.coverUrl, incoming.coverId);
@@ -526,47 +671,60 @@ export function mergeAlbumProfile(existing: AlbumProfile | undefined, incoming: 
       externalIds: { ...(incoming.externalIds ?? {}) },
       tracklist: incoming.tracklist ?? [],
       coverUrl: cover.coverUrl,
-      coverId: cover.coverId
+      coverId: cover.coverId,
+      coverSource: incoming.coverSource ?? null,
+      coverKind: incoming.coverKind ?? null,
+      pinnedFields: pinnedFieldList(incoming.pinnedFields, 'album')
     };
   }
+  const pinned = pinnedSet(existing);
   const existingCover = resolveCoverPair(existing.coverUrl, existing.coverId);
   const incomingCover = resolveCoverPair(incoming.coverUrl, incoming.coverId);
-  // Keep the existing URL/id pair intact; only adopt the incoming pair when
-  // there is no usable existing cover.
-  const cover = existingCover.coverId ? existingCover : incomingCover;
+  const keepExistingCover = pinned.has('coverUrl') || Boolean(existingCover.coverId);
+  const cover = keepExistingCover ? existingCover : incomingCover;
   const tracklist = (incoming.tracklist ?? []).length > 0 ? incoming.tracklist : existing.tracklist;
   return {
     ...existing,
     mbid: existing.mbid ?? incoming.mbid ?? null,
-    title: existing.title ?? incoming.title ?? null,
-    artistName: existing.artistName ?? incoming.artistName ?? null,
-    albumType: incoming.albumType ?? existing.albumType ?? null,
-    releaseDate: incoming.releaseDate ?? existing.releaseDate ?? null,
-    year: incoming.year ?? existing.year ?? null,
-    genres: uniqueStrings([...(existing.genres ?? []), ...(incoming.genres ?? [])], 16),
-    tags: uniqueStrings([...(existing.tags ?? []), ...(incoming.tags ?? [])], 24),
-    label: existing.label ?? incoming.label ?? null,
-    description: longerText(existing.description, incoming.description),
+    title: pinned.has('title') ? existing.title ?? null : existing.title ?? incoming.title ?? null,
+    artistName: pinned.has('artistName') ? existing.artistName ?? null : existing.artistName ?? incoming.artistName ?? null,
+    albumType: pinned.has('albumType') ? existing.albumType ?? null : incoming.albumType ?? existing.albumType ?? null,
+    releaseDate: pinned.has('releaseDate') ? existing.releaseDate ?? null : incoming.releaseDate ?? existing.releaseDate ?? null,
+    year: pinned.has('year') ? existing.year ?? null : incoming.year ?? existing.year ?? null,
+    genres: pinned.has('genres') ? existing.genres : uniqueStrings([...(existing.genres ?? []), ...(incoming.genres ?? [])], 16),
+    tags: pinned.has('tags') ? existing.tags : uniqueStrings([...(existing.tags ?? []), ...(incoming.tags ?? [])], 24),
+    label: pinned.has('label') ? existing.label ?? null : existing.label ?? incoming.label ?? null,
+    description: pinned.has('description') ? existing.description ?? null : longerText(existing.description, incoming.description),
     coverUrl: cover.coverUrl,
     coverId: cover.coverId,
-    trackCount: incoming.trackCount ?? existing.trackCount ?? null,
+    coverSource: keepExistingCover ? existing.coverSource ?? null : incoming.coverSource ?? null,
+    coverKind: keepExistingCover ? existing.coverKind ?? null : incoming.coverKind ?? null,
+    trackCount: pinned.has('trackCount') ? existing.trackCount ?? null : incoming.trackCount ?? existing.trackCount ?? null,
     externalIds: { ...(incoming.externalIds ?? {}), ...(existing.externalIds ?? {}) },
     tracklist,
     tracklistUpdatedAt: incoming.tracklistUpdatedAt || existing.tracklistUpdatedAt,
     sources: uniqueSources([...(existing.sources ?? []), ...(incoming.sources ?? [])]),
-    enrichedAt: Math.max(existing.enrichedAt ?? 0, incoming.enrichedAt ?? 0)
+    enrichedAt: Math.max(existing.enrichedAt ?? 0, incoming.enrichedAt ?? 0),
+    pinnedFields: pinnedFieldList(existing.pinnedFields, 'album')
   };
+}
+
+function releaseYearCompatible(a: number | null | undefined, b: number | null | undefined): boolean {
+  if (!a || !b) return true;
+  return Math.abs(a - b) <= 1;
+}
+
+function releaseMatches(entry: DiscographyRelease, release: DiscographyRelease): boolean {
+  if (release.mbid && entry.mbid && release.mbid === entry.mbid) return true;
+  const leftTitle = normalizeText(canonicalAlbumTitle(entry.title));
+  const rightTitle = normalizeText(canonicalAlbumTitle(release.title));
+  return Boolean(leftTitle && leftTitle === rightTitle && releaseYearCompatible(entry.year, release.year));
 }
 
 function mergeDiscography(existing: DiscographyRelease[], incoming: DiscographyRelease[]): DiscographyRelease[] {
   const out = existing.map((release) => ({ ...release }));
   for (const release of incoming) {
-    const titleKey = normalizeText(release.title);
-    const existingIndex = out.findIndex(
-      (entry) =>
-        (release.mbid && entry.mbid && release.mbid === entry.mbid) ||
-        (normalizeText(entry.title) === titleKey && (entry.year ?? null) === (release.year ?? null))
-    );
+    const existingIndex = out.findIndex((entry) => releaseMatches(entry, release));
     if (existingIndex < 0) {
       out.push({ ...release, coverId: release.coverId ?? enrichmentCoverId(release.coverUrl) });
     } else {
@@ -613,113 +771,154 @@ export function mergeArtistProfile(existing: ArtistProfile | undefined, incoming
       ...incoming,
       imageUrl: image.coverUrl,
       coverId: image.coverId,
+      imageSource: incoming.imageSource ?? null,
+      imageKind: incoming.imageKind ?? null,
       genres: uniqueStrings(incoming.genres ?? [], 16),
       tags: uniqueStrings(incoming.tags ?? [], 24),
       members: uniqueStrings(incoming.members ?? [], 40),
       aliases: uniqueStrings(incoming.aliases ?? [], 20),
       discography: mergeDiscography([], incoming.discography ?? []),
       sources: uniqueSources(incoming.sources ?? []),
-      sourceUrls: { ...(incoming.sourceUrls ?? {}) }
+      sourceUrls: { ...(incoming.sourceUrls ?? {}) },
+      pinnedFields: pinnedFieldList(incoming.pinnedFields, 'artist')
     };
   }
+  const pinned = pinnedSet(existing);
   const trusted = trustedArtistExisting(existing, incoming.name);
   const incomingImage = resolveCoverPair(incoming.imageUrl, incoming.coverId);
-  const image = trusted.image.coverId ? trusted.image : incomingImage;
+  const keepExistingImage = pinned.has('imageUrl') || Boolean(trusted.image.coverId);
+  const image = keepExistingImage ? trusted.image : incomingImage;
   return {
     ...existing,
     mbid: existing.mbid ?? incoming.mbid ?? null,
-    name: existing.name ?? incoming.name ?? null,
-    sortName: existing.sortName ?? incoming.sortName ?? null,
-    disambiguation: existing.disambiguation ?? incoming.disambiguation ?? null,
-    bio: longerText(trusted.wikiTrusted ? existing.bio : null, incoming.bio),
-    shortBio: longerText(trusted.wikiTrusted ? existing.shortBio : null, incoming.shortBio),
+    name: pinned.has('name') ? existing.name ?? null : existing.name ?? incoming.name ?? null,
+    sortName: pinned.has('sortName') ? existing.sortName ?? null : existing.sortName ?? incoming.sortName ?? null,
+    disambiguation: pinned.has('disambiguation') ? existing.disambiguation ?? null : existing.disambiguation ?? incoming.disambiguation ?? null,
+    bio: pinned.has('bio') ? existing.bio ?? null : longerText(trusted.wikiTrusted ? existing.bio : null, incoming.bio),
+    shortBio: pinned.has('shortBio') ? existing.shortBio ?? null : longerText(trusted.wikiTrusted ? existing.shortBio : null, incoming.shortBio),
     imageUrl: image.coverUrl,
     coverId: image.coverId,
-    genres: uniqueStrings([...(existing.genres ?? []), ...(incoming.genres ?? [])], 16),
-    tags: uniqueStrings([...(existing.tags ?? []), ...(incoming.tags ?? [])], 24),
-    country: existing.country ?? incoming.country ?? null,
-    area: existing.area ?? incoming.area ?? null,
-    formedYear: existing.formedYear ?? incoming.formedYear ?? null,
-    disbandedYear: existing.disbandedYear ?? incoming.disbandedYear ?? null,
-    members: uniqueStrings([...(existing.members ?? []), ...(incoming.members ?? [])], 40),
-    aliases: uniqueStrings([...(existing.aliases ?? []), ...(incoming.aliases ?? [])], 20),
+    imageSource: keepExistingImage ? existing.imageSource ?? null : incoming.imageSource ?? null,
+    imageKind: keepExistingImage ? existing.imageKind ?? null : incoming.imageKind ?? null,
+    genres: pinned.has('genres') ? existing.genres : uniqueStrings([...(existing.genres ?? []), ...(incoming.genres ?? [])], 16),
+    tags: pinned.has('tags') ? existing.tags : uniqueStrings([...(existing.tags ?? []), ...(incoming.tags ?? [])], 24),
+    country: pinned.has('country') ? existing.country ?? null : existing.country ?? incoming.country ?? null,
+    area: pinned.has('area') ? existing.area ?? null : existing.area ?? incoming.area ?? null,
+    formedYear: pinned.has('formedYear') ? existing.formedYear ?? null : existing.formedYear ?? incoming.formedYear ?? null,
+    disbandedYear: pinned.has('disbandedYear') ? existing.disbandedYear ?? null : existing.disbandedYear ?? incoming.disbandedYear ?? null,
+    members: pinned.has('members') ? existing.members : uniqueStrings([...(existing.members ?? []), ...(incoming.members ?? [])], 40),
+    aliases: pinned.has('aliases') ? existing.aliases : uniqueStrings([...(existing.aliases ?? []), ...(incoming.aliases ?? [])], 20),
     discography: mergeDiscography(existing.discography ?? [], incoming.discography ?? []),
     sourceUrls: { ...(incoming.sourceUrls ?? {}), ...trusted.sourceUrls },
     sources: uniqueSources([...(existing.sources ?? []), ...(incoming.sources ?? [])]),
-    enrichedAt: Math.max(existing.enrichedAt ?? 0, incoming.enrichedAt ?? 0)
+    enrichedAt: Math.max(existing.enrichedAt ?? 0, incoming.enrichedAt ?? 0),
+    pinnedFields: pinnedFieldList(existing.pinnedFields, 'artist')
   };
 }
 
 /**
  * Merge a cloud archive album profile seed into the local enrichment profile.
- * The archive is authoritative for artwork and album metadata (it is re-hosted
- * under the archive origin and refreshed by metadata fills), while locally
- * enriched tracklists, descriptions and mbid values are preserved.
+ * Cloud-hosted artwork and meaningful album metadata refresh from the manifest;
+ * placeholder values never downgrade stored data, pinned fields are untouched,
+ * and locally enriched tracklists/descriptions are preserved.
  */
 export function mergeCloudAlbumProfile(existing: AlbumProfile | undefined, incoming: AlbumProfile): AlbumProfile {
   if (!existing) {
     return mergeAlbumProfile(undefined, incoming);
   }
+  const pinned = pinnedSet(existing);
   const existingCover = resolveCoverPair(existing.coverUrl, existing.coverId);
   const cloudCover = resolveCoverPair(incoming.coverUrl, incoming.coverId);
-  const cover = cloudCover.coverId ? cloudCover : existingCover;
+  const keepExistingCover = pinned.has('coverUrl');
+  const useCloudCover = !keepExistingCover && Boolean(cloudCover.coverId);
+  const cover = keepExistingCover ? existingCover : useCloudCover ? cloudCover : existingCover;
   return {
     ...existing,
     mbid: existing.mbid ?? incoming.mbid ?? null,
-    title: existing.title ?? incoming.title ?? null,
-    artistName: existing.artistName ?? incoming.artistName ?? null,
-    albumType: incoming.albumType ?? existing.albumType ?? null,
-    releaseDate: incoming.releaseDate ?? existing.releaseDate ?? null,
-    year: incoming.year ?? existing.year ?? null,
-    genres: uniqueStrings([...(existing.genres ?? []), ...(incoming.genres ?? [])], 16),
-    tags: uniqueStrings([...(existing.tags ?? []), ...(incoming.tags ?? [])], 24),
-    label: incoming.label ?? existing.label ?? null,
-    description: existing.description ?? incoming.description ?? null,
+    title: pinned.has('title') ? existing.title ?? null : existing.title ?? incoming.title ?? null,
+    artistName: pinned.has('artistName') ? existing.artistName ?? null : existing.artistName ?? incoming.artistName ?? null,
+    albumType: pinned.has('albumType')
+      ? existing.albumType ?? null
+      : meaningfulAlbumType(incoming.albumType)
+        ? incoming.albumType
+        : existing.albumType ?? null,
+    releaseDate: pinned.has('releaseDate')
+      ? existing.releaseDate ?? null
+      : meaningfulText(incoming.releaseDate)
+        ? incoming.releaseDate
+        : existing.releaseDate ?? null,
+    year: pinned.has('year')
+      ? existing.year ?? null
+      : meaningfulNumber(incoming.year)
+        ? incoming.year
+        : existing.year ?? null,
+    genres: pinned.has('genres') ? existing.genres : uniqueStrings([...(existing.genres ?? []), ...(incoming.genres ?? [])], 16),
+    tags: pinned.has('tags') ? existing.tags : uniqueStrings([...(existing.tags ?? []), ...(incoming.tags ?? [])], 24),
+    label: pinned.has('label')
+      ? existing.label ?? null
+      : meaningfulText(incoming.label)
+        ? incoming.label
+        : existing.label ?? null,
+    description: pinned.has('description') ? existing.description ?? null : existing.description ?? incoming.description ?? null,
     coverUrl: cover.coverUrl,
     coverId: cover.coverId,
-    trackCount: incoming.trackCount ?? existing.trackCount ?? null,
+    coverSource: useCloudCover ? incoming.coverSource ?? null : existing.coverSource ?? null,
+    coverKind: useCloudCover ? incoming.coverKind ?? 'cover' : existing.coverKind ?? null,
+    trackCount: pinned.has('trackCount')
+      ? existing.trackCount ?? null
+      : meaningfulNumber(incoming.trackCount)
+        ? incoming.trackCount
+        : existing.trackCount ?? null,
     externalIds: { ...(existing.externalIds ?? {}), ...(incoming.externalIds ?? {}) },
     tracklist: existing.tracklist ?? [],
     tracklistUpdatedAt: existing.tracklistUpdatedAt ?? 0,
     sources: uniqueSources([...(existing.sources ?? []), ...(incoming.sources ?? [])]),
-    enrichedAt: Math.max(existing.enrichedAt ?? 0, incoming.enrichedAt ?? 0)
+    enrichedAt: Math.max(existing.enrichedAt ?? 0, incoming.enrichedAt ?? 0),
+    pinnedFields: pinnedFieldList(existing.pinnedFields, 'album')
   };
 }
 
 /**
  * Merge a cloud archive artist profile seed into the local enrichment profile.
- * Archive-hosted artwork wins; local biography, discography and source links
- * are preserved unless they came from a Wikipedia page for a different artist.
+ * Archive-hosted artwork wins; local biography and discography are preserved
+ * unless they came from a Wikipedia page for a different artist, and pinned
+ * fields are never overwritten.
  */
 export function mergeCloudArtistProfile(existing: ArtistProfile | undefined, incoming: ArtistProfile): ArtistProfile {
   if (!existing) {
     return mergeArtistProfile(undefined, incoming);
   }
+  const pinned = pinnedSet(existing);
   const trusted = trustedArtistExisting(existing, incoming.name);
   const cloudImage = resolveCoverPair(incoming.imageUrl, incoming.coverId);
-  const image = cloudImage.coverId ? cloudImage : trusted.image;
+  const keepExistingImage = pinned.has('imageUrl');
+  const useCloudImage = !keepExistingImage && Boolean(cloudImage.coverId);
+  const image = keepExistingImage ? trusted.image : useCloudImage ? cloudImage : trusted.image;
   return {
     ...existing,
     mbid: existing.mbid ?? incoming.mbid ?? null,
-    name: existing.name ?? incoming.name ?? null,
-    sortName: existing.sortName ?? incoming.sortName ?? null,
-    disambiguation: existing.disambiguation ?? incoming.disambiguation ?? null,
-    bio: longerText(trusted.wikiTrusted ? existing.bio : null, incoming.bio),
-    shortBio: longerText(trusted.wikiTrusted ? existing.shortBio : null, incoming.shortBio),
+    name: pinned.has('name') ? existing.name ?? null : existing.name ?? incoming.name ?? null,
+    sortName: pinned.has('sortName') ? existing.sortName ?? null : existing.sortName ?? incoming.sortName ?? null,
+    disambiguation: pinned.has('disambiguation') ? existing.disambiguation ?? null : existing.disambiguation ?? incoming.disambiguation ?? null,
+    bio: pinned.has('bio') ? existing.bio ?? null : longerText(trusted.wikiTrusted ? existing.bio : null, incoming.bio),
+    shortBio: pinned.has('shortBio') ? existing.shortBio ?? null : longerText(trusted.wikiTrusted ? existing.shortBio : null, incoming.shortBio),
     imageUrl: image.coverUrl,
     coverId: image.coverId,
-    genres: uniqueStrings([...(existing.genres ?? []), ...(incoming.genres ?? [])], 16),
-    tags: uniqueStrings([...(existing.tags ?? []), ...(incoming.tags ?? [])], 24),
-    country: existing.country ?? incoming.country ?? null,
-    area: existing.area ?? incoming.area ?? null,
-    formedYear: existing.formedYear ?? incoming.formedYear ?? null,
-    disbandedYear: existing.disbandedYear ?? incoming.disbandedYear ?? null,
-    members: uniqueStrings([...(existing.members ?? []), ...(incoming.members ?? [])], 40),
-    aliases: uniqueStrings([...(existing.aliases ?? []), ...(incoming.aliases ?? [])], 20),
+    imageSource: useCloudImage ? incoming.imageSource ?? null : existing.imageSource ?? null,
+    imageKind: useCloudImage ? incoming.imageKind ?? null : existing.imageKind ?? null,
+    genres: pinned.has('genres') ? existing.genres : uniqueStrings([...(existing.genres ?? []), ...(incoming.genres ?? [])], 16),
+    tags: pinned.has('tags') ? existing.tags : uniqueStrings([...(existing.tags ?? []), ...(incoming.tags ?? [])], 24),
+    country: pinned.has('country') ? existing.country ?? null : existing.country ?? incoming.country ?? null,
+    area: pinned.has('area') ? existing.area ?? null : existing.area ?? incoming.area ?? null,
+    formedYear: pinned.has('formedYear') ? existing.formedYear ?? null : existing.formedYear ?? incoming.formedYear ?? null,
+    disbandedYear: pinned.has('disbandedYear') ? existing.disbandedYear ?? null : existing.disbandedYear ?? incoming.disbandedYear ?? null,
+    members: pinned.has('members') ? existing.members : uniqueStrings([...(existing.members ?? []), ...(incoming.members ?? [])], 40),
+    aliases: pinned.has('aliases') ? existing.aliases : uniqueStrings([...(existing.aliases ?? []), ...(incoming.aliases ?? [])], 20),
     discography: mergeDiscography(existing.discography ?? [], incoming.discography ?? []),
     sourceUrls: { ...(incoming.sourceUrls ?? {}), ...trusted.sourceUrls },
     sources: uniqueSources([...(existing.sources ?? []), ...(incoming.sources ?? [])]),
-    enrichedAt: Math.max(existing.enrichedAt ?? 0, incoming.enrichedAt ?? 0)
+    enrichedAt: Math.max(existing.enrichedAt ?? 0, incoming.enrichedAt ?? 0),
+    pinnedFields: pinnedFieldList(existing.pinnedFields, 'artist')
   };
 }
 
@@ -771,12 +970,15 @@ function sanitizeAlbumProfile(raw: unknown, albumId: string): AlbumProfile | nul
     description: typeof raw.description === 'string' ? raw.description.slice(0, 4000) : null,
     coverUrl,
     coverId: typeof raw.coverId === 'string' && /^[a-f0-9]{40}\.[a-z]+$/.test(raw.coverId) ? raw.coverId : enrichmentCoverId(coverUrl),
+    coverSource: typeof raw.coverSource === 'string' ? raw.coverSource.slice(0, 60) : null,
+    coverKind: typeof raw.coverKind === 'string' ? raw.coverKind.slice(0, 40) : null,
     trackCount: numOrNull(raw.trackCount),
     externalIds,
     tracklist,
     tracklistUpdatedAt: numOrNull(raw.tracklistUpdatedAt) ?? 0,
     sources: sanitizeStringArray(raw.sources, 16),
-    enrichedAt: numOrNull(raw.enrichedAt) ?? 0
+    enrichedAt: numOrNull(raw.enrichedAt) ?? 0,
+    pinnedFields: pinnedFieldList(raw.pinnedFields, 'album')
   };
 }
 
@@ -820,6 +1022,8 @@ function sanitizeArtistProfile(raw: unknown, artistId: string): ArtistProfile | 
     shortBio: typeof raw.shortBio === 'string' ? raw.shortBio.slice(0, 600) : null,
     imageUrl,
     coverId: typeof raw.coverId === 'string' && /^[a-f0-9]{40}\.[a-z]+$/.test(raw.coverId) ? raw.coverId : enrichmentCoverId(imageUrl),
+    imageSource: typeof raw.imageSource === 'string' ? raw.imageSource.slice(0, 60) : null,
+    imageKind: typeof raw.imageKind === 'string' ? raw.imageKind.slice(0, 40) : null,
     genres: sanitizeStringArray(raw.genres, 16),
     tags: sanitizeStringArray(raw.tags, 24),
     country: typeof raw.country === 'string' ? raw.country.slice(0, 80) : null,
@@ -831,7 +1035,8 @@ function sanitizeArtistProfile(raw: unknown, artistId: string): ArtistProfile | 
     discography,
     sourceUrls,
     sources: sanitizeStringArray(raw.sources, 16),
-    enrichedAt: numOrNull(raw.enrichedAt) ?? 0
+    enrichedAt: numOrNull(raw.enrichedAt) ?? 0,
+    pinnedFields: pinnedFieldList(raw.pinnedFields, 'artist')
   };
 }
 
@@ -841,7 +1046,15 @@ export function sanitizeEnrichmentState(raw: unknown): EnrichmentState | null {
   if (isRecord(raw.albums)) {
     for (const [albumId, profile] of Object.entries(raw.albums)) {
       const clean = sanitizeAlbumProfile(profile, albumId);
-      if (clean) albums[albumId] = clean;
+      if (!clean) continue;
+      // Re-key profiles whose stored id predates album identity folding
+      // (`X - EP` and `X` are the same release) and merge any duplicates.
+      const canonicalId =
+        clean.artistName && clean.title ? albumIdFor(clean.artistName, clean.title) : albumId;
+      const targetId = canonicalId || albumId;
+      const target = { ...clean, albumId: targetId };
+      const existing = albums[targetId];
+      albums[targetId] = existing ? mergeAlbumProfile(existing, target) : target;
     }
   }
   const artists: Record<string, ArtistProfile> = {};
@@ -888,6 +1101,9 @@ export function materializeCatalogTrackHit(
     releaseDate: hit.releaseDate ?? null,
     albumType: hit.albumType ?? null,
     coverUrl: hit.albumCoverUrl ?? null,
+    coverAlbumKey: hit.albumTitle || hit.albumArtist ? albumIdentityKey(hit.albumArtist, hit.albumTitle) : null,
+    coverSource: hit.providerId,
+    coverKind: 'cover',
     sources: [hit.providerId],
     confidence: 0.85,
     enrichedAt: now

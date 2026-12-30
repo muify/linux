@@ -208,6 +208,7 @@ export interface MuifyApi {
   ensureCatalogArtist(artist: CatalogArtist): Promise<string>;
   fetchLyrics(trackId: string): Promise<LyricsResult | null>;
   enrichAlbum(albumId: string, force?: boolean): Promise<AlbumTracklistResult>;
+  enrichmentPin(kind: 'album' | 'artist', id: string, field: string, pinned: boolean): Promise<void>;
 
   onLibraryUpdated(callback: (library: LibraryData) => void): () => void;
   onPlaylistsUpdated(callback: (data: PlaylistsData) => void): () => void;
@@ -333,6 +334,7 @@ export const IPC = {
   ensureCatalogArtist: 'catalog:ensure-artist',
   fetchLyrics: 'lyrics:fetch',
   enrichAlbum: 'enrichment:album',
+  enrichmentPin: 'enrichment:pin',
   enrichmentState: 'enrichment:state',
   enrichmentProgress: 'enrichment:progress'
 } as const;

@@ -209,6 +209,7 @@ const CHANNELS = {
   ensureCatalogArtist: 'catalog:ensure-artist',
   fetchLyrics: 'lyrics:fetch',
   enrichAlbum: 'enrichment:album',
+  enrichmentPin: 'enrichment:pin',
   enrichmentState: 'enrichment:state',
   enrichmentProgress: 'enrichment:progress'
 } as const;
@@ -1720,6 +1721,21 @@ function registerIpc(): void {
   ipcMain.handle(CHANNELS.enrichLibraryMissing, async (_event, rawForce: unknown) => {
     return await enrichmentService.enrichMissing({ force: rawForce === true });
   });
+
+  ipcMain.handle(
+    CHANNELS.enrichmentPin,
+    async (_event, rawKind: unknown, rawId: unknown, rawField: unknown, rawPinned: unknown) => {
+      if (rawKind !== 'album' && rawKind !== 'artist') throw new ValidationError('Invalid metadata kind.');
+      if (typeof rawId !== 'string' || rawId.length === 0 || rawId.length > 1024) {
+        throw new ValidationError('Invalid metadata id.');
+      }
+      if (typeof rawField !== 'string' || rawField.length === 0 || rawField.length > 60) {
+        throw new ValidationError('Invalid metadata field.');
+      }
+      if (typeof rawPinned !== 'boolean') throw new ValidationError('Invalid pin state.');
+      await enrichmentService.setPinnedField(rawKind, rawId, rawField, rawPinned);
+    }
+  );
 
   ipcMain.handle(CHANNELS.cancelEnrichment, async () => {
     enrichmentService.cancel();

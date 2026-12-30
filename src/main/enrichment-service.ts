@@ -1,6 +1,10 @@
 import {
+  allowedAlbumPinFields,
+  allowedArtistPinFields,
   applyAlbumTracklist,
   applyTrackEnrichment,
+  hasMeaningfulAlbumData,
+  hasMeaningfulArtistData,
   mergeAlbumProfile,
   mergeArtistProfile,
   mergeCloudAlbumProfile,
@@ -18,7 +22,7 @@ import type {
   EnrichmentState,
   EnrichmentSummary
 } from '../shared/enrichment';
-import { albumIdFor, artistIdFor, getAlbums, getArtists } from '../shared/library';
+import { albumIdFor, albumIdentityKey, artistIdFor, canonicalizeStoredAlbumKey, getAlbums, getArtists } from '../shared/library';
 import type { CatalogAlbum, CatalogArtist, CatalogSearchResult, CatalogTrackHit, LyricsResult, TrackEnrichment } from '../shared/catalog';
 import type { JsonStore } from './store';
 import type { LibraryService } from './library';
@@ -55,7 +59,14 @@ function emptyProgress(): EnrichmentProgress {
 }
 
 function trackNeedsEnrichment(track: Track): boolean {
-  return !track.enrichedAt || track.durationMs <= 0 || !track.coverId;
+  const coverAlbumKey = track.coverAlbumKey ? canonicalizeStoredAlbumKey(track.coverAlbumKey) : null;
+  const coverMismatch = Boolean(
+    track.coverId &&
+      !track.coverPinned &&
+      coverAlbumKey &&
+      coverAlbumKey !== albumIdentityKey(track.albumArtist, track.album)
+  );
+  return !track.enrichedAt || track.durationMs <= 0 || !track.coverId || coverMismatch;
 }
 
 export class EnrichmentService {
@@ -432,8 +443,8 @@ export class EnrichmentService {
    * while locally enriched tracklists, biographies and discographies survive.
    */
   async applyCloudProfiles(profiles: CloudMergeProfiles): Promise<void> {
-    const albumSeeds = profiles.albums ?? [];
-    const artistSeeds = profiles.artists ?? [];
+    const albumSeeds = (profiles.albums ?? []).filter(hasMeaningfulAlbumData);
+    const artistSeeds = (profiles.artists ?? []).filter(hasMeaningfulArtistData);
     if (albumSeeds.length === 0 && artistSeeds.length === 0) return;
     const state = this.getState();
     let albums: Record<string, AlbumProfile> | null = null;
@@ -457,6 +468,25 @@ export class EnrichmentService {
       ...state,
       albums: albums ?? state.albums,
       artists: artists ?? state.artists,
+      updatedAt: this.now()
+    });
+  }
+
+  /** Pin or unpin a metadata field so automated merges never overwrite it. */
+  async setPinnedField(kind: 'album' | 'artist', entityId: string, field: string, pinned: boolean): Promise<void> {
+    const allowed = kind === 'album' ? allowedAlbumPinFields() : allowedArtistPinFields();
+    if (!allowed.includes(field)) throw new Error('That metadata field cannot be pinned.');
+    const state = this.getState();
+    const profile = kind === 'album' ? state.albums[entityId] : state.artists[entityId];
+    if (!profile) throw new Error('Load the metadata first, then pin it.');
+    const nextFields = new Set(profile.pinnedFields ?? []);
+    if (pinned) nextFields.add(field);
+    else nextFields.delete(field);
+    const updated = { ...profile, pinnedFields: [...nextFields] } as AlbumProfile | ArtistProfile;
+    await this.saveState({
+      ...state,
+      albums: kind === 'album' ? { ...state.albums, [entityId]: updated as AlbumProfile } : state.albums,
+      artists: kind === 'artist' ? { ...state.artists, [entityId]: updated as ArtistProfile } : state.artists,
       updatedAt: this.now()
     });
   }

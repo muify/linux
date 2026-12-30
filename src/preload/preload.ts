@@ -143,6 +143,7 @@ const CHANNELS = {
   ensureCatalogArtist: 'catalog:ensure-artist',
   fetchLyrics: 'lyrics:fetch',
   enrichAlbum: 'enrichment:album',
+  enrichmentPin: 'enrichment:pin',
   enrichmentState: 'enrichment:state',
   enrichmentProgress: 'enrichment:progress'
 } as const;
@@ -301,6 +302,8 @@ const api: MuifyApi = {
   fetchLyrics: (trackId: string): Promise<LyricsResult | null> => ipcRenderer.invoke(CHANNELS.fetchLyrics, trackId),
   enrichAlbum: (albumId: string, force?: boolean): Promise<AlbumTracklistResult> =>
     ipcRenderer.invoke(CHANNELS.enrichAlbum, albumId, force),
+  enrichmentPin: (kind: 'album' | 'artist', id: string, field: string, pinned: boolean): Promise<void> =>
+    ipcRenderer.invoke(CHANNELS.enrichmentPin, kind, id, field, pinned),
 
   onLibraryUpdated: (callback: (library: LibraryData) => void) => subscribe<LibraryData>(CHANNELS.libraryUpdated, callback),
   onPlaylistsUpdated: (callback: (data: PlaylistsData) => void) =>

@@ -396,7 +396,9 @@ export function useAlbumMenu() {
     isTrackPlayable,
     hasLocalFile,
     downloadMissingTracks,
-    ensureAlbumTracklist
+    ensureAlbumTracklist,
+    enrichment,
+    pinMetadataField
   } = useLibrary();
   const { playContext } = usePlayer();
   const { openContextMenu, openContextMenuAtElement } = useUI();
@@ -453,6 +455,18 @@ export function useAlbumMenu() {
             })();
           }
         },
+        (() => {
+          const profile = enrichment.albums[album.id] ?? null;
+          const pinned = Boolean(profile?.pinnedFields?.includes('coverUrl'));
+          return {
+            label: pinned ? t('menu.unlockArtwork') : t('menu.lockArtwork'),
+            icon: <PinIcon size={18} />,
+            disabled: !profile,
+            onSelect: () => {
+              void pinMetadataField('album', album.id, 'coverUrl', !pinned);
+            }
+          };
+        })(),
         {
           label: t('menu.goToArtist'),
           icon: <MicIcon size={18} />,
@@ -474,11 +488,13 @@ export function useAlbumMenu() {
       cloud.enabled,
       cloud.hasToken,
       downloadMissingTracks,
+      enrichment,
       ensureAlbumTracklist,
       hasLocalFile,
       insertNext,
       isTrackPlayable,
       navigate,
+      pinMetadataField,
       playContext,
       queueAll,
       requestCloudAlbum,
@@ -507,7 +523,7 @@ export function useAlbumMenu() {
 
 export function useArtistMenu() {
   const { t } = useI18n();
-  const { cloud, requestCloudArtist, isTrackPlayable, hasLocalFile, downloadMissingTracks, enrichArtist, tracksById } = useLibrary();
+  const { cloud, requestCloudArtist, isTrackPlayable, hasLocalFile, downloadMissingTracks, enrichArtist, tracksById, enrichment, pinMetadataField } = useLibrary();
   const { playContext } = usePlayer();
   const { openContextMenu, openContextMenuAtElement } = useUI();
   const { toast } = useToast();
@@ -560,7 +576,19 @@ export function useArtistMenu() {
               await enrichArtist(artist.id, artist.name, true);
             })();
           }
-        }
+        },
+        (() => {
+          const profile = enrichment.artists[artist.id] ?? null;
+          const pinned = Boolean(profile?.pinnedFields?.includes('imageUrl'));
+          return {
+            label: pinned ? t('menu.unlockArtwork') : t('menu.lockArtwork'),
+            icon: <PinIcon size={18} />,
+            disabled: !profile,
+            onSelect: () => {
+              void pinMetadataField('artist', artist.id, 'imageUrl', !pinned);
+            }
+          };
+        })()
       ];
       if (cloud.enabled && cloud.hasToken) {
         items.push(separator(), {
@@ -578,9 +606,11 @@ export function useArtistMenu() {
       cloud.hasToken,
       downloadMissingTracks,
       enrichArtist,
+      enrichment,
       hasLocalFile,
       insertNext,
       isTrackPlayable,
+      pinMetadataField,
       playContext,
       queueAll,
       requestCloudArtist,

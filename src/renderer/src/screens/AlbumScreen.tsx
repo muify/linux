@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { artistIdFor, resolveTracks } from '../../../shared/library';
 import { DetailActions } from '../components/DetailActions';
+import { albumCoverRef } from '../../../shared/cover-selection';
 import { CoverArt } from '../components/CoverArt';
 import { AlbumCard } from '../components/LibraryCards';
 import { useAlbumMenu } from '../components/menus';
@@ -110,6 +111,7 @@ export function AlbumScreen({ albumId }: { albumId: string }) {
   };
 
   const albumArtist = album.albumArtist || album.artist;
+  const cover = albumCoverRef(album, profile);
   const releaseLabel = profile?.releaseDate || album.year || profile?.year || null;
 
   return (
@@ -117,8 +119,8 @@ export function AlbumScreen({ albumId }: { albumId: string }) {
       <header className="detail-hero">
         <CoverArt
           kind="album"
-          coverId={profile?.coverId ?? album.coverId ?? null}
-          coverUrl={profile?.coverUrl ?? null}
+          coverId={cover.coverId}
+          coverUrl={cover.coverUrl}
           seed={album.id}
           className="detail-hero__art"
           alt={t('common.coverAlt', { name: album.title })}

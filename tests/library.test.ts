@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   albumIdFor,
+  albumIdentityKey,
   artistIdFor,
+  canonicalAlbumTitle,
   formatBitrate,
   formatBytes,
   formatDuration,
@@ -109,5 +111,17 @@ describe('library selectors', () => {
     expect(withLikes[2].trackIds).toEqual([t4.id, t2.id, t1.id]);
     expect(withLikes[2].subtitle).toContain('3 songs');
     expect(getMixes(makeLibrary([]), makePlaylists())).toEqual([]);
+  });
+
+  it('folds neutral release decorations into one album release', () => {
+    const plain = makeTrack({ id: trackIdFor(41), title: 'Geryeh Nakon', artist: 'Ebi', album: 'Atre To', albumArtist: 'Ebi', path: '' });
+    const decorated = makeTrack({ id: trackIdFor(42), title: 'Mehmooni', artist: 'Ebi', album: 'Atre To - EP', albumArtist: 'Ebi', path: '' });
+    const albums = getAlbums(makeLibrary([plain, decorated]));
+    expect(albums).toHaveLength(1);
+    expect(albums[0].title).toBe('Atre To');
+    expect(albums[0].trackIds).toHaveLength(2);
+    expect(canonicalAlbumTitle('Mage Fereshteh Ham Badeh - Single')).toBe('Mage Fereshteh Ham Badeh');
+    expect(albumIdFor('Ebi', 'Atre To - EP')).toBe(albumIdFor('Ebi', 'Atre To'));
+    expect(albumIdentityKey('Ebi', 'Atre To - EP')).toBe(albumIdentityKey('Ebi', 'Atre To'));
   });
 });

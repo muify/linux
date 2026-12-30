@@ -28,6 +28,7 @@ import { useAlbumMenu, useArtistMenu, usePlaylistMenu, useTrackMenu } from '../c
 import { TrackList } from '../components/TrackList';
 import { useActivity } from '../state/activity';
 import { useLibrary } from '../state/library';
+import { albumCoverRef, artistCoverRef } from '../../../shared/cover-selection';
 import { useNavigation, useSearch } from '../state/navigation';
 import { usePlayer } from '../state/player';
 import { performTrackActivation } from '../state/player-logic';
@@ -121,7 +122,8 @@ export function SearchScreen() {
     requestCloudTrack,
     materializeCatalogTrack,
     ensureCatalogAlbum,
-    ensureCatalogArtist
+    ensureCatalogArtist,
+    enrichment
   } = useLibrary();
   const { state, currentTrack, playTrack, playContext, togglePlay } = usePlayer();
   const { downloadTaskFor, smartStateFor } = useActivity();
@@ -291,7 +293,8 @@ export function SearchScreen() {
       const active = recent?.type === 'album' && recent.id === album.id && Boolean(currentTrack && album.trackIds.includes(currentTrack.id));
       title = album.title;
       subtitle = t('search.albumMeta', { artist: album.artist });
-      cover = <CoverArt kind="album" coverId={album.coverId} seed={album.id} alt={t('common.coverAlt', { name: album.title })} />;
+      const albumCover = albumCoverRef(album, enrichment.albums[album.id] ?? null);
+      cover = <CoverArt kind="album" coverId={albumCover.coverId} coverUrl={albumCover.coverUrl} seed={album.id} alt={t('common.coverAlt', { name: album.title })} />;
       onOpen = () => navigate({ name: 'album', id: album.id });
       onPlay = () => {
         const playable = album.trackIds.filter((id) => tracksById[id] && isTrackPlayable(tracksById[id]));
@@ -312,7 +315,8 @@ export function SearchScreen() {
       const active = recent?.type === 'artist' && recent.id === artist.id && Boolean(currentTrack && artist.trackIds.includes(currentTrack.id));
       title = artist.name;
       subtitle = t('common.artist');
-      cover = <CoverArt kind="artist" coverId={artist.coverId} seed={artist.id} alt={`${artist.name}`} />;
+      const artistCover = artistCoverRef(artist, enrichment.artists[artist.id] ?? null);
+      cover = <CoverArt kind="artist" coverId={artistCover.coverId} coverUrl={artistCover.coverUrl} seed={artist.id} alt={`${artist.name}`} />;
       onOpen = () => navigate({ name: 'artist', id: artist.id });
       onPlay = () => {
         const playable = artist.trackIds.filter((id) => tracksById[id] && isTrackPlayable(tracksById[id]));

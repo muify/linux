@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { compareText, normalizeText, resolveTracks } from '../../../shared/library';
 import { SectionHeader } from '../components/Cards';
 import { DetailActions } from '../components/DetailActions';
+import { artistCoverRef } from '../../../shared/cover-selection';
 import { CoverArt } from '../components/CoverArt';
 import { EmptyState } from '../components/EmptyState';
 import {
@@ -88,6 +89,7 @@ export function ArtistScreen({ artistId }: { artistId: string }) {
   const enriching = enrichmentProgress.running && enrichmentProgress.currentLabel === artist.name;
   const genres = profile?.genres && profile.genres.length > 0 ? profile.genres : artist.genre ? [artist.genre] : [];
   const bio = profile?.bio || profile?.shortBio || '';
+  const cover = artistCoverRef(artist, profile);
 
   const popularTracks = useMemo(() => {
     const scored = tracks
@@ -138,8 +140,8 @@ export function ArtistScreen({ artistId }: { artistId: string }) {
       <header className="detail-hero detail-hero--artist">
         <CoverArt
           kind="artist"
-          coverId={profile?.coverId ?? artist.coverId ?? null}
-          coverUrl={profile?.imageUrl ?? null}
+          coverId={cover.coverId}
+          coverUrl={cover.coverUrl}
           seed={artist.id}
           className="detail-hero__art detail-hero__art--round"
           alt={`${artist.name}`}

@@ -114,6 +114,7 @@ interface LibraryContextValue {
   enrichTrack: (trackId: string, force?: boolean) => Promise<boolean>;
   enrichLibraryMissing: (force?: boolean) => Promise<EnrichmentSummary | null>;
   cancelEnrichment: () => Promise<void>;
+  pinMetadataField: (kind: 'album' | 'artist', id: string, field: string, pinned: boolean) => Promise<boolean>;
   materializeCatalogTrack: (hit: CatalogTrackHit) => Promise<string | null>;
   ensureCatalogAlbum: (album: CatalogAlbum) => Promise<string | null>;
   ensureCatalogArtist: (artist: CatalogArtist) => Promise<string | null>;
@@ -554,6 +555,20 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
       // ignore
     }
   }, [toast, t, language ]);
+
+  const pinMetadataField = useCallback(
+    async (kind: 'album' | 'artist', id: string, field: string, pinned: boolean): Promise<boolean> => {
+      try {
+        await window.muify.enrichmentPin(kind, id, field, pinned);
+        toast(pinned ? t('state.metadataPinned') : t('state.metadataUnpinned'), 'success');
+        return true;
+      } catch (error) {
+        toast(localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.metadataPinError'))), 'error');
+        return false;
+      }
+    },
+    [toast, t, language ]
+  );
 
   const materializeCatalogTrack = useCallback(
     async (hit: CatalogTrackHit): Promise<string | null> => {
@@ -1118,6 +1133,7 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
       enrichTrack,
       enrichLibraryMissing,
       cancelEnrichment,
+      pinMetadataField,
       materializeCatalogTrack,
       ensureCatalogAlbum,
       ensureCatalogArtist,
@@ -1198,6 +1214,7 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
       enrichTrack,
       enrichLibraryMissing,
       cancelEnrichment,
+      pinMetadataField,
       materializeCatalogTrack,
       ensureCatalogAlbum,
       ensureCatalogArtist,

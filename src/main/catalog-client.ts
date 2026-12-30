@@ -1,4 +1,4 @@
-import { normalizeText } from '../shared/library';
+import { albumIdentityKey, normalizeText } from '../shared/library';
 import { parseLrc } from '../shared/lyrics';
 import type {
   CatalogAlbum,
@@ -841,7 +841,12 @@ export class OpenCatalogClient {
       if (!enrichment.year && hit.year) enrichment.year = hit.year;
       if (!enrichment.releaseDate && hit.releaseDate) enrichment.releaseDate = hit.releaseDate;
       if (!enrichment.albumType && hit.albumType) enrichment.albumType = hit.albumType;
-      if (!enrichment.coverUrl && hit.albumCoverUrl) enrichment.coverUrl = hit.albumCoverUrl;
+      if (!enrichment.coverUrl && hit.albumCoverUrl) {
+        enrichment.coverUrl = hit.albumCoverUrl;
+        enrichment.coverAlbumKey = albumIdentityKey(hit.albumArtist || input.artist, hit.albumTitle || input.album);
+        enrichment.coverSource = provider;
+        enrichment.coverKind = 'cover';
+      }
       if (hit.albumTitle && !enrichment.albumTitle) enrichment.albumTitle = hit.albumTitle;
       if (hit.genres && hit.genres.length > 0) mergeUniqueStrings(enrichment.genres ?? [], hit.genres, 12);
       mergeUniqueStrings(enrichment.sources ?? [], [provider]);

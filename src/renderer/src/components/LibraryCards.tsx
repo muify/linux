@@ -1,4 +1,5 @@
 import { resolveTracks } from '../../../shared/library';
+import { albumCoverRef, artistCoverRef } from '../../../shared/cover-selection';
 import type { Album, Artist, Mix, Playlist } from '../../../shared/types';
 import { useLibrary } from '../state/library';
 import { useNavigation } from '../state/navigation';
@@ -63,6 +64,7 @@ export function AlbumCard({ album }: { album: Album }) {
   const { t } = useI18n();
   const { tracksById, enrichment } = useLibrary();
   const profile = enrichment.albums[album.id] ?? null;
+  const cover = albumCoverRef(album, profile);
   const { state, currentTrack, playContext, togglePlay } = usePlayer();
   const { navigate } = useNavigation();
   const menu = useAlbumMenu();
@@ -78,7 +80,7 @@ export function AlbumCard({ album }: { album: Album }) {
     <MediaCard
       title={album.title}
       subtitle={subtitle}
-      cover={<CoverArt kind="album" coverId={profile?.coverId ?? album.coverId} coverUrl={profile?.coverUrl ?? null} seed={album.id} alt={t('common.coverAlt', { name: album.title })} />}
+      cover={<CoverArt kind="album" coverId={cover.coverId} coverUrl={cover.coverUrl} seed={album.id} alt={t('common.coverAlt', { name: album.title })} />}
       onOpen={() => navigate({ name: 'album', id: album.id })}
       onPlay={handlePlay}
       playing={active && state.isPlaying}
@@ -93,6 +95,7 @@ export function ArtistCard({ artist }: { artist: Artist }) {
   const { t } = useI18n();
   const { enrichment } = useLibrary();
   const profile = enrichment.artists[artist.id] ?? null;
+  const cover = artistCoverRef(artist, profile);
   const { state, currentTrack, playContext, togglePlay } = usePlayer();
   const { navigate } = useNavigation();
   const menu = useArtistMenu();
@@ -106,7 +109,7 @@ export function ArtistCard({ artist }: { artist: Artist }) {
       title={artist.name}
       subtitle={t('common.artist')}
       round
-      cover={<CoverArt kind="artist" coverId={profile?.coverId ?? artist.coverId} coverUrl={profile?.imageUrl ?? null} seed={artist.id} alt={`${artist.name}`} />}
+      cover={<CoverArt kind="artist" coverId={cover.coverId} coverUrl={cover.coverUrl} seed={artist.id} alt={`${artist.name}`} />}
       onOpen={() => navigate({ name: 'artist', id: artist.id })}
       onPlay={handlePlay}
       playing={active && state.isPlaying}

@@ -1,5 +1,6 @@
 import { coverIdForUrl } from './covers';
 import type { AlbumProfile, ArtistProfile } from './enrichment';
+import { albumIdentityKey } from './library';
 import type { Track } from './types';
 
 /**
@@ -160,9 +161,12 @@ export function applyCloudAlbumFields(track: Track, album: CloudAlbumDoc): Track
   const genres = cleanList(album.genres, 12, 80);
   let changed = false;
   const next: Track = { ...track };
-  if (cover.coverUrl && cover.coverId && (next.coverUrl !== cover.coverUrl || next.coverId !== cover.coverId)) {
+  if (cover.coverUrl && cover.coverId && !next.coverPinned && (next.coverUrl !== cover.coverUrl || next.coverId !== cover.coverId)) {
     next.coverUrl = cover.coverUrl;
     next.coverId = cover.coverId;
+    next.coverAlbumKey = albumIdentityKey(next.albumArtist, next.album);
+    next.coverSource = cleanList(album.sources, 1, 60)[0] || 'cloud';
+    next.coverKind = 'cover';
     changed = true;
   }
   if (year !== null && next.year !== year) {

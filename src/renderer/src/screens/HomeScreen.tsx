@@ -22,6 +22,7 @@ import {
 import { useAlbumMenu, useArtistMenu, usePlaylistMenu } from '../components/menus';
 import { TrackList } from '../components/TrackList';
 import { useLibrary } from '../state/library';
+import { albumCoverRef, artistCoverRef } from '../../../shared/cover-selection';
 import { useNavigation } from '../state/navigation';
 import { usePlayer } from '../state/player';
 import { useToast } from '../state/toast';
@@ -346,7 +347,7 @@ export function HomeScreen() {
     }
     if (card.kind === 'album') {
       const { album } = card;
-      const profile = enrichment.albums[album.id] ?? null;
+      const cover = albumCoverRef(album, enrichment.albums[album.id] ?? null);
       return (
         <MediaCard
           key={card.key}
@@ -355,8 +356,8 @@ export function HomeScreen() {
           cover={
             <CoverArt
               kind="album"
-              coverId={profile?.coverId ?? album.coverId}
-              coverUrl={profile?.coverUrl ?? null}
+              coverId={cover.coverId}
+              coverUrl={cover.coverUrl}
               seed={album.id}
               alt={t('common.coverAlt', { name: album.title })}
             />
@@ -372,7 +373,7 @@ export function HomeScreen() {
     }
     if (card.kind === 'artist') {
       const { artist } = card;
-      const profile = enrichment.artists[artist.id] ?? null;
+      const cover = artistCoverRef(artist, enrichment.artists[artist.id] ?? null);
       return (
         <MediaCard
           key={card.key}
@@ -382,8 +383,8 @@ export function HomeScreen() {
           cover={
             <CoverArt
               kind="artist"
-              coverId={profile?.coverId ?? artist.coverId}
-              coverUrl={profile?.imageUrl ?? null}
+              coverId={cover.coverId}
+              coverUrl={cover.coverUrl}
               seed={artist.id}
               alt={`${artist.name}`}
             />
@@ -479,7 +480,7 @@ export function HomeScreen() {
               );
             }
             const { album } = tile;
-            const profile = enrichment.albums[album.id] ?? null;
+            const cover = albumCoverRef(album, enrichment.albums[album.id] ?? null);
             return (
               <QuickTile
                 key={tile.key}
@@ -487,8 +488,8 @@ export function HomeScreen() {
                 cover={
                   <CoverArt
                     kind="album"
-                    coverId={profile?.coverId ?? album.coverId}
-                    coverUrl={profile?.coverUrl ?? null}
+                    coverId={cover.coverId}
+                    coverUrl={cover.coverUrl}
                     seed={album.id}
                     alt={t('common.coverAlt', { name: album.title })}
                   />
@@ -559,7 +560,7 @@ export function HomeScreen() {
               />
               <div className="card-grid">
                 {downloadedAlbums.map((album) => {
-                  const profile = enrichment.albums[album.id] ?? null;
+                  const cover = albumCoverRef(album, enrichment.albums[album.id] ?? null);
                   return (
                     <MediaCard
                       key={`downloaded-${album.id}`}
@@ -568,8 +569,8 @@ export function HomeScreen() {
                       cover={
                         <CoverArt
                           kind="album"
-                          coverId={profile?.coverId ?? album.coverId}
-                          coverUrl={profile?.coverUrl ?? null}
+                          coverId={cover.coverId}
+                          coverUrl={cover.coverUrl}
                           seed={album.id}
                           alt={`${album.title} cover`}
                         />

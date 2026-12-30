@@ -129,8 +129,31 @@ function identityKey(input: string): string {
   return input.normalize('NFC').trim().toLowerCase();
 }
 
+/** Neutral release-type decorations folded away by album identity. */
+const ALBUM_DECORATION_RE = /\s*(?:[-–—]\s*(?:ep|single)|\(\s*(?:ep|single)\s*\))\s*$/i;
+
+/**
+ * Canonical album display title: `Atre To - EP` and `Atre To` are the same release
+ * (the cloud archive merges them), so both resolve to `Atre To`.
+ */
+export function canonicalAlbumTitle(title: string): string {
+  const raw = String(title ?? '').trim();
+  const stripped = raw.replace(ALBUM_DECORATION_RE, '').trim();
+  return stripped || raw;
+}
+
+/** Stable identity of an album release used for merging and cover provenance. */
+export function albumIdentityKey(albumArtist: string, album: string): string {
+  return `${identityKey(albumArtist)}|${identityKey(canonicalAlbumTitle(album))}`;
+}
+
+/** Fold neutral decorations inside an already-composed `artist|album` identity key. */
+export function canonicalizeStoredAlbumKey(key: string): string {
+  return String(key ?? '').replace(ALBUM_DECORATION_RE, '').trim();
+}
+
 export function albumIdFor(albumArtist: string, album: string): string {
-  return `album:${encodeURIComponent(identityKey(albumArtist))}|${encodeURIComponent(identityKey(album))}`;
+  return `album:${encodeURIComponent(identityKey(albumArtist))}|${encodeURIComponent(identityKey(canonicalAlbumTitle(album)))}`;
 }
 
 export function artistIdFor(name: string): string {
@@ -187,7 +210,7 @@ export function getAlbums(library: LibraryData): Album[] {
     if (!album) {
       album = {
         id: key,
-        title: track.album,
+        title: canonicalAlbumTitle(track.album),
         artist: track.albumArtist,
         albumArtist: track.albumArtist,
         year: null,

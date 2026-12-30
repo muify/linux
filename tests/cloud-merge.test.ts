@@ -5,7 +5,7 @@ import {
   mergeCloudArchive
 } from '../src/shared/cloud-merge';
 import { coverIdForUrl } from '../src/shared/covers';
-import { albumIdFor, artistIdFor, getAlbums, getArtists } from '../src/shared/library';
+import { albumIdFor, albumIdentityKey, artistIdFor, getAlbums, getArtists } from '../src/shared/library';
 import { makeLibrary, makePlaylist, makePlaylists, makeTrack, trackIdFor } from './helpers';
 import type { LibraryData, PlaylistsData, Track } from '../src/shared/types';
 
@@ -575,5 +575,30 @@ describe('mergeCloudArchive', () => {
     expect(again.library).toBe(pruned.library);
     expect(again.playlists).toBe(pruned.playlists);
     expect(again.summary.tracksRemoved).toBe(0);
+  });
+});
+
+describe('canonical cloud album identity', () => {
+  it('collapses duplicate provider album spellings into one library album', () => {
+    const first = cloudTrack({ _id: 'tr-aaaaaaaaaaaaaaa1', albumId: 'al-1', albumTitle: null, title: 'Geryeh Nakon', isrc: 'USAAA0000001' });
+    const second = cloudTrack({ _id: 'tr-bbbbbbbbbbbbbbb2', albumId: 'al-2', albumTitle: null, title: 'Mehmooni', isrc: null });
+    const albums = [
+      { _id: 'al-1', artistId: 'ar-1111111111111111', title: 'Atre To', year: 1996, coverUrl: 'https://muify.ir/v1/images/cache/a.jpg', sources: ['deezer'] },
+      { _id: 'al-2', artistId: 'ar-1111111111111111', title: 'Atre To - EP', year: 1996, coverUrl: 'https://muify.ir/v1/images/cache/b.jpg', sources: ['itunes'] }
+    ];
+    const artists = [{ _id: 'ar-1111111111111111', name: 'Ebi' }];
+    const result = mergeCloudArchive(makeLibrary([]), makePlaylists(), {
+      artists,
+      albums,
+      tracks: [first, second],
+      now
+    });
+    const derived = getAlbums(result.library);
+    expect(derived).toHaveLength(1);
+    expect(derived[0].title).toBe('Atre To');
+    expect(derived[0].trackIds).toHaveLength(2);
+    const localTracks = Object.values(result.library.tracks);
+    expect(localTracks.every((track) => track.album === 'Atre To')).toBe(true);
+    expect(localTracks.every((track) => track.coverAlbumKey === albumIdentityKey('Ebi', 'Atre To'))).toBe(true);
   });
 });

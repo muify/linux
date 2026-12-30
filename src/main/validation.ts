@@ -220,6 +220,10 @@ export function sanitizeTrack(raw: unknown): Track | null {
   const cloud = sanitizeCloudLink(raw.cloud);
   if (cloud) track.cloud = cloud;
   if ('coverUrl' in raw) track.coverUrl = safeHttpUrl(raw.coverUrl);
+  if ('coverAlbumKey' in raw) track.coverAlbumKey = cleanOptionalString(raw.coverAlbumKey, 300);
+  if ('coverSource' in raw) track.coverSource = cleanOptionalString(raw.coverSource, 60);
+  if ('coverKind' in raw) track.coverKind = cleanOptionalString(raw.coverKind, 40);
+  if (typeof raw.coverPinned === 'boolean') track.coverPinned = raw.coverPinned;
   if ('isrc' in raw) track.isrc = cleanOptionalString(raw.isrc, 40);
   if (typeof raw.explicit === 'boolean') track.explicit = raw.explicit;
   if ('spotifyUri' in raw) track.spotifyUri = cleanOptionalString(raw.spotifyUri, 300);

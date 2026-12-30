@@ -12,7 +12,7 @@ import {
   wikipediaSourceMatchesName
 } from '../src/shared/enrichment';
 import { coverIdForUrl } from '../src/shared/covers';
-import { getAlbums } from '../src/shared/library';
+import { albumIdFor, albumIdentityKey, artistIdFor, getAlbums } from '../src/shared/library';
 import { makeLibrary, makeTrack, trackIdFor } from './helpers';
 import type { CatalogAlbum } from '../src/shared/catalog';
 import type { AlbumProfile, ArtistProfile } from '../src/shared/enrichment';
@@ -395,5 +395,218 @@ describe('cloud archive metadata profiles', () => {
     expect(artistMerged.bio).toContain('long local biography');
     expect(artistMerged.imageUrl).toBe(coverA);
     expect(artistMerged.coverId).toBe(coverIdForUrl(coverA));
+  });
+});
+
+describe('smart merge, provenance and pinning', () => {
+  it('applies covers only when they belong to the same album release and heals mismatches', () => {
+    const track = makeTrack({
+      id: trackIdFor(31),
+      title: 'Temporary Peace',
+      artist: 'Anathema',
+      album: 'Hindsight',
+      albumArtist: 'Anathema',
+      path: ''
+    });
+    const correctKey = albumIdentityKey('Anathema', 'Hindsight');
+    const wrongEnrichment = {
+      coverUrl: 'https://img.example/alternative4.jpg',
+      coverAlbumKey: albumIdentityKey('Anathema', 'Alternative 4'),
+      sources: ['itunes'],
+      confidence: 0.9,
+      enrichedAt: 1000
+    };
+    // A cover from a different album must never be attached to this track.
+    const untouched = applyTrackEnrichment(track, wrongEnrichment, 1000);
+    expect(untouched.coverId).toBe(track.coverId);
+    expect(untouched.coverUrl).toBe(track.coverUrl);
+
+    const storedWrongCover = makeTrack({
+      ...track,
+      coverId: 'b'.repeat(40) + '.jpg',
+      coverUrl: 'https://img.example/wrong.jpg',
+      coverAlbumKey: albumIdentityKey('Anathema', 'Alternative 4'),
+      coverKind: 'cover'
+    });
+    const healed = applyTrackEnrichment(storedWrongCover, wrongEnrichment, 1000);
+    expect(healed.coverId).toBeNull();
+    expect(healed.coverUrl).toBeNull();
+
+    const applied = applyTrackEnrichment(
+      storedWrongCover,
+      { ...wrongEnrichment, coverUrl: 'https://img.example/hindsight.jpg', coverAlbumKey: correctKey },
+      2000
+    );
+    expect(applied).toMatchObject({
+      coverUrl: 'https://img.example/hindsight.jpg',
+      coverId: coverIdForUrl('https://img.example/hindsight.jpg'),
+      coverAlbumKey: correctKey,
+      coverKind: 'cover',
+      coverSource: 'itunes'
+    });
+  });
+
+  it('never replaces a pinned track cover', () => {
+    const track = makeTrack({
+      id: trackIdFor(32),
+      title: 'Song',
+      artist: 'Band',
+      album: 'Album',
+      albumArtist: 'Band',
+      path: '',
+      coverId: 'c'.repeat(40) + '.jpg',
+      coverUrl: 'https://img.example/pinned.jpg',
+      coverAlbumKey: albumIdentityKey('Band', 'Album'),
+      coverPinned: true
+    });
+    const result = applyTrackEnrichment(
+      track,
+      { coverUrl: 'https://img.example/new.jpg', coverAlbumKey: albumIdentityKey('Band', 'Album'), sources: ['itunes'], enrichedAt: 2000 },
+      2000
+    );
+    expect(result.coverId).toBe('c'.repeat(40) + '.jpg');
+    expect(result.coverUrl).toBe('https://img.example/pinned.jpg');
+  });
+
+  it('merges cloud album data without downgrading stored metadata and respects pins', () => {
+    const existing: AlbumProfile = {
+      albumId: albumIdFor('Anathema', 'Hindsight'),
+      title: 'Hindsight',
+      artistName: 'Anathema',
+      albumType: 'album',
+      releaseDate: '2008-08-25',
+      year: 2008,
+      genres: ['rock'],
+      tags: [],
+      label: 'Peaceville',
+      description: 'Local description',
+      coverUrl: 'https://img.example/local.jpg',
+      coverId: coverIdForUrl('https://img.example/local.jpg'),
+      trackCount: 10,
+      externalIds: {},
+      tracklist: [],
+      tracklistUpdatedAt: 0,
+      sources: ['itunes'],
+      enrichedAt: 100,
+      pinnedFields: ['label']
+    };
+    const placeholder: AlbumProfile = {
+      albumId: existing.albumId,
+      title: 'Hindsight',
+      artistName: 'Anathema',
+      albumType: 'unknown',
+      releaseDate: null,
+      year: null,
+      genres: [],
+      tags: [],
+      label: null,
+      description: null,
+      coverUrl: null,
+      coverId: null,
+      trackCount: 0,
+      externalIds: {},
+      tracklist: [],
+      tracklistUpdatedAt: 0,
+      sources: [],
+      enrichedAt: 200
+    };
+    const merged = mergeCloudAlbumProfile(existing, placeholder);
+    expect(merged.albumType).toBe('album');
+    expect(merged.releaseDate).toBe('2008-08-25');
+    expect(merged.year).toBe(2008);
+    expect(merged.label).toBe('Peaceville');
+    expect(merged.coverUrl).toBe('https://img.example/local.jpg');
+    expect(merged.trackCount).toBe(10);
+  });
+
+  it('keeps pinned artist fields across cloud merges', () => {
+    const existing: ArtistProfile = {
+      artistId: artistIdFor('Gazpacho'),
+      name: 'Gazpacho',
+      bio: 'Operator biography.',
+      shortBio: null,
+      imageUrl: 'https://img.example/operator.jpg',
+      coverId: coverIdForUrl('https://img.example/operator.jpg'),
+      genres: [],
+      tags: [],
+      members: [],
+      aliases: [],
+      discography: [],
+      sourceUrls: {},
+      sources: ['manual'],
+      enrichedAt: 100,
+      pinnedFields: ['bio', 'imageUrl']
+    };
+    const merged = mergeCloudArtistProfile(existing, {
+      artistId: existing.artistId,
+      name: 'GAZPACHO',
+      bio: 'Cloud biography.',
+      imageUrl: 'https://muify.ir/v1/images/cache/cloud.jpg',
+      coverId: coverIdForUrl('https://muify.ir/v1/images/cache/cloud.jpg'),
+      genres: ['rock'],
+      tags: [],
+      members: [],
+      aliases: [],
+      discography: [],
+      sourceUrls: {},
+      sources: ['deezer'],
+      enrichedAt: 200
+    });
+    expect(merged.bio).toBe('Operator biography.');
+    expect(merged.imageUrl).toBe('https://img.example/operator.jpg');
+    expect(merged.coverId).toBe(coverIdForUrl('https://img.example/operator.jpg'));
+  });
+
+  it('re-keys persisted album profiles to the canonical folded album identity', () => {
+    const state = sanitizeEnrichmentState({
+      version: 1,
+      albums: {
+        'album:ebi|atre to - ep': {
+          albumId: 'album:ebi|atre to - ep',
+          title: 'Atre To - EP',
+          artistName: 'Ebi',
+          albumType: 'ep',
+          releaseDate: '1996-01-01',
+          year: 1996,
+          genres: ['pop'],
+          tags: [],
+          label: null,
+          description: null,
+          coverUrl: 'https://img.example/atreto.jpg',
+          coverId: coverIdForUrl('https://img.example/atreto.jpg'),
+          trackCount: 6,
+          externalIds: {},
+          tracklist: [],
+          tracklistUpdatedAt: 0,
+          sources: ['itunes'],
+          enrichedAt: 100
+        }
+      },
+      artists: {},
+      updatedAt: 1
+    });
+    expect(state).not.toBeNull();
+    const canonicalId = albumIdFor('Ebi', 'Atre To');
+    expect(Object.keys(state!.albums)).toEqual([canonicalId]);
+    expect(state!.albums[canonicalId].title).toBe('Atre To - EP');
+  });
+
+  it('dedupes discography releases that only differ by release decorations', () => {
+    const merged = mergeArtistProfile(undefined, {
+      artistId: 'artist:ebi',
+      name: 'Ebi',
+      genres: [],
+      tags: [],
+      members: [],
+      aliases: [],
+      discography: [
+        { title: 'Mage Fereshteh Ham Badeh', year: 2008, albumType: 'single', coverUrl: 'https://img.example/a.jpg' },
+        { title: 'Mage Fereshteh Ham Badeh - Single', year: 2008, albumType: 'single', coverUrl: 'https://img.example/b.jpg' }
+      ],
+      sourceUrls: {},
+      sources: ['musicbrainz'],
+      enrichedAt: 100
+    });
+    expect(merged.discography).toHaveLength(1);
   });
 });

@@ -13,7 +13,7 @@ import {
   recordingKeys
 } from './cloud-identity';
 import type { AlbumProfile, ArtistProfile } from './enrichment';
-import { albumIdFor, artistIdFor, normalizeText } from './library';
+import { albumIdFor, albumIdentityKey, artistIdFor, canonicalAlbumTitle, normalizeText } from './library';
 import { MAX_PLAYLIST_TRACKS } from './playlists';
 import type { CloudTrackLink, LibraryData, Playlist, PlaylistsData, Track } from './types';
 
@@ -166,6 +166,9 @@ interface PreparedCloudTrack {
   explicit: boolean | undefined;
   coverUrl: string | null;
   coverId: string | null;
+  coverAlbumKey: string | null;
+  coverSource: string | null;
+  coverKind: string | null;
   sourceUrl: string | null;
   attribution: string | null;
   updatedAt: number;
@@ -202,13 +205,16 @@ function prepareTrack(
   const albumArtistDoc = albumDoc?.artistId ? artistsById.get(albumDoc.artistId) : undefined;
   const albumArtist = cleanText(albumArtistDoc?.name, 200) || artistDocName || primaryArtist;
 
-  const albumTitle = cleanText(doc.albumTitle, 300) || cleanText(albumDoc?.title, 300) || 'Unknown Album';
+  const albumTitle = canonicalAlbumTitle(cleanText(doc.albumTitle, 300) || cleanText(albumDoc?.title, 300) || 'Unknown Album');
   const title = cleanText(doc.title, 300) || 'Unknown Title';
   const year = positiveInt(albumDoc?.year) ?? positiveInt(doc.year);
   const genre = cleanText((albumDoc?.genres ?? [])[0], 120) || cleanText(doc.genre, 120) || null;
   const rawCover = cleanUrl(albumDoc?.coverUrl) ?? cleanUrl(doc.coverUrl);
   const coverId = rawCover ? coverIdForUrl(rawCover) : null;
   const coverUrl = coverId ? rawCover : null;
+  const coverAlbumKey = coverId ? albumIdentityKey(albumArtist, albumTitle) : null;
+  const coverSource = coverId ? cleanText((albumDoc?.sources ?? [])[0] || 'cloud', 60) : null;
+  const coverKind = coverId ? 'cover' : null;
 
   const audio = doc.audio && typeof doc.audio === 'object' ? doc.audio : {};
   const audioAvailable = cloudDocAudioAvailable(doc);
@@ -265,6 +271,9 @@ function prepareTrack(
     explicit: typeof doc.explicit === 'boolean' ? doc.explicit : undefined,
     coverUrl,
     coverId,
+    coverAlbumKey,
+    coverSource,
+    coverKind,
     sourceUrl: cleanUrl(doc.sourceUrl),
     attribution: cleanText(doc.attribution, 600) || null,
     updatedAt,
@@ -308,6 +317,17 @@ function mergeIntoExisting(base: Track, prepared: PreparedCloudTrack): Track {
   if (prepared.coverUrl && prepared.coverId) {
     next.coverUrl = prepared.coverUrl;
     next.coverId = prepared.coverId;
+    next.coverAlbumKey = prepared.coverAlbumKey;
+    next.coverSource = prepared.coverSource;
+    next.coverKind = prepared.coverKind;
+  } else if (base.coverId && base.coverAlbumKey && base.coverAlbumKey !== albumIdentityKey(next.albumArtist, next.album)) {
+    // Heal a cover that was selected for a different album (for example after a
+    // bad catalogue match): clear it so the next enrichment pass replaces it.
+    next.coverUrl = null;
+    next.coverId = null;
+    next.coverAlbumKey = null;
+    next.coverSource = null;
+    next.coverKind = null;
   }
   if (prepared.sizeBytes > 0 && !base.path) next.size = prepared.sizeBytes;
   if (prepared.bitrate && !base.path) next.bitrate = prepared.bitrate;
@@ -345,6 +365,9 @@ function buildNewCloudTrack(prepared: PreparedCloudTrack, now: number): Track {
     source: 'cloud',
     cloud: prepared.link,
     coverUrl: prepared.coverUrl,
+    coverAlbumKey: prepared.coverAlbumKey,
+    coverSource: prepared.coverSource,
+    coverKind: prepared.coverKind,
     isrc: prepared.isrc,
     explicit: prepared.explicit,
     sourceUrl: prepared.sourceUrl,
@@ -365,6 +388,9 @@ const COMPARE_FIELDS: Array<keyof Track> = [
   'durationMs',
   'coverId',
   'coverUrl',
+  'coverAlbumKey',
+  'coverSource',
+  'coverKind',
   'bitrate',
   'size',
   'format',

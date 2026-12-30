@@ -80,6 +80,10 @@ export interface TrackEnrichment {
   tags?: string[];
   label?: string | null;
   coverUrl?: string | null;
+  /** Album identity key the cover belongs to (prevents cross-album cover contamination). */
+  coverAlbumKey?: string | null;
+  coverSource?: string | null;
+  coverKind?: string | null;
   sources?: string[];
   confidence?: number;
   enrichedAt?: number;
