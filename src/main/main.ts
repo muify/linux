@@ -213,7 +213,7 @@ const CHANNELS = {
   enrichmentProgress: 'enrichment:progress'
 } as const;
 
-const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
+const UPDATE_CHECK_INTERVAL_MS = 60 * 60 * 1000;
 const MAX_FOLDER_ARGS = 32;
 const CLOUD_AUTO_SYNC_INTERVAL_MS = 10 * 60 * 1000;
 const TELEGRAM_AUTO_SYNC_INTERVAL_MS = 5 * 60 * 1000;
@@ -898,8 +898,8 @@ function onRendererReady(): void {
   void runUpdateCheck(false)
     .catch((error) => logError('automatic update check failed', error))
     .finally(() => {
-      // Start the periodic timer after the startup check settles so the 24 h
-      // throttle lines up with the 6 h cadence when the app stays open.
+      // Start the periodic timer after the startup check settles so the hourly
+      // throttle lines up with the 1 h cadence when the app stays open.
       schedulePeriodicUpdateChecks();
     });
   scheduleStartupSyncs();
@@ -908,7 +908,7 @@ function onRendererReady(): void {
 function schedulePeriodicUpdateChecks(): void {
   if (updateCheckTimer) return;
   updateCheckTimer = setInterval(() => {
-    // The 24 h throttle and autoCheckUpdates setting are enforced inside runUpdateCheck.
+    // The hourly throttle and autoCheckUpdates setting are enforced inside runUpdateCheck.
     void runUpdateCheck(false).catch((error) => logError('automatic update check failed', error));
   }, UPDATE_CHECK_INTERVAL_MS);
   updateCheckTimer.unref?.();

@@ -567,8 +567,8 @@ export interface InstallInfo {
   instructions: InstallInstructions | null;
 }
 
-/** Automatic update checks run at most once per 24 hours. */
-export const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
+/** Automatic update checks run at most once per hour. */
+export const UPDATE_CHECK_INTERVAL_MS = 60 * 60 * 1000;
 
 /**
  * Whether an automatic (non-manual) update check may run now. Disabled checks

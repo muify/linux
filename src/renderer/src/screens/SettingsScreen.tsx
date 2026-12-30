@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { BootstrapData } from '../../../shared/api';
 import { formatBytes } from '../../../shared/library';
+import { UPDATE_CHECK_INTERVAL_MS } from '../../../shared/update-core';
 import type { UpdateReason } from '../../../shared/update-core';
 import {
   AlertIcon,
@@ -44,8 +45,6 @@ import {
   cx,
   safeExternalLink
 } from '../utils';
-
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 function baseName(filePath: string): string {
   const parts = filePath.split('/');
@@ -188,7 +187,8 @@ export function SettingsScreen() {
   } = updateState;
   const lastChecked = checkedAt ?? settings.lastUpdateCheckAt;
   const autoCheckDue =
-    settings.autoCheckUpdates && (lastChecked === null || Date.now() - lastChecked >= DAY_MS);
+    settings.autoCheckUpdates &&
+    (lastChecked === null || Date.now() - lastChecked >= UPDATE_CHECK_INTERVAL_MS);
 
   const handleAutoCheck = async (enabled: boolean) => {
     const ok = await setAutoCheckUpdates(enabled);

@@ -227,8 +227,8 @@ Sections MUST be reachable directly by route:
   **Update**, which routes to Settings → Software updates. It stays hidden for that version
   across restarts, respects reduced motion, shifts the toast stack upward so they never
   overlap, and clears immediately when the update is no longer available. Automatic checks
-  run at launch and every six hours while the app stays open, still throttled to once per
-  24 hours and gated by `autoCheckUpdates`.
+  run at launch and hourly while the app stays open, still throttled to once per hour and
+  gated by `autoCheckUpdates`.
 - **SET-UI-05 About:** version, licences/attribution (Figtree OFL, samples CC-BY), source
   link, privacy summary.
 

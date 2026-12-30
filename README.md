@@ -8,7 +8,7 @@ It works fully offline; metadata enrichment, Internet Archive discovery, contain
 are optional features you configure or invoke yourself. Implementation-neutral client specs
 live in [`docs/specs/`](docs/specs/README.md).
 
-Built with Electron, React, TypeScript and Vite. Version **1.3.4**.
+Built with Electron, React, TypeScript and Vite. Version **1.3.5**.
 
 ![Muify home screen with the sample library playing](docs/screenshots/home.png)
 
@@ -194,28 +194,28 @@ curl -fsSL https://raw.githubusercontent.com/muify/linux/main/install.sh | bash
 This downloads the latest GitHub Release AppImage, verifies its SHA-256 checksum, installs
 it as `~/.local/bin/muify`, and adds the Muify desktop entry (`com.muify.linux.desktop`)
 and icons under `~/.local/share`. Re-run the same command to update. It never touches your
-library (`~/.config/Muify`). Pass `MUIFY_VERSION=v1.3.4` to pin a release, or
+library (`~/.config/Muify`). Pass `MUIFY_VERSION=v1.3.5` to pin a release, or
 `MUIFY_INSTALL_DIR=~/bin` to choose another location.
 
 The desktop entry identity matches Electron's Wayland app ID and X11 `WM_CLASS`
 (`com.muify.linux`), so Ubuntu/GNOME groups the running window with the launcher icon and
 lets you pin Muify to the Dash. Release builds ship raster icons from 16 to 512 px plus a
 vector fallback, and upgrades/removes the legacy v1.0.0 `muify.desktop` entry. If you
-installed v1.0.0, re-run the installer (or reinstall the 1.3.4 `.deb`) and refresh the
+installed v1.0.0, re-run the installer (or reinstall the 1.3.5 `.deb`) and refresh the
 desktop database with `update-desktop-database ~/.local/share/applications` if your
 launcher still shows the old entry.
 
 ### Manual AppImage
 
 ```bash
-chmod +x muify-linux-v1.3.4.AppImage
-./muify-linux-v1.3.4.AppImage
+chmod +x muify-linux-v1.3.5.AppImage
+./muify-linux-v1.3.5.AppImage
 ```
 
 ### Debian / Ubuntu (.deb)
 
 ```bash
-sudo apt install ./muify-linux-v1.3.4.deb
+sudo apt install ./muify-linux-v1.3.5.deb
 muify
 ```
 
@@ -223,7 +223,7 @@ Release checksums are published alongside every build as `sha256sums.txt` and pe
 `.sha256` files:
 
 ```bash
-sha256sum -c muify-linux-v1.3.4.AppImage.sha256
+sha256sum -c muify-linux-v1.3.5.AppImage.sha256
 ```
 
 ### From source
@@ -329,8 +329,8 @@ npm run dist:dir     # unpacked Linux build only
 
 Settings → **Software updates** checks
 `https://api.github.com/repos/muify/linux/releases/latest` with a descriptive
-`User-Agent: Muify/<version> (Linux)`. When **Check automatically once a day** is on,
-automatic checks run at most once every 24 hours: on startup and every six hours while
+`User-Agent: Muify/<version> (Linux)`. When **Check automatically once an hour** is on,
+automatic checks run at most once every hour: on startup and every hour while
 Muify stays open, so a release published during a long session is still noticed. Turn the
 toggle off to disable automatic checks. Manual checks always run immediately. Draft and
 pre-release releases are ignored.
@@ -364,7 +364,7 @@ manager is `src/main/updates.ts`; `src/main/main.ts` only wires dialogs, `shell`
      AppImage atomically. Muify then spawns the new AppImage detached and quits.
    - **Otherwise** (`.deb`, or an AppImage running outside the AppImage runtime): reveal
      the downloaded file in the file manager and show the exact command, e.g.
-     `sudo apt install '/path/to/muify-linux-v1.3.4-x64.deb'`, with a Copy button. A `.deb`
+     `sudo apt install '/path/to/muify-linux-v1.3.5-x64.deb'`, with a Copy button. A `.deb`
      is never written over a running AppImage.
 
 Updates only write inside `<userData>/updates`, a small `update-state.json` cache, and the
@@ -482,14 +482,14 @@ tests/                  Vitest unit tests
 
 ## Releasing
 
-The version lives in `package.json` (`1.3.4`). Pushing a tag `v1.3.4` runs
+The version lives in `package.json` (`1.3.5`). Pushing a tag `v1.3.5` runs
 `.github/workflows/release.yml`, which:
 
 1. verifies the tag matches `package.json`,
 2. runs `npm test`,
 3. builds main + renderer,
 4. packages the AppImage and `.deb` with electron-builder,
-5. renames them to `muify-linux-v1.3.4.AppImage` and `muify-linux-v1.3.4.deb`, writes
+5. renames them to `muify-linux-v1.3.5.AppImage` and `muify-linux-v1.3.5.deb`, writes
    `sha256sums.txt` plus per-asset `.sha256` files,
 6. creates the GitHub Release with `gh release create` and uploads the artifacts.
 

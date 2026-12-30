@@ -9,7 +9,7 @@
 
 | Field | Default | Range / behaviour |
 | --- | --- | --- |
-| `autoCheckUpdates` | `true` | Check releases on launch and every 6 h while open (throttled to once per 24 h) |
+| `autoCheckUpdates` | `true` | Check releases on launch and hourly while open (throttled to once per hour) |
 | `lastUpdateCheckAt` | `null` | Bookkeeping timestamp |
 | `downloadQuality` | `'high'` | `normal \| high \| very_high` preference for licensed sources/archive/cloud quality selection (best effort by source) |
 | `includeRestrictedLicenses` | `false` | Allow archive/source items without confirmed permissive CC/PD licence; UI warning |

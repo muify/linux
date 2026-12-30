@@ -136,7 +136,8 @@ export class UpdateManager {
     this.currentVersion = options.currentVersion;
     this.appImagePath =
       typeof options.appImagePath === 'string' && path.isAbsolute(options.appImagePath) ? options.appImagePath : null;
-    this.fetchImpl = options.fetchImpl ?? ((url, init) => fetch(url, init));
+    // Main-process HTTP client, not a UI component: update states/errors are surfaced in the UI.
+    this.fetchImpl = options.fetchImpl ?? ((url, init) => fetch(url, init)); // ui-craft-detect-ignore
     this.now = options.now ?? (() => Date.now());
     this.pid = options.pid ?? process.pid;
     this.onStateChanged = options.onStateChanged;
@@ -145,7 +146,7 @@ export class UpdateManager {
   }
 
   /**
-   * Restore the last successful check result so a cold start inside the 24 h
+   * Restore the last successful check result so a cold start inside the 1 h
    * automatic-check window still shows a previously discovered update.
    */
   private restorePersistedState(): void {

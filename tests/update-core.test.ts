@@ -317,8 +317,9 @@ describe('update prompt visibility and automatic check schedule', () => {
     expect(shouldShowUpdatePrompt('   ', '1.2.1')).toBe(false);
   });
 
-  it('runs automatic checks only when enabled and 24 hours have elapsed', () => {
+  it('runs automatic checks only when enabled and an hour has elapsed', () => {
     const now = 1_800_000_000_000;
+    expect(UPDATE_CHECK_INTERVAL_MS).toBe(60 * 60 * 1000);
     expect(isAutomaticUpdateCheckDue(false, null, now)).toBe(false);
     expect(isAutomaticUpdateCheckDue(false, now - UPDATE_CHECK_INTERVAL_MS, now)).toBe(false);
     expect(isAutomaticUpdateCheckDue(true, null, now)).toBe(true);

@@ -1080,9 +1080,9 @@ export const fa: Record<TranslationKey, string> = {
   'settings.updates.manualNote': 'دانلودها تأیید و با مراحل روشن برای نصب نمایش داده می‌شوند.',
   'settings.updates.check': 'بررسی به‌روزرسانی‌ها',
   'settings.updates.checking': 'در حال بررسی…',
-  'settings.updates.autoTitle': 'بررسی خودکار روزی یک‌بار',
+  'settings.updates.autoTitle': 'بررسی خودکار هر ساعت یک‌بار',
   'settings.updates.autoDescription':
-    'وقتی Muify اجرا می‌شود و هر شش ساعت تا وقتی باز است، اگر ۲۴ ساعت از آخرین بررسی گذشته باشد، بی‌صدا آخرین انتشار را از GitHub می‌پرسد.',
+    'وقتی Muify اجرا می‌شود و هر ساعت تا وقتی باز است، اگر یک ساعت از آخرین بررسی گذشته باشد، بی‌صدا آخرین انتشار را از GitHub می‌پرسد.',
   'settings.updates.lastChecked': 'آخرین بررسی: {value}',
   'settings.updates.lastCheckedValue': '{relative} ({date})',
   'settings.updates.updateModeAppImage': 'حالت به‌روزرسانی: جایگزینی خودکار AppImage',
@@ -1145,9 +1145,9 @@ export const fa: Record<TranslationKey, string> = {
   'settings.updates.readyTitle': 'آماده برای بررسی به‌روزرسانی',
   'settings.updates.autoOnTitle': 'بررسی خودکار روشن است',
   'settings.updates.lastCheckedInfo':
-    'آخرین بررسی {relative}. Muify هر ۲۴ ساعت یک‌بار GitHub Releases را بررسی می‌کند.',
+    'آخرین بررسی {relative}. Muify هر ساعت یک‌بار GitHub Releases را بررسی می‌کند.',
   'settings.updates.neverCheckedInfo':
-    'Muify هر ۲۴ ساعت یک‌بار GitHub Releases را برای نسخه‌های تازه بررسی می‌کند. برای بررسی فوری «بررسی به‌روزرسانی‌ها» را بزنید.',
+    'Muify هر ساعت یک‌بار GitHub Releases را برای نسخه‌های تازه بررسی می‌کند. برای بررسی فوری «بررسی به‌روزرسانی‌ها» را بزنید.',
   'settings.about.title': 'دربارهٔ Muify',
   'settings.about.description':
     'یک کلاینت موسیقی دسکتاپ محلی برای لینوکس، ساخته‌شده با Electron و فناوری‌های باز وب.',

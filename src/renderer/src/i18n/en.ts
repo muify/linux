@@ -1079,9 +1079,9 @@ export const en = {
   'settings.updates.manualNote': 'Downloads are verified and revealed for installation with clear steps.',
   'settings.updates.check': 'Check for updates',
   'settings.updates.checking': 'Checking…',
-  'settings.updates.autoTitle': 'Check automatically once a day',
+  'settings.updates.autoTitle': 'Check automatically once an hour',
   'settings.updates.autoDescription':
-    'When Muify starts and every six hours while it stays open, it quietly asks GitHub for the latest release if 24 hours have passed since the last check.',
+    'When Muify starts and hourly while it stays open, it quietly asks GitHub for the latest release if an hour has passed since the last check.',
   'settings.updates.lastChecked': 'Last checked: {value}',
   'settings.updates.lastCheckedValue': '{relative} ({date})',
   'settings.updates.updateModeAppImage': 'Update mode: AppImage self-replace',
@@ -1144,9 +1144,9 @@ export const en = {
   'settings.updates.readyTitle': 'Ready to check for updates',
   'settings.updates.autoOnTitle': 'Automatic checks are on',
   'settings.updates.lastCheckedInfo':
-    'Last checked {relative}. Muify checks GitHub Releases once every 24 hours.',
+    'Last checked {relative}. Muify checks GitHub Releases once every hour.',
   'settings.updates.neverCheckedInfo':
-    'Muify checks GitHub Releases for new versions once every 24 hours. Use “Check for updates” to look right now.',
+    'Muify checks GitHub Releases for new versions once every hour. Use “Check for updates” to look right now.',
   'settings.about.title': 'About Muify',
   'settings.about.description':
     'A local-first desktop music client for Linux, built with Electron and open web technology.',
