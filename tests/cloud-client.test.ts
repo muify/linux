@@ -21,7 +21,7 @@ function statsJson() {
 
 describe('cloud state helpers', () => {
   it('normalizes base URLs and rejects unsafe values', () => {
-    expect(normalizeCloudBaseUrl('https://muify.45-135-242-168.nip.io/')).toBe('https://muify.45-135-242-168.nip.io');
+    expect(normalizeCloudBaseUrl('https://api.muify.ir/')).toBe('https://api.muify.ir');
     expect(normalizeCloudBaseUrl('  https://host.example/cloud/  ')).toBe('https://host.example/cloud');
     expect(normalizeCloudBaseUrl('http://127.0.0.1:8787')).toBe('http://127.0.0.1:8787');
     expect(normalizeCloudBaseUrl('ftp://example.com')).toBeNull();
