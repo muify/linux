@@ -6,7 +6,7 @@ import type { SafeStorageAdapter } from '../src/main/account-service';
 import { JsonStore } from '../src/main/store';
 import { defaultAccountStore, sanitizeAccountStore } from '../src/shared/account';
 import type { AccountStatus, AccountStoreData } from '../src/shared/account';
-import { defaultCloudState, sanitizeCloudState } from '../src/shared/cloud';
+import { DEFAULT_CLOUD_BASE_URL, defaultCloudState, sanitizeCloudState } from '../src/shared/cloud';
 import type { CloudState } from '../src/shared/cloud';
 import { makeTempDir } from './helpers';
 
@@ -33,6 +33,7 @@ async function flush(): Promise<void> {
 interface FakeUser {
   id: string;
   email: string | null;
+  username: string;
   password: string;
   displayName: string;
   plan: string;
@@ -83,9 +84,11 @@ class FakeCloudServer {
   readonly calls: RecordedCall[] = [];
   readonly issuedTokens: string[] = [];
   readonly users = new Map<string, FakeUser>();
+  readonly usernameUsers = new Map<string, FakeUser>();
   readonly sessions = new Map<string, FakeSession>();
   readonly captchas = new Map<string, { answer: string; used: boolean }>();
   readonly devices = new Map<string, FakeDevice>();
+  googleEnabled = false;
   requireLoginCaptcha = false;
   failRequests = false;
   private tokenSeq = 0;
@@ -104,6 +107,7 @@ class FakeCloudServer {
     const user: FakeUser = {
       id: `user-${++this.userSeq}`,
       email: normalized,
+      username: '',
       password,
       displayName: displayName ?? normalized.split('@')[0],
       plan,
@@ -113,10 +117,27 @@ class FakeCloudServer {
     return user;
   }
 
+  addUsernameUser(username: string, password: string, plan = 'free', displayName?: string, status = 'active'): FakeUser {
+    const trimmed = username.trim();
+    const normalized = trimmed.toLowerCase();
+    const user: FakeUser = {
+      id: `user-${++this.userSeq}`,
+      email: null,
+      username: trimmed,
+      password,
+      displayName: displayName ?? trimmed,
+      plan,
+      status
+    };
+    this.usernameUsers.set(normalized, user);
+    return user;
+  }
+
   addApiKey(token: string): FakeUser {
     const user: FakeUser = {
       id: `key-${++this.userSeq}`,
       email: null,
+      username: '',
       password: '',
       displayName: 'API key',
       plan: 'member',
@@ -187,6 +208,7 @@ class FakeCloudServer {
     return {
       id: user.id,
       email: user.email,
+      username: user.username || null,
       displayName: user.displayName,
       plan: user.plan,
       status: user.status
@@ -244,6 +266,10 @@ class FakeCloudServer {
     const call: RecordedCall = { path: pathname, method, headers, body };
     this.calls.push(call);
 
+    if (method === 'GET' && pathname === '/v1/auth/config') {
+      return this.json({ googleEnabled: this.googleEnabled, minPasswordLength: 10, captchaRequired: true });
+    }
+
     if (method === 'GET' && pathname === '/v1/auth/captcha') {
       this.captchaSeq += 1;
       const [a, b] = this.pairs[(this.captchaSeq - 1) % this.pairs.length];
@@ -254,23 +280,35 @@ class FakeCloudServer {
     }
 
     if (method === 'POST' && pathname === '/v1/auth/register') {
+      const rawUsername = String(body?.username ?? '').trim();
+      const username = rawUsername.toLowerCase();
       const email = String(body?.email ?? '').trim().toLowerCase();
       const password = String(body?.password ?? '');
+      if (rawUsername && !/^[\p{L}\p{N}._-]{3,32}$/u.test(rawUsername)) {
+        return this.error(400, 'invalid_username', 'Username must be 3-32 characters.');
+      }
       if (password.length < 10) {
         return this.error(400, 'weak_password', 'Password must be at least 10 characters.');
       }
       if (!this.verifyCaptcha(body ?? {})) {
         return this.error(400, 'captcha_invalid', 'That captcha answer is wrong or expired. Try a new one.');
       }
+      if (rawUsername) {
+        if (this.usernameUsers.has(username)) {
+          return this.error(409, 'username_taken', 'That username is already taken.');
+        }
+        const user = this.addUsernameUser(rawUsername, password);
+        return this.json(this.sessionPayload(this.issueSession(user), user));
+      }
       if (this.users.has(email)) {
         return this.error(409, 'email_taken', 'If that email already has an account, sign in instead.');
       }
-      const user = this.addUser(email, password, 'free', typeof body?.displayName === 'string' ? body.displayName : undefined);
+      const user = this.addUser(email, password);
       return this.json(this.sessionPayload(this.issueSession(user), user));
     }
 
     if (method === 'POST' && pathname === '/v1/auth/login') {
-      const email = String(body?.email ?? '').trim().toLowerCase();
+      const identifier = String(body?.identifier ?? body?.email ?? '').trim().toLowerCase();
       const password = String(body?.password ?? '');
       if (this.requireLoginCaptcha) {
         if (!body?.captchaId || body.captchaAnswer === undefined || body.captchaAnswer === null) {
@@ -280,9 +318,11 @@ class FakeCloudServer {
           return this.error(400, 'captcha_invalid', 'That captcha answer is wrong or expired. Try a new one.');
         }
       }
-      const user = this.users.get(email);
+      const user = identifier.includes('@')
+        ? this.users.get(identifier)
+        : this.usernameUsers.get(identifier);
       if (!user || user.password !== password) {
-        return this.error(401, 'invalid_credentials', 'That email or password does not match.');
+        return this.error(401, 'invalid_credentials', 'That username or password does not match.');
       }
       if (user.status !== 'active') {
         return this.error(403, 'account_suspended', 'This account is suspended.');
@@ -484,7 +524,7 @@ describe('AccountService', () => {
     expect(first.captcha).toEqual({ id: 'cap-1', prompt: '7 + 5 = ?' });
 
     const wrong = await h.service.register({
-      email: 'listener@example.com',
+      username: 'listener',
       password: 'correct horse battery',
       captchaId: first.captcha!.id,
       captchaAnswer: '99'
@@ -496,7 +536,7 @@ describe('AccountService', () => {
     expect(wrong.captcha!.prompt).toBe('3 + 4 = ?');
 
     const created = await h.service.register({
-      email: 'listener@example.com',
+      username: 'listener',
       password: 'correct horse battery',
       captchaId: wrong.captcha!.id,
       captchaAnswer: answerFor(wrong.captcha!.prompt)
@@ -505,8 +545,11 @@ describe('AccountService', () => {
     expect(created.status).toMatchObject({
       signedIn: true,
       expired: false,
-      email: 'listener@example.com',
+      email: null,
+      username: 'listener',
+      displayName: 'listener',
       plan: 'free',
+      googleEnabled: false,
       tokenStorage: 'encrypted'
     });
     expect(created.status.usage?.streams).toEqual({ used: 2, limit: 100 });
@@ -519,7 +562,7 @@ describe('AccountService', () => {
 
     const registerCall = h.server.callsFor('/v1/auth/register')[1];
     expect(registerCall.body).toMatchObject({
-      email: 'listener@example.com',
+      username: 'listener',
       client: 'desktop',
       label: 'Test desktop',
       captchaId: 'cap-2',
@@ -529,7 +572,8 @@ describe('AccountService', () => {
     const persistedAccount = JSON.parse(fs.readFileSync(path.join(h.root, 'account.json'), 'utf8'));
     expect(persistedAccount.session).toMatchObject({
       tokenEncrypted: true,
-      email: 'listener@example.com',
+      email: null,
+      displayName: 'listener',
       plan: 'free',
       expired: false
     });
@@ -544,7 +588,7 @@ describe('AccountService', () => {
     expect(meCalls.length).toBeGreaterThanOrEqual(1);
     const authHeader = Object.entries(meCalls[0].headers).find(([key]) => key.toLowerCase() === 'authorization')?.[1];
     expect(authHeader).toBe(`Bearer ${token}`);
-    expect(h.signedIn).toEqual([{ baseUrl: h.server.baseUrl, token }]);
+    expect(h.signedIn).toEqual([{ baseUrl: DEFAULT_CLOUD_BASE_URL, token }]);
   });
 
   it('stores the token in the 0600 account file when Linux safeStorage reports basic_text', async () => {
@@ -556,7 +600,7 @@ describe('AccountService', () => {
       platform: 'linux'
     });
     await h.service.init({ refresh: false });
-    const result = await h.service.login({ email: 'listener@example.com', password: 'correct horse battery' });
+    const result = await h.service.login({ identifier: 'listener@example.com', password: 'correct horse battery' });
     expect(result.ok).toBe(true);
     expect(result.status.tokenStorage).toBe('file');
 
@@ -578,13 +622,13 @@ describe('AccountService', () => {
     const h = await createHarness({ server });
     await h.service.init({ refresh: false });
 
-    const requested = await h.service.login({ email: 'listener@example.com', password: 'correct horse battery' });
+    const requested = await h.service.login({ identifier: 'listener@example.com', password: 'correct horse battery' });
     expect(requested.ok).toBe(false);
     expect(requested.error?.code).toBe('captcha_required');
     expect(requested.captcha?.prompt).toBe('7 + 5 = ?');
 
     const invalid = await h.service.login({
-      email: 'listener@example.com',
+      identifier: 'listener@example.com',
       password: 'correct horse battery',
       captchaId: requested.captcha!.id,
       captchaAnswer: 'not the answer'
@@ -595,7 +639,7 @@ describe('AccountService', () => {
     expect(invalid.captcha!.id).not.toBe(requested.captcha!.id);
 
     const signedIn = await h.service.login({
-      email: 'listener@example.com',
+      identifier: 'listener@example.com',
       password: 'correct horse battery',
       captchaId: invalid.captcha!.id,
       captchaAnswer: answerFor(invalid.captcha!.prompt)
@@ -612,19 +656,19 @@ describe('AccountService', () => {
     const h = await createHarness({ server });
     await h.service.init({ refresh: false });
 
-    const wrong = await h.service.login({ email: 'listener@example.com', password: 'wrong password!!' });
+    const wrong = await h.service.login({ identifier: 'listener@example.com', password: 'wrong password!!' });
     expect(wrong.ok).toBe(false);
     expect(wrong.error?.code).toBe('invalid_credentials');
-    expect(wrong.error?.message).toMatch(/email or password/i);
+    expect(wrong.error?.message).toMatch(/username or password/i);
 
     user.status = 'suspended';
-    const suspended = await h.service.login({ email: 'listener@example.com', password: 'correct horse battery' });
+    const suspended = await h.service.login({ identifier: 'listener@example.com', password: 'correct horse battery' });
     expect(suspended.ok).toBe(false);
     expect(suspended.error?.code).toBe('account_suspended');
     expect(suspended.error?.message).toMatch(/suspended/i);
 
     server.failRequests = true;
-    const offline = await h.service.login({ email: 'listener@example.com', password: 'correct horse battery' });
+    const offline = await h.service.login({ identifier: 'listener@example.com', password: 'correct horse battery' });
     expect(offline.ok).toBe(false);
     expect(offline.error?.code).toBe('network');
     expect(h.service.getStatus().signedIn).toBe(false);
@@ -763,7 +807,7 @@ describe('AccountService', () => {
     server.addUser('listener@example.com', 'correct horse battery');
     const h = await createHarness({ server });
     await h.service.init({ refresh: false });
-    const first = await h.service.login({ email: 'listener@example.com', password: 'correct horse battery' });
+    const first = await h.service.login({ identifier: 'listener@example.com', password: 'correct horse battery' });
     expect(first.ok).toBe(true);
     const firstToken = h.service.getActiveToken();
     expect(firstToken).toBeTruthy();
@@ -776,7 +820,7 @@ describe('AccountService', () => {
     expect(persisted.session.expired).toBe(true);
     expect(persisted.session.email).toBe('listener@example.com');
 
-    const second = await h.service.login({ email: 'listener@example.com', password: 'correct horse battery' });
+    const second = await h.service.login({ identifier: 'listener@example.com', password: 'correct horse battery' });
     expect(second.ok).toBe(true);
     expect(second.status).toMatchObject({ signedIn: true, expired: false });
     expect(h.service.getActiveToken()).not.toBe(firstToken);
@@ -791,7 +835,7 @@ describe('AccountService', () => {
     server.addUser('listener@example.com', 'correct horse battery');
     const h = await createHarness({ server });
     await h.service.init({ refresh: false });
-    const login = await h.service.login({ email: 'listener@example.com', password: 'correct horse battery' });
+    const login = await h.service.login({ identifier: 'listener@example.com', password: 'correct horse battery' });
     expect(login.ok).toBe(true);
     const token = server.issuedTokens[0];
     const meBefore = server.callsFor('/v1/auth/me').length;
@@ -832,7 +876,7 @@ describe('AccountService', () => {
     server.addUser('listener@example.com', 'correct horse battery');
     const h = await createHarness({ server });
     await h.service.init({ refresh: false });
-    await h.service.login({ email: 'listener@example.com', password: 'correct horse battery' });
+    await h.service.login({ identifier: 'listener@example.com', password: 'correct horse battery' });
     const token = h.service.getActiveToken()!;
     const before = h.authChanged();
 
@@ -849,32 +893,25 @@ describe('AccountService', () => {
     expect(account.session).toBeNull();
   });
 
-  it('validates and persists the server URL in cloud state', async () => {
-    const h = await createHarness();
-    await h.service.init({ refresh: false });
-
-    const insecure = await h.service.setBaseUrl('http://example.com');
-    expect(insecure.ok).toBe(false);
-    expect(insecure.error?.code).toBe('invalid_url');
-    expect(h.cloudStore.get().baseUrl).toBe(h.server.baseUrl);
-
-    const loopback = await h.service.setBaseUrl('http://127.0.0.1:8787/');
-    expect(loopback.ok).toBe(true);
-    expect(loopback.status.baseUrl).toBe('http://127.0.0.1:8787');
-    expect(h.cloudStore.get().baseUrl).toBe('http://127.0.0.1:8787');
-
-    const https = await h.service.setBaseUrl('https://cloud.example.test/');
-    expect(https.ok).toBe(true);
-    expect(https.status.baseUrl).toBe('https://cloud.example.test');
-    expect(h.cloudStore.get().baseUrl).toBe('https://cloud.example.test');
-  });
-
-  it('reports an invalid server URL before making auth requests', async () => {
+  it('always uses the built-in cloud endpoint and migrates legacy custom base URLs', async () => {
     const h = await createHarness({ cloudState: { baseUrl: 'http://example.com' } });
     await h.service.init({ refresh: false });
+
+    expect(h.service.getStatus().baseUrl).toBe(DEFAULT_CLOUD_BASE_URL);
+    expect(h.cloudStore.get().baseUrl).toBe(DEFAULT_CLOUD_BASE_URL);
+    expect('setBaseUrl' in h.service).toBe(false);
+
     const captcha = await h.service.getCaptcha();
-    expect(captcha.ok).toBe(false);
-    expect(captcha.error?.code).toBe('invalid_url');
-    expect(h.server.calls).toHaveLength(0);
+    expect(captcha.ok).toBe(true);
+    expect(h.server.callsFor('/v1/auth/captcha')).toHaveLength(1);
+  });
+
+  it('reads Google sign-in availability from /v1/auth/config', async () => {
+    const server = new FakeCloudServer();
+    server.googleEnabled = true;
+    const h = await createHarness({ server });
+    const status = await h.service.init({ refresh: false });
+    expect(status.googleEnabled).toBe(true);
+    expect(server.callsFor('/v1/auth/config')).toHaveLength(1);
   });
 });

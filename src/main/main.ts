@@ -53,9 +53,9 @@ import { applyAlbumTracklist, mergeAlbumProfile, materializeCatalogTrackHit } fr
 import type { CatalogAlbum, CatalogArtist, CatalogTrackHit } from '../shared/catalog';
 import type { LegalSourceMatch } from '../shared/smart-match';
 import { coverIdForUrl } from '../shared/covers';
-import { defaultCloudState, sanitizeCloudState } from '../shared/cloud';
+import { DEFAULT_CLOUD_BASE_URL, defaultCloudState, sanitizeCloudState } from '../shared/cloud';
 import type { CloudState, CloudStatus } from '../shared/cloud';
-import { accountErrorMessage, defaultAccountStore, normalizeAccountBaseUrl, sanitizeAccountStore } from '../shared/account';
+import { defaultAccountStore, sanitizeAccountStore, validAccountUsername } from '../shared/account';
 import type { AccountStoreData, AccountStatus } from '../shared/account';
 import { emptyTelegramState, sanitizeTelegramState } from '../shared/telegram';
 import type { TelegramState, TelegramStatus } from '../shared/telegram';
@@ -134,7 +134,6 @@ const CHANNELS = {
   cloudStreamCacheStatus: 'cloud:stream-cache-status',
   cloudClearStreamCache: 'cloud:stream-cache-clear',
   cloudState: 'cloud:state',
-  accountSetBaseUrl: 'account:set-base-url',
   accountGetCaptcha: 'account:get-captcha',
   accountRegister: 'account:register',
   accountLogin: 'account:login',
@@ -1118,21 +1117,8 @@ function registerIpc(): void {
     return state;
   });
 
-  ipcMain.handle(CHANNELS.cloudConfigure, async (_event, raw: unknown) => {
-    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
-      throw new ValidationError('Invalid cloud configuration.');
-    }
-    const input = raw as Record<string, unknown>;
-    if (typeof input.baseUrl !== 'string') throw new ValidationError('Server URL must be a string.');
-    if (input.token !== undefined && input.token !== null && typeof input.token !== 'string') {
-      throw new ValidationError('API token must be a string.');
-    }
-    const baseUrl = normalizeAccountBaseUrl(input.baseUrl);
-    if (!baseUrl) throw new ValidationError(accountErrorMessage('invalid_url'));
-    const status = await cloudService.configure({
-      baseUrl,
-      token: typeof input.token === 'string' ? input.token : undefined
-    });
+  ipcMain.handle(CHANNELS.cloudConfigure, async () => {
+    const status = await cloudService.configure({ baseUrl: DEFAULT_CLOUD_BASE_URL });
     try {
       const migrated = await accountService.migrateLegacyToken();
       if (migrated) {
@@ -1152,13 +1138,6 @@ function registerIpc(): void {
   // Account authentication
   // -------------------------------------------------------------------------
 
-  ipcMain.handle(CHANNELS.accountSetBaseUrl, async (_event, rawUrl: unknown) => {
-    if (typeof rawUrl !== 'string' || rawUrl.length > 2048) {
-      throw new ValidationError('Enter a valid Cloud server URL.');
-    }
-    return await accountService.setBaseUrl(rawUrl);
-  });
-
   ipcMain.handle(CHANNELS.accountGetCaptcha, async () => {
     return await accountService.getCaptcha();
   });
@@ -1168,8 +1147,8 @@ function registerIpc(): void {
       throw new ValidationError('Invalid account details.');
     }
     const input = raw as Record<string, unknown>;
-    if (typeof input.email !== 'string' || input.email.length === 0 || input.email.length > 320) {
-      throw new ValidationError('Enter a valid email address.');
+    if (typeof input.username !== 'string' || !validAccountUsername(input.username)) {
+      throw new ValidationError('Username must be 3-32 characters using letters, numbers, or . _ -.');
     }
     if (typeof input.password !== 'string' || input.password.length === 0 || input.password.length > 1024) {
       throw new ValidationError('Enter a password.');
@@ -1177,11 +1156,10 @@ function registerIpc(): void {
     const optional = (value: unknown, max: number): string | undefined =>
       typeof value === 'string' && value.length <= max ? value : undefined;
     return await accountService.register({
-      email: input.email,
+      username: input.username.trim(),
       password: input.password,
       captchaId: optional(input.captchaId, 512),
-      captchaAnswer: optional(input.captchaAnswer, 256),
-      displayName: optional(input.displayName, 120)
+      captchaAnswer: optional(input.captchaAnswer, 256)
     });
   });
 
@@ -1190,8 +1168,9 @@ function registerIpc(): void {
       throw new ValidationError('Invalid account details.');
     }
     const input = raw as Record<string, unknown>;
-    if (typeof input.email !== 'string' || input.email.length === 0 || input.email.length > 320) {
-      throw new ValidationError('Enter a valid email address.');
+    const rawIdentifier = typeof input.identifier === 'string' ? input.identifier : input.email;
+    if (typeof rawIdentifier !== 'string' || rawIdentifier.trim().length === 0 || rawIdentifier.length > 320) {
+      throw new ValidationError('Enter your username.');
     }
     if (typeof input.password !== 'string' || input.password.length === 0 || input.password.length > 1024) {
       throw new ValidationError('Enter a password.');
@@ -1199,7 +1178,7 @@ function registerIpc(): void {
     const optional = (value: unknown, max: number): string | undefined =>
       typeof value === 'string' && value.length <= max ? value : undefined;
     return await accountService.login({
-      email: input.email,
+      identifier: rawIdentifier.trim(),
       password: input.password,
       captchaId: optional(input.captchaId, 512),
       captchaAnswer: optional(input.captchaAnswer, 256)

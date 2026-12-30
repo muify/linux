@@ -17,8 +17,7 @@ import type {
   AccountDeviceStartResult,
   AccountLoginInput,
   AccountRegisterInput,
-  AccountStatus,
-  AccountStatusResult
+  AccountStatus
 } from './account';
 import type { TelegramStatus, TelegramSyncResult } from './telegram';
 import type { ImportResult, ImportStatus } from './spotify-import';
@@ -136,7 +135,6 @@ export interface MuifyApi {
   cloudStreamCacheStatus(): Promise<StreamCacheStatus>;
   cloudClearStreamCache(): Promise<boolean>;
 
-  accountSetBaseUrl(url: string): Promise<AccountStatusResult>;
   accountGetCaptcha(): Promise<AccountCaptchaResult>;
   accountRegister(input: AccountRegisterInput): Promise<AccountAuthResult>;
   accountLogin(input: AccountLoginInput): Promise<AccountAuthResult>;
@@ -262,7 +260,6 @@ export const IPC = {
   cloudStreamCacheStatus: 'cloud:stream-cache-status',
   cloudClearStreamCache: 'cloud:stream-cache-clear',
   cloudState: 'cloud:state',
-  accountSetBaseUrl: 'account:set-base-url',
   accountGetCaptcha: 'account:get-captcha',
   accountRegister: 'account:register',
   accountLogin: 'account:login',

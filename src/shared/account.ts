@@ -14,9 +14,16 @@ export interface AccountCaptcha {
 export interface AccountUser {
   id: string;
   email: string | null;
+  username: string;
   displayName: string;
   plan: string;
   status: string;
+}
+
+export const ACCOUNT_USERNAME_RE = /^[\p{L}\p{N}._-]{3,32}$/u;
+
+export function validAccountUsername(raw: string | null | undefined): boolean {
+  return ACCOUNT_USERNAME_RE.test((raw ?? '').trim());
 }
 
 export interface AccountUsageCounter {
@@ -46,11 +53,14 @@ export interface AccountStatus {
   signedIn: boolean;
   expired: boolean;
   email: string | null;
+  username: string | null;
   displayName: string;
   plan: string;
   user: AccountUser | null;
   usage: AccountUsage | null;
   baseUrl: string;
+  /** Server capability flag: Google device-link sign-in is available only when true. */
+  googleEnabled: boolean;
   device: AccountDeviceState | null;
   /** Where the stored session token lives: OS-encrypted, 0600 account file, or none. */
   tokenStorage: 'encrypted' | 'file' | 'none';
@@ -89,18 +99,18 @@ export interface AccountDeviceStartResult {
 }
 
 export interface AccountLoginInput {
-  email: string;
+  /** Username (or legacy email for older accounts). */
+  identifier: string;
   password: string;
   captchaId?: string;
   captchaAnswer?: string;
 }
 
 export interface AccountRegisterInput {
-  email: string;
+  username: string;
   password: string;
   captchaId?: string;
   captchaAnswer?: string;
-  displayName?: string;
 }
 
 export interface AccountStoredSession {
@@ -162,6 +172,7 @@ export function sanitizeAccountUser(raw: unknown): AccountUser | null {
   return {
     id,
     email: email.length > 0 ? email : null,
+    username: safeText(raw.username, 32),
     displayName: safeText(raw.displayName, 120),
     plan: safeText(raw.plan, 40) || 'free',
     status: safeText(raw.status, 40) || 'active'
@@ -274,7 +285,9 @@ export function sanitizeAccountStore(raw: unknown): AccountStoreData | null {
 }
 
 const ACCOUNT_ERROR_MESSAGES: Record<string, string> = {
-  invalid_credentials: 'That email or password doesn’t match. Check them and try again.',
+  invalid_credentials: 'That username or password doesn’t match. Check them and try again.',
+  username_taken: 'That username is already taken. Choose another one.',
+  invalid_username: 'Username must be 3-32 characters using letters, numbers, or . _ -.',
   email_taken: 'An account already exists for that email. Switch to Sign in instead.',
   weak_password: 'Choose a stronger password of at least 10 characters.',
   invalid_email: 'Enter a valid email address.',
@@ -282,12 +295,12 @@ const ACCOUNT_ERROR_MESSAGES: Record<string, string> = {
   captcha_invalid: 'That captcha answer is wrong or expired. Use the new one and try again.',
   rate_limited: 'Too many attempts. Wait a minute and try again.',
   account_suspended: 'This account is suspended.',
-  google_unavailable: 'Google sign-in isn’t available on this server. Sign in with email and password or use the device code page.',
+  google_unavailable: 'Google sign-in isn’t available right now. Use your username and password.',
   unauthorized: 'Your session has expired. Sign in again.',
   invalid_code: 'That device code is wrong or has expired.',
-  network: 'Couldn’t reach the Cloud server. Check your connection and the Server URL.',
+  network: 'Couldn’t reach Muify Cloud. Check your connection.',
   timeout: 'The Cloud server took too long to respond. Try again.',
-  invalid_url: 'Enter a valid https:// Server URL (http:// is only allowed for localhost).',
+  invalid_url: 'The cloud server address is not valid.',
   invalid_response: 'The Cloud server returned an unexpected response.',
   server_error: 'The Cloud server had a problem. Try again shortly.',
   bad_request: 'The Cloud server could not accept that request.',

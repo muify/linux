@@ -13,7 +13,7 @@ import {
 } from '../i18n/backend';
 import { normalizeTelegramProxyUrl } from '../../../shared/telegram';
 import type { CloudStats } from '../../../shared/cloud';
-import { accountPlanLabel } from '../../../shared/account';
+import { accountPlanLabel, validAccountUsername } from '../../../shared/account';
 import type { AccountCaptcha } from '../../../shared/account';
 import { useLibrary } from '../state/library';
 import { useToast } from '../state/toast';
@@ -114,7 +114,6 @@ export function CloudArchiveCard() {
     syncCloud,
     cancelCloudSync,
     disconnectCloud,
-    setAccountBaseUrl,
     getAccountCaptcha,
     registerAccount,
     loginAccount,
@@ -124,31 +123,24 @@ export function CloudArchiveCard() {
     signOutAccount
   } = useLibrary();
   const { toast } = useToast();
-  const [serverUrl, setServerUrl] = useState(account.baseUrl || cloud.baseUrl);
   const [mode, setMode] = useState<'login' | 'register'>('login');
-  const [email, setEmail] = useState(account.email ?? '');
+  const [username, setUsername] = useState(account.username ?? '');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [captcha, setCaptcha] = useState<AccountCaptcha | null>(null);
   const [captchaAnswer, setCaptchaAnswer] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
-  const [serverError, setServerError] = useState<string | null>(null);
-  const [token, setToken] = useState('');
-  const [advancedError, setAdvancedError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [deviceStarting, setDeviceStarting] = useState(false);
   const [captchaLoading, setCaptchaLoading] = useState(false);
-  const [apiBusy, setApiBusy] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
   const [connectingCloud, setConnectingCloud] = useState(false);
+  const googleEnabled = account.googleEnabled;
 
   useEffect(() => {
-    setServerUrl(account.baseUrl || cloud.baseUrl);
-  }, [account.baseUrl, cloud.baseUrl]);
-
-  useEffect(() => {
-    if (account.email) setEmail(account.email);
-  }, [account.email]);
+    if (account.username) setUsername(account.username);
+  }, [account.username]);
 
   useEffect(() => {
     if (account.expired) setMode('login');
@@ -158,23 +150,11 @@ export function CloudArchiveCard() {
   const expired = account.expired;
   const connected = cloud.enabled && cloud.hasToken;
   const busy =
-    submitting || deviceStarting || captchaLoading || apiBusy || signingOut || disconnecting || connectingCloud || cloud.syncing;
+    submitting || deviceStarting || captchaLoading || signingOut || disconnecting || connectingCloud || cloud.syncing;
   const planLabel = localizeAccountPlan(t, account.plan);
   const usage = account.usage;
   const isMember = accountPlanLabel(account.plan) !== 'Free';
   const device = account.device;
-
-  const commitBaseUrl = async (): Promise<{ ok: boolean; error?: string }> => {
-    const result = await setAccountBaseUrl(serverUrl.trim());
-    if (!result.ok) {
-      const message = localizeAccountError(t, result.error, 'sources.cloud.auth.invalidServerUrl');
-      setServerError(message);
-      return { ok: false, error: message };
-    }
-    setServerError(null);
-    setServerUrl(result.status.baseUrl);
-    return { ok: true };
-  };
 
   const refreshCaptcha = async (): Promise<void> => {
     if (captchaLoading) return;
@@ -196,24 +176,14 @@ export function CloudArchiveCard() {
     setAuthError(null);
     setCaptcha(null);
     setCaptchaAnswer('');
-    if (next === 'register') {
-      const base = await commitBaseUrl();
-      if (base.ok) await refreshCaptcha();
-    }
-  };
-
-  const handleServerBlur = async () => {
-    if (busy) return;
-    if (serverUrl.trim() === (account.baseUrl || cloud.baseUrl)) return;
-    const base = await commitBaseUrl();
-    if (base.ok && mode === 'register' && !captcha) await refreshCaptcha();
+    setPassword('');
+    setConfirmPassword('');
+    if (next === 'register') await refreshCaptcha();
   };
 
   const handleGoogle = async () => {
-    if (busy) return;
+    if (busy || !googleEnabled) return;
     setAuthError(null);
-    const base = await commitBaseUrl();
-    if (!base.ok) return;
     setDeviceStarting(true);
     const result = await startAccountDeviceFlow();
     setDeviceStarting(false);
@@ -226,12 +196,25 @@ export function CloudArchiveCard() {
     event.preventDefault();
     if (busy) return;
     setAuthError(null);
-    if (email.trim().length === 0) {
-      setAuthError(t('sources.cloud.auth.enterEmail'));
+    const cleanUsername = username.trim();
+    if (cleanUsername.length === 0) {
+      setAuthError(t('sources.cloud.auth.enterUsername'));
+      return;
+    }
+    if (mode === 'register' && !validAccountUsername(cleanUsername)) {
+      setAuthError(t('sources.cloud.auth.usernameInvalid'));
       return;
     }
     if (password.length === 0) {
       setAuthError(t('sources.cloud.auth.enterPassword'));
+      return;
+    }
+    if (mode === 'register' && confirmPassword.length === 0) {
+      setAuthError(t('sources.cloud.auth.enterConfirmPassword'));
+      return;
+    }
+    if (mode === 'register' && confirmPassword !== password) {
+      setAuthError(t('sources.cloud.auth.passwordMismatch'));
       return;
     }
     if (mode === 'register' && !captcha) {
@@ -243,24 +226,17 @@ export function CloudArchiveCard() {
       return;
     }
     setSubmitting(true);
-    const base = await commitBaseUrl();
-    if (!base.ok) {
-      setSubmitting(false);
-      return;
-    }
-    const input = {
-      email: email.trim(),
-      password,
-      ...(captcha ? { captchaId: captcha.id, captchaAnswer: captchaAnswer.trim() } : {})
-    };
-    const result = mode === 'register' ? await registerAccount(input) : await loginAccount(input);
+    const captchaFields = captcha ? { captchaId: captcha.id, captchaAnswer: captchaAnswer.trim() } : {};
+    const result = mode === 'register'
+      ? await registerAccount({ username: cleanUsername, password, ...captchaFields })
+      : await loginAccount({ identifier: cleanUsername, password, ...captchaFields });
     setSubmitting(false);
     if (result.ok) {
       setPassword('');
+      setConfirmPassword('');
       setCaptcha(null);
       setCaptchaAnswer('');
       setAuthError(null);
-      setServerError(null);
       toast(mode === 'register' ? t('sources.cloud.auth.createdToast') : t('sources.cloud.auth.signedInToast'), 'success');
       if (mode === 'register') setMode('login');
       return;
@@ -271,21 +247,6 @@ export function CloudArchiveCard() {
       setCaptchaAnswer('');
     } else if (result.error?.code === 'captcha_required' || result.error?.code === 'captcha_invalid') {
       await refreshCaptcha();
-    }
-  };
-
-  const handleApiSubmit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (busy) return;
-    setAdvancedError(null);
-    setApiBusy(true);
-    const result = await configureCloud({ baseUrl: serverUrl.trim(), token: token.trim() });
-    setApiBusy(false);
-    if (result.ok) {
-      setToken('');
-      toast(t('sources.cloud.auth.connectedToast', { host: hostLabel(serverUrl) }), 'success');
-    } else {
-      setAdvancedError(result.error ?? t('sources.cloud.auth.connectError'));
     }
   };
 
@@ -317,26 +278,32 @@ export function CloudArchiveCard() {
     await signOutAccount();
     setSigningOut(false);
     setPassword('');
+    setConfirmPassword('');
     setCaptcha(null);
     setCaptchaAnswer('');
     setAuthError(null);
   };
 
-  const renderProfile = () => (
-    <div className="account-profile">
-      <div className="account-profile__identity">
-        <strong>{account.displayName || account.email || t('sources.cloud.accountFallback')}</strong>
-        <span className="selectable">
-          {account.email ?? t('sources.cloud.signedInTo', { host: hostLabel(account.baseUrl || cloud.baseUrl) })}
+  const renderProfile = () => {
+    const handle = account.username ? `@${account.username}` : account.email;
+    const display = account.displayName || handle || t('sources.cloud.accountFallback');
+    const secondary = handle && handle !== display
+      ? handle
+      : t('sources.cloud.signedInTo', { host: hostLabel(account.baseUrl || cloud.baseUrl) });
+    return (
+      <div className="account-profile">
+        <div className="account-profile__identity">
+          <strong>{display}</strong>
+          <span className="selectable">{secondary}</span>
+        </div>
+        <span
+          className={cx('account-plan-badge', accountPlanLabel(account.plan) === 'Free' ? 'account-plan-badge--free' : 'account-plan-badge--member')}
+        >
+          {planLabel}
         </span>
       </div>
-      <span
-        className={cx('account-plan-badge', accountPlanLabel(account.plan) === 'Free' ? 'account-plan-badge--free' : 'account-plan-badge--member')}
-      >
-        {planLabel}
-      </span>
-    </div>
-  );
+    );
+  };
 
   const renderUsage = () => {
     if (!usage) {
@@ -418,33 +385,6 @@ export function CloudArchiveCard() {
 
   const renderAuthPanel = () => (
     <div className="source-form">
-      <label className="field">
-        <span className="field__label">{t('sources.cloud.auth.serverUrl')}</span>
-        <input
-          className="input"
-          type="url"
-          value={serverUrl}
-          onChange={(event) => {
-            setServerUrl(event.target.value);
-            if (serverError) setServerError(null);
-            setCaptcha(null);
-            setCaptchaAnswer('');
-          }}
-          onBlur={() => void handleServerBlur()}
-          placeholder="https://muify.example"
-          autoComplete="off"
-          spellCheck={false}
-          disabled={busy}
-          aria-invalid={Boolean(serverError)}
-        />
-        <span className="field__hint field__hint--left">{t('sources.cloud.auth.serverHint')}</span>
-      </label>
-      {serverError ? (
-        <p className="form-error" role="alert">
-          {serverError}
-        </p>
-      ) : null}
-
       <div className="account-tabs" role="tablist" aria-label={t('sources.cloud.auth.tabsAria')}>
         <button
           type="button"
@@ -473,11 +413,13 @@ export function CloudArchiveCard() {
           type="button"
           className="btn btn--outline account-google"
           onClick={() => void handleGoogle()}
-          disabled={busy || device?.status === 'pending'}
+          disabled={busy || !googleEnabled || device?.status === 'pending'}
         >
           {deviceStarting ? t('sources.cloud.auth.openingBrowser') : t('sources.cloud.auth.google')}
         </button>
-        <span className="settings-summary">{t('sources.cloud.auth.googleHint')}</span>
+        <span className="settings-summary">
+          {t(googleEnabled ? 'sources.cloud.auth.googleHint' : 'sources.cloud.auth.googleDisabledHint')}
+        </span>
       </div>
 
       {renderDevicePanel()}
@@ -489,18 +431,19 @@ export function CloudArchiveCard() {
       <form className="source-form" onSubmit={(event) => void handleAuthSubmit(event)} noValidate>
         <div className="source-form__grid">
           <label className="field">
-            <span className="field__label">{t('sources.cloud.auth.email')}</span>
+            <span className="field__label">{t('sources.cloud.auth.username')}</span>
             <input
               className="input"
-              type="email"
-              inputMode="email"
+              type="text"
               autoComplete="username"
-              value={email}
+              autoCapitalize="none"
+              spellCheck={false}
+              value={username}
               onChange={(event) => {
-                setEmail(event.target.value);
+                setUsername(event.target.value);
                 if (authError) setAuthError(null);
               }}
-              placeholder="you@example.com"
+              placeholder={t('sources.cloud.auth.usernamePlaceholder')}
               disabled={busy}
               aria-invalid={Boolean(authError)}
             />
@@ -525,6 +468,25 @@ export function CloudArchiveCard() {
             />
           </label>
         </div>
+
+        {mode === 'register' ? (
+          <label className="field">
+            <span className="field__label">{t('sources.cloud.auth.confirmPassword')}</span>
+            <input
+              className="input"
+              type="password"
+              autoComplete="new-password"
+              value={confirmPassword}
+              onChange={(event) => {
+                setConfirmPassword(event.target.value);
+                if (authError) setAuthError(null);
+              }}
+              placeholder={t('sources.cloud.auth.confirmPasswordPlaceholder')}
+              disabled={busy}
+              aria-invalid={Boolean(authError)}
+            />
+          </label>
+        ) : null}
 
         {mode === 'register' || captcha ? (
           <div className="account-captcha">
@@ -582,8 +544,10 @@ export function CloudArchiveCard() {
             className="btn btn--primary"
             disabled={
               busy ||
-              email.trim().length === 0 ||
+              username.trim().length === 0 ||
               password.length === 0 ||
+              (mode === 'register' && confirmPassword.length === 0) ||
+              (mode === 'register' && confirmPassword !== password) ||
               (mode === 'register' && !captcha) ||
               Boolean(captcha && captchaAnswer.trim().length === 0)
             }
@@ -593,41 +557,6 @@ export function CloudArchiveCard() {
           </button>
         </div>
       </form>
-
-      <details className="account-advanced">
-        <summary>{t('sources.cloud.auth.advanced')}</summary>
-        <form className="source-form account-advanced__body" onSubmit={(event) => void handleApiSubmit(event)} noValidate>
-          <label className="field">
-            <span className="field__label">{t('sources.cloud.auth.apiToken')}</span>
-            <input
-              className="input"
-              type="password"
-              value={token}
-              onChange={(event) => {
-                setToken(event.target.value);
-                if (advancedError) setAdvancedError(null);
-              }}
-              placeholder={cloud.hasToken ? t('sources.cloud.auth.apiTokenPlaceholderSaved') : 'mfy_…'}
-              autoComplete="off"
-              spellCheck={false}
-              disabled={busy}
-              aria-invalid={Boolean(advancedError)}
-            />
-            <span className="field__hint field__hint--left">{t('sources.cloud.auth.apiTokenHint')}</span>
-          </label>
-          {advancedError ? (
-            <p className="form-error" role="alert">
-              {advancedError}
-            </p>
-          ) : null}
-          <div className="source-actions">
-            <button type="submit" className="btn btn--outline" disabled={busy || token.trim().length === 0}>
-              <CheckCircleIcon size={18} />
-              {apiBusy ? t('common.connecting') : connected ? t('sources.cloud.auth.saveConnection') : t('sources.cloud.auth.connectApiKey')}
-            </button>
-          </div>
-        </form>
-      </details>
     </div>
   );
 

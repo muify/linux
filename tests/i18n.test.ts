@@ -58,10 +58,12 @@ describe('account error code localization', () => {
     const t: TFunction = (key, vars) => translate('fa', key, vars);
     const localized = localizeAccountError(t, {
       code: 'invalid_credentials',
-      message: 'That email or password doesn’t match. Check them and try again.'
+      message: 'That username or password doesn’t match. Check them and try again.'
     });
-    expect(localized).toContain('ایمیل');
-    expect(localized).not.toContain('That email');
+    expect(localized).toContain('نام کاربری');
+    expect(localized).not.toContain('That username');
+    expect(localizeAccountError(t, { code: 'username_taken', message: '' })).toContain('نام کاربری');
+    expect(localizeAccountError(t, { code: 'invalid_username', message: '' })).toContain('نام کاربری');
 
     const en: TFunction = (key, vars) => translate('en', key, vars);
     expect(localizeAccountError(en, { code: 'network', message: '' })).toBe(

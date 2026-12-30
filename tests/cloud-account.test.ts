@@ -11,7 +11,7 @@ import { JsonStore } from '../src/main/store';
 import { sanitizeLibraryData, sanitizePlaylistsForSave } from '../src/main/validation';
 import { defaultAccountStore, sanitizeAccountStore } from '../src/shared/account';
 import type { AccountStoreData } from '../src/shared/account';
-import { defaultCloudState, sanitizeCloudState } from '../src/shared/cloud';
+import { DEFAULT_CLOUD_BASE_URL, defaultCloudState, sanitizeCloudState } from '../src/shared/cloud';
 import type { CloudState } from '../src/shared/cloud';
 import { emptyLibrary } from '../src/shared/types';
 import type { LibraryData, PlaylistsData } from '../src/shared/types';
@@ -22,7 +22,7 @@ afterEach(() => {
   for (const dir of temps.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
-const BASE = 'https://cloud.example.test';
+const BASE = DEFAULT_CLOUD_BASE_URL;
 const ACCOUNT_TOKEN = 'mfs_account_session_token_123';
 
 function statsJson() {
@@ -101,14 +101,18 @@ async function createIntegrationHarness() {
     const json = (body: unknown, status = 200) =>
       new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
+    if (pathname === '/v1/auth/config') {
+      return json({ googleEnabled: false, minPasswordLength: 10, captchaRequired: true });
+    }
     if (pathname === '/v1/auth/captcha') return json({ id: 'cap-1', prompt: '7 + 5 = ?' });
     if (pathname === '/v1/auth/register') {
       return json({
         token: ACCOUNT_TOKEN,
         user: {
           id: 'user-1',
-          email: 'listener@example.com',
-          displayName: 'Listener',
+          email: null,
+          username: 'listener',
+          displayName: 'listener',
           plan: 'free',
           status: 'active'
         },
@@ -130,7 +134,7 @@ async function createIntegrationHarness() {
       return json({
         kind: 'user',
         plan: 'free',
-        user: { id: 'user-1', email: 'listener@example.com', displayName: 'Listener', plan: 'free', status: 'active' },
+        user: { id: 'user-1', email: null, username: 'listener', displayName: 'listener', plan: 'free', status: 'active' },
         usage: {
           day: '2026-12-29',
           resetsInMs: 3_600_000,
@@ -247,7 +251,7 @@ describe('CloudService + account session token', () => {
     const captcha = await h.accountService.getCaptcha();
     expect(captcha.ok).toBe(true);
     const created = await h.accountService.register({
-      email: 'listener@example.com',
+      username: 'listener',
       password: 'correct horse battery',
       captchaId: captcha.captcha!.id,
       captchaAnswer: '12'
@@ -268,7 +272,7 @@ describe('CloudService + account session token', () => {
     expect(h.accountService.getStatus()).toMatchObject({
       signedIn: false,
       expired: true,
-      email: 'listener@example.com'
+      username: 'listener'
     });
     expect(h.accountService.getActiveToken()).toBeNull();
     expect(h.cloudService.status()).toMatchObject({ enabled: true, hasToken: false });

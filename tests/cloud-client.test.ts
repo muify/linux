@@ -2,7 +2,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { CloudClient, CloudClientError } from '../src/main/cloud-client';
-import { cleanCloudToken, defaultCloudState, normalizeCloudBaseUrl, sanitizeCloudState } from '../src/shared/cloud';
+import { DEFAULT_CLOUD_BASE_URL, cleanCloudToken, defaultCloudState, normalizeCloudBaseUrl, sanitizeCloudState } from '../src/shared/cloud';
 
 const BASE = 'https://muify.example.test';
 const TOKEN = 'mfy_test_secret_token_1234567890';
@@ -46,7 +46,7 @@ describe('cloud state helpers', () => {
       enabled: false,
       token: '',
       includeUnavailableTracks: false,
-      baseUrl: '',
+      baseUrl: DEFAULT_CLOUD_BASE_URL,
       pendingStatusTrackIds: [],
       pendingOfflineDownloadIds: []
     });

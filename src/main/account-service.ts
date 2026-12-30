@@ -3,7 +3,6 @@ import {
   ACCOUNT_STORE_VERSION,
   accountErrorMessage,
   cleanAccountToken,
-  normalizeAccountBaseUrl,
   safeAccountBrowserUrl
 } from '../shared/account';
 import type {
@@ -16,10 +15,10 @@ import type {
   AccountLoginInput,
   AccountRegisterInput,
   AccountStatus,
-  AccountStatusResult,
   AccountStoreData,
   AccountStoredSession
 } from '../shared/account';
+import { DEFAULT_CLOUD_BASE_URL } from '../shared/cloud';
 import type { CloudState } from '../shared/cloud';
 import type { JsonStore } from './store';
 import { AccountClient, AccountClientError } from './account-client';
@@ -59,6 +58,7 @@ export class AccountService {
 
   private session: AccountStoredSession | null = null;
   private token: string | null = null;
+  private googleEnabled = false;
   private device: AccountDeviceState | null = null;
   private deviceCode: string | null = null;
   private deviceTimer: unknown = null;
@@ -84,6 +84,7 @@ export class AccountService {
   async init(options: { refresh?: boolean } = {}): Promise<AccountStatus> {
     await this.deps.store.load();
     await this.deps.cloudStore.load();
+    await this.ensureBuiltInBaseUrlInternal();
     const stored = this.deps.store.get();
     this.session = stored.session ? { ...stored.session } : null;
     this.token = this.session ? this.decodeToken(this.session) : null;
@@ -94,11 +95,33 @@ export class AccountService {
       await this.saveStoredSession(this.session);
     }
     await this.migrateLegacyTokenInternal();
+    await this.refreshConfigInternal();
     if (options.refresh !== false && this.token) {
       await this.refreshMeInternal();
     }
     this.emit();
     return this.getStatus();
+  }
+
+  /** Cloud server URLs are built in; migrate any old custom URL to the built-in origin. */
+  private async ensureBuiltInBaseUrlInternal(): Promise<void> {
+    const cloud = this.deps.cloudStore.get();
+    if (cloud.baseUrl === DEFAULT_CLOUD_BASE_URL) return;
+    try {
+      await this.deps.cloudStore.save({ ...cloud, baseUrl: DEFAULT_CLOUD_BASE_URL });
+    } catch {
+      // Best-effort migration; requireBaseUrl() still uses the built-in URL.
+    }
+  }
+
+  private async refreshConfigInternal(): Promise<void> {
+    try {
+      const config = await this.clientFor(this.storedBaseUrl()).getConfig();
+      this.googleEnabled = config.googleEnabled === true;
+    } catch {
+      // Keep the safe default (Google disabled) when the config check fails.
+      this.googleEnabled = false;
+    }
   }
 
   /** Moves a legacy plaintext cloud token out of CloudState into the account store. */
@@ -137,11 +160,13 @@ export class AccountService {
       signedIn: Boolean(session && !session.expired && this.token),
       expired: Boolean(session?.expired),
       email: session?.email ?? null,
+      username: session?.user?.username?.trim() || null,
       displayName: session?.displayName ?? '',
       plan: session?.plan ?? '',
       user: session?.user ?? null,
       usage: session?.usage ?? null,
       baseUrl: this.storedBaseUrl(),
+      googleEnabled: this.googleEnabled,
       device: this.device ? { ...this.device } : null,
       tokenStorage: session ? (session.tokenEncrypted ? 'encrypted' : 'file') : 'none'
     };
@@ -151,37 +176,6 @@ export class AccountService {
   getActiveToken(): string | null {
     if (!this.session || this.session.expired || !this.token) return null;
     return this.token;
-  }
-
-  async setBaseUrl(raw: string): Promise<AccountStatusResult> {
-    const normalized = normalizeAccountBaseUrl(raw);
-    if (!normalized) {
-      return {
-        ok: false,
-        status: this.getStatus(),
-        error: { code: 'invalid_url', message: accountErrorMessage('invalid_url') }
-      };
-    }
-    const cloud = this.deps.cloudStore.get();
-    if (cloud.baseUrl !== normalized) {
-      this.clearDeviceFlowInternal();
-      try {
-        await this.deps.cloudStore.save({ ...cloud, baseUrl: normalized });
-      } catch {
-        return {
-          ok: false,
-          status: this.getStatus(),
-          error: { code: 'storage', message: 'Couldn’t save the Server URL. Try again.' }
-        };
-      }
-      try {
-        await this.deps.onAuthChanged?.();
-      } catch {
-        // Cloud status refresh is best-effort.
-      }
-    }
-    this.emit();
-    return { ok: true, status: this.getStatus() };
   }
 
   async getCaptcha(): Promise<AccountCaptchaResult> {
@@ -201,11 +195,10 @@ export class AccountService {
     const client = this.clientFor(base.baseUrl);
     try {
       const payload = await client.register({
-        email: typeof input.email === 'string' ? input.email : '',
+        username: typeof input.username === 'string' ? input.username : '',
         password: typeof input.password === 'string' ? input.password : '',
         captchaId: this.optionalText(input.captchaId),
-        captchaAnswer: this.optionalText(input.captchaAnswer),
-        displayName: this.optionalText(input.displayName)
+        captchaAnswer: this.optionalText(input.captchaAnswer)
       });
       await this.completeSignIn(payload);
       return { ok: true, status: this.getStatus() };
@@ -220,7 +213,7 @@ export class AccountService {
     const client = this.clientFor(base.baseUrl);
     try {
       const payload = await client.login({
-        email: typeof input.email === 'string' ? input.email : '',
+        identifier: typeof input.identifier === 'string' ? input.identifier : '',
         password: typeof input.password === 'string' ? input.password : '',
         captchaId: this.optionalText(input.captchaId),
         captchaAnswer: this.optionalText(input.captchaAnswer)
@@ -511,20 +504,11 @@ export class AccountService {
   }
 
   private requireBaseUrl(): { baseUrl: string } | { error: AccountError } {
-    const raw = this.storedBaseUrl();
-    const normalized = normalizeAccountBaseUrl(raw);
-    if (!normalized) {
-      return { error: { code: 'invalid_url', message: accountErrorMessage('invalid_url') } };
-    }
-    return { baseUrl: normalized };
+    return { baseUrl: this.storedBaseUrl() };
   }
 
   private storedBaseUrl(): string {
-    try {
-      return this.deps.cloudStore.get().baseUrl;
-    } catch {
-      return '';
-    }
+    return DEFAULT_CLOUD_BASE_URL;
   }
 
   private clientFor(baseUrl: string): AccountClient {

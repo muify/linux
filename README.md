@@ -8,7 +8,7 @@ It works fully offline; metadata enrichment, Internet Archive discovery, contain
 are optional features you configure or invoke yourself. Implementation-neutral client specs
 live in [`docs/specs/`](docs/specs/README.md).
 
-Built with Electron, React, TypeScript and Vite. Version **1.3.3**.
+Built with Electron, React, TypeScript and Vite. Version **1.3.4**.
 
 ![Muify home screen with the sample library playing](docs/screenshots/home.png)
 
@@ -123,12 +123,11 @@ Built with Electron, React, TypeScript and Vite. Version **1.3.3**.
   focus rings, semantic tables/tabs/menus, native `<dialog>` modals with focus trapping and
   Escape handling, keyboard-navigable context menus (Shift+F10 / ContextMenu key on track
   lists and cards), and reduced-motion support.
-- **Cloud archive (optional)** — Settings → Cloud archive connects to a Muify Cloud Provider
-  with a server URL (blank by default, no hardcoded address). Sign in with email and password
-  or continue with Google through the browser device-approval flow; the session token is
-  encrypted with Electron's `safeStorage` when available (never in the library). Manual API
-  keys remain available under Advanced (stored only in the local data folder, never shown
-  again).
+- **Cloud archive (optional)** — Settings → Cloud archive connects to the built-in Muify Cloud
+  service (no server-URL box). Sign in or create an account with a username and password
+  (confirmation required) entirely in the app; Google is shown but disabled while the server
+  has no OAuth credentials. The session token is encrypted with Electron's `safeStorage` when
+  available (never in the library), and no manual API-key box is shown.
   Sync merges the archive manifests (`/v1/archive/{artists,albums,tracks}`) into the library
   with cloud precedence on conflicts while keeping local-only tracks, folders and playlists.
   Cloud-linked tracks stream through the `muify://` protocol with bearer auth and Range
@@ -195,28 +194,28 @@ curl -fsSL https://raw.githubusercontent.com/muify/linux/main/install.sh | bash
 This downloads the latest GitHub Release AppImage, verifies its SHA-256 checksum, installs
 it as `~/.local/bin/muify`, and adds the Muify desktop entry (`com.muify.linux.desktop`)
 and icons under `~/.local/share`. Re-run the same command to update. It never touches your
-library (`~/.config/Muify`). Pass `MUIFY_VERSION=v1.3.3` to pin a release, or
+library (`~/.config/Muify`). Pass `MUIFY_VERSION=v1.3.4` to pin a release, or
 `MUIFY_INSTALL_DIR=~/bin` to choose another location.
 
 The desktop entry identity matches Electron's Wayland app ID and X11 `WM_CLASS`
 (`com.muify.linux`), so Ubuntu/GNOME groups the running window with the launcher icon and
 lets you pin Muify to the Dash. Release builds ship raster icons from 16 to 512 px plus a
 vector fallback, and upgrades/removes the legacy v1.0.0 `muify.desktop` entry. If you
-installed v1.0.0, re-run the installer (or reinstall the 1.3.3 `.deb`) and refresh the
+installed v1.0.0, re-run the installer (or reinstall the 1.3.4 `.deb`) and refresh the
 desktop database with `update-desktop-database ~/.local/share/applications` if your
 launcher still shows the old entry.
 
 ### Manual AppImage
 
 ```bash
-chmod +x muify-linux-v1.3.3.AppImage
-./muify-linux-v1.3.3.AppImage
+chmod +x muify-linux-v1.3.4.AppImage
+./muify-linux-v1.3.4.AppImage
 ```
 
 ### Debian / Ubuntu (.deb)
 
 ```bash
-sudo apt install ./muify-linux-v1.3.3.deb
+sudo apt install ./muify-linux-v1.3.4.deb
 muify
 ```
 
@@ -224,7 +223,7 @@ Release checksums are published alongside every build as `sha256sums.txt` and pe
 `.sha256` files:
 
 ```bash
-sha256sum -c muify-linux-v1.3.3.AppImage.sha256
+sha256sum -c muify-linux-v1.3.4.AppImage.sha256
 ```
 
 ### From source
@@ -365,7 +364,7 @@ manager is `src/main/updates.ts`; `src/main/main.ts` only wires dialogs, `shell`
      AppImage atomically. Muify then spawns the new AppImage detached and quits.
    - **Otherwise** (`.deb`, or an AppImage running outside the AppImage runtime): reveal
      the downloaded file in the file manager and show the exact command, e.g.
-     `sudo apt install '/path/to/muify-linux-v1.3.3-x64.deb'`, with a Copy button. A `.deb`
+     `sudo apt install '/path/to/muify-linux-v1.3.4-x64.deb'`, with a Copy button. A `.deb`
      is never written over a running AppImage.
 
 Updates only write inside `<userData>/updates`, a small `update-state.json` cache, and the
@@ -483,14 +482,14 @@ tests/                  Vitest unit tests
 
 ## Releasing
 
-The version lives in `package.json` (`1.3.3`). Pushing a tag `v1.3.3` runs
+The version lives in `package.json` (`1.3.4`). Pushing a tag `v1.3.4` runs
 `.github/workflows/release.yml`, which:
 
 1. verifies the tag matches `package.json`,
 2. runs `npm test`,
 3. builds main + renderer,
 4. packages the AppImage and `.deb` with electron-builder,
-5. renames them to `muify-linux-v1.3.3.AppImage` and `muify-linux-v1.3.3.deb`, writes
+5. renames them to `muify-linux-v1.3.4.AppImage` and `muify-linux-v1.3.4.deb`, writes
    `sha256sums.txt` plus per-asset `.sha256` files,
 6. creates the GitHub Release with `gh release create` and uploads the artifacts.
 

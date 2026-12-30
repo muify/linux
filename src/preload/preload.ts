@@ -70,7 +70,6 @@ const CHANNELS = {
   cloudStreamCacheStatus: 'cloud:stream-cache-status',
   cloudClearStreamCache: 'cloud:stream-cache-clear',
   cloudState: 'cloud:state',
-  accountSetBaseUrl: 'account:set-base-url',
   accountGetCaptcha: 'account:get-captcha',
   accountRegister: 'account:register',
   accountLogin: 'account:login',
@@ -205,8 +204,6 @@ const api: MuifyApi = {
   cloudStreamCacheStatus: (): Promise<StreamCacheStatus> => ipcRenderer.invoke(CHANNELS.cloudStreamCacheStatus),
   cloudClearStreamCache: (): Promise<boolean> => ipcRenderer.invoke(CHANNELS.cloudClearStreamCache),
 
-  accountSetBaseUrl: (url: string): Promise<AccountStatusResult> =>
-    ipcRenderer.invoke(CHANNELS.accountSetBaseUrl, url),
   accountGetCaptcha: (): Promise<AccountCaptchaResult> => ipcRenderer.invoke(CHANNELS.accountGetCaptcha),
   accountRegister: (input: AccountRegisterInput): Promise<AccountAuthResult> =>
     ipcRenderer.invoke(CHANNELS.accountRegister, input),

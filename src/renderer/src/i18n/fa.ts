@@ -1321,8 +1321,14 @@ export const fa: Record<TranslationKey, string> = {
   'sources.cloud.auth.google': 'ادامه با Google',
   'sources.cloud.auth.openingBrowser': 'در حال باز کردن مرورگر…',
   'sources.cloud.auth.googleHint':
-    'صفحهٔ حساب Muify را در مرورگر باز می‌کند — برای تکمیل ورود از مرورگر کد را تأیید کنید.',
-  'sources.cloud.auth.divider': 'یا با ایمیل و گذرواژه',
+    'برای اتصال این دستگاه با گوگل، مرورگر را باز می‌کند.',
+  'sources.cloud.auth.googleDisabledHint':
+    'ورود با گوگل در حال حاضر غیرفعال است. با نام کاربری و گذرواژه وارد شوید.',
+  'sources.cloud.auth.divider': 'یا با نام کاربری و گذرواژه',
+  'sources.cloud.auth.username': 'نام کاربری',
+  'sources.cloud.auth.usernamePlaceholder': 'نام کاربری شما',
+  'sources.cloud.auth.confirmPassword': 'تکرار گذرواژه',
+  'sources.cloud.auth.confirmPasswordPlaceholder': 'گذرواژه را دوباره وارد کنید',
   'sources.cloud.auth.email': 'ایمیل',
   'sources.cloud.auth.password': 'گذرواژه',
   'sources.cloud.auth.passwordHint': 'دست‌کم ۱۰ نویسه',
@@ -1342,6 +1348,10 @@ export const fa: Record<TranslationKey, string> = {
     'برای کلیدهای API قدیمی. همراه با نشانی سرور بالا استفاده می‌شود و فقط در پوشهٔ دادهٔ محلی Muify ذخیره می‌شود.',
   'sources.cloud.auth.saveConnection': 'ذخیرهٔ اتصال',
   'sources.cloud.auth.connectApiKey': 'اتصال با کلید API',
+  'sources.cloud.auth.enterUsername': 'نام کاربری خود را وارد کنید.',
+  'sources.cloud.auth.usernameInvalid': 'نام کاربری باید ۳ تا ۳۲ نویسه باشد و فقط حروف، عدد و . _ - داشته باشد.',
+  'sources.cloud.auth.enterConfirmPassword': 'تکرار گذرواژه را وارد کنید.',
+  'sources.cloud.auth.passwordMismatch': 'گذرواژه و تکرار آن یکسان نیستند.',
   'sources.cloud.auth.enterEmail': 'نشانی ایمیل خود را وارد کنید.',
   'sources.cloud.auth.enterPassword': 'گذرواژهٔ خود را وارد کنید.',
   'sources.cloud.auth.loadingQuestion': 'در حال بارگذاری پرسش امنیتی — لحظه‌ای دیگر دوباره امتحان کنید.',
@@ -1568,7 +1578,9 @@ export const fa: Record<TranslationKey, string> = {
   // -------------------------------------------------------------------------
   // Account server error codes (shared/account.ts)
   // -------------------------------------------------------------------------
-  'account.error.invalid_credentials': 'آن ایمیل یا گذرواژه مطابقت ندارد. آن‌ها را بررسی کنید و دوباره امتحان کنید.',
+  'account.error.invalid_credentials': 'آن نام کاربری یا گذرواژه مطابقت ندارد. آن‌ها را بررسی کنید و دوباره امتحان کنید.',
+  'account.error.username_taken': 'این نام کاربری قبلاً گرفته شده است. نام دیگری انتخاب کنید.',
+  'account.error.invalid_username': 'نام کاربری باید ۳ تا ۳۲ نویسه باشد و فقط حروف، عدد و . _ - داشته باشد.',
   'account.error.email_taken': 'حسابی با این ایمیل از قبل وجود دارد. به‌جای آن «ورود» را انتخاب کنید.',
   'account.error.weak_password': 'گذرواژه‌ای قوی‌تر با دست‌کم ۱۰ نویسه انتخاب کنید.',
   'account.error.invalid_email': 'نشانی ایمیل معتبر وارد کنید.',
@@ -1578,11 +1590,11 @@ export const fa: Record<TranslationKey, string> = {
   'account.error.rate_limited': 'تلاش‌های زیادی انجام شد. یک دقیقه صبر کنید و دوباره امتحان کنید.',
   'account.error.account_suspended': 'این حساب تعلیق شده است.',
   'account.error.google_unavailable':
-    'ورود با Google در این سرور در دسترس نیست. با ایمیل و گذرواژه وارد شوید یا از صفحهٔ کد دستگاه استفاده کنید.',
+    'ورود با Google در حال حاضر در دسترس نیست. با نام کاربری و گذرواژه وارد شوید.',
   'account.error.unauthorized': 'نشست شما منقضی شد. دوباره وارد شوید.',
   'account.error.invalid_code': 'آن کد دستگاه نادرست یا منقضی است.',
   'account.error.network':
-    'به سرور Cloud نرسیدیم. اتصال خود و نشانی سرور را بررسی کنید.',
+    'به Muify Cloud دسترسی پیدا نشد. اتصال خود را بررسی کنید.',
   'account.error.timeout': 'سرور Cloud بیش از حد طول کشید. دوباره امتحان کنید.',
   'account.error.invalid_url':
     'نشانی سرور https:// معتبر وارد کنید (http:// فقط برای localhost مجاز است).',

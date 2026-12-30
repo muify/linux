@@ -45,7 +45,8 @@ function makeFetch(handler: (call: RecordedCall) => Response | Promise<Response>
 
 const USER = {
   id: 'user-1',
-  email: 'listener@example.com',
+  email: null,
+  username: 'listener',
   displayName: 'Listener',
   plan: 'free',
   status: 'active'
@@ -84,6 +85,8 @@ describe('account shared helpers', () => {
   it('maps server error codes to inline messages', () => {
     const codes = [
       'invalid_credentials',
+      'username_taken',
+      'invalid_username',
       'email_taken',
       'weak_password',
       'captcha_required',
@@ -96,7 +99,8 @@ describe('account shared helpers', () => {
     const messages = codes.map((code) => accountErrorMessage(code));
     for (const message of messages) expect(message.length).toBeGreaterThan(10);
     expect(new Set(messages).size).toBe(codes.length);
-    expect(accountErrorMessage('invalid_credentials')).toMatch(/email or password/i);
+    expect(accountErrorMessage('invalid_credentials')).toMatch(/username or password/i);
+    expect(accountErrorMessage('username_taken')).toMatch(/username/i);
     expect(accountErrorMessage('email_taken')).toMatch(/already exists/i);
     expect(accountErrorMessage('captcha_required')).toMatch(/captcha/i);
     expect(accountErrorMessage('account_suspended')).toMatch(/suspended/i);
@@ -146,43 +150,49 @@ describe('AccountClient', () => {
     expect(calls[0].method).toBe('GET');
   });
 
-  it('registers a native desktop session with captcha fields', async () => {
+  it('reads auth config capabilities', async () => {
+    const { fetchImpl, calls } = makeFetch(() => jsonResponse({ googleEnabled: true }));
+    const client = new AccountClient(BASE, fetchImpl);
+    await expect(client.getConfig()).resolves.toEqual({ googleEnabled: true });
+    expect(calls[0].url).toBe(`${BASE}/v1/auth/config`);
+    expect(calls[0].method).toBe('GET');
+  });
+
+  it('registers a native desktop session with username and captcha fields', async () => {
     const { fetchImpl, calls } = makeFetch(() =>
       jsonResponse({ token: 'mfs_token_1', user: USER, usage: USAGE, csrfToken: 'csrf', session: { id: 's1' } })
     );
     const client = new AccountClient(BASE, fetchImpl, 'Test desktop');
     const payload = await client.register({
-      email: ' listener@example.com ',
+      username: ' listener ',
       password: 'correct horse battery',
       captchaId: 'cap-1',
-      captchaAnswer: '12',
-      displayName: 'Listener'
+      captchaAnswer: '12'
     });
     expect(payload).toMatchObject({ token: 'mfs_token_1', plan: 'free' });
-    expect(payload.user).toMatchObject({ email: 'listener@example.com', plan: 'free' });
+    expect(payload.user).toMatchObject({ username: 'listener', email: null, plan: 'free' });
     expect(payload.usage?.streams).toEqual({ used: 3, limit: 100 });
     const call = calls[0];
     expect(call.url).toBe(`${BASE}/v1/auth/register`);
     expect(call.method).toBe('POST');
     expect(call.headers['Content-Type']).toBe('application/json');
     expect(call.body).toEqual({
-      email: 'listener@example.com',
+      username: 'listener',
       password: 'correct horse battery',
       client: 'desktop',
       label: 'Test desktop',
       captchaId: 'cap-1',
-      captchaAnswer: '12',
-      displayName: 'Listener'
+      captchaAnswer: '12'
     });
   });
 
   it('logs in and sends optional captcha fields only when provided', async () => {
     const { fetchImpl, calls } = makeFetch(() => jsonResponse({ token: 'mfs_token_2', user: USER, usage: USAGE }));
     const client = new AccountClient(BASE, fetchImpl);
-    await client.login({ email: 'listener@example.com', password: 'pw' });
-    expect(calls[0].body).toMatchObject({ client: 'desktop', label: 'Muify Linux desktop' });
+    await client.login({ identifier: 'listener', password: 'pw' });
+    expect(calls[0].body).toMatchObject({ identifier: 'listener', client: 'desktop', label: 'Muify Linux desktop' });
     expect(calls[0].body).not.toHaveProperty('captchaId');
-    await client.login({ email: 'listener@example.com', password: 'pw', captchaId: 'cap-2', captchaAnswer: '9' });
+    await client.login({ identifier: 'listener', password: 'pw', captchaId: 'cap-2', captchaAnswer: '9' });
     expect(calls[1].body).toMatchObject({ captchaId: 'cap-2', captchaAnswer: '9' });
   });
 
@@ -202,7 +212,7 @@ describe('AccountClient', () => {
         jsonResponse({ error: { code, message: 'server detail' } }, status)
       );
       const client = new AccountClient(BASE, fetchImpl);
-      const error = await client.login({ email: 'a@b.test', password: 'pw' }).catch((caught) => caught);
+      const error = await client.login({ identifier: 'listener', password: 'pw' }).catch((caught) => caught);
       expect(error).toBeInstanceOf(AccountClientError);
       expect(error).toMatchObject({ status, code });
       expect(error.message).toBe(accountErrorMessage(code));
@@ -291,7 +301,7 @@ describe('AccountClient', () => {
   it('rejects malformed auth responses', async () => {
     const { fetchImpl } = makeFetch(() => jsonResponse({ user: USER }));
     const client = new AccountClient(BASE, fetchImpl);
-    const error = await client.login({ email: 'a@b.test', password: 'pw' }).catch((caught) => caught);
+    const error = await client.login({ identifier: 'listener', password: 'pw' }).catch((caught) => caught);
     expect(error).toBeInstanceOf(AccountClientError);
     expect(error).toMatchObject({ code: 'invalid_response' });
   });

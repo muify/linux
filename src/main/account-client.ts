@@ -53,18 +53,21 @@ export type AccountDevicePollPayload =
   | { status: 'denied'; message: string };
 
 export interface AccountRegisterRequest {
-  email: string;
+  username: string;
   password: string;
   captchaId?: string;
   captchaAnswer?: string;
-  displayName?: string;
 }
 
 export interface AccountLoginRequest {
-  email: string;
+  identifier: string;
   password: string;
   captchaId?: string;
   captchaAnswer?: string;
+}
+
+export interface AccountConfigPayload {
+  googleEnabled: boolean;
 }
 
 const USER_AGENT = 'Muify/1.0 (Linux; local music client)';
@@ -175,6 +178,14 @@ export class AccountClient {
     return parsed;
   }
 
+  async getConfig(): Promise<AccountConfigPayload> {
+    const raw = await this.requestJson('/v1/auth/config');
+    if (!isRecord(raw)) {
+      throw new AccountClientError(accountErrorMessage('invalid_response'), 200, 'invalid_response');
+    }
+    return { googleEnabled: raw.googleEnabled === true };
+  }
+
   async getCaptcha(): Promise<AccountCaptcha> {
     const raw = await this.requestJson('/v1/auth/captcha');
     const captcha = sanitizeAccountCaptcha(raw);
@@ -186,21 +197,20 @@ export class AccountClient {
 
   async register(input: AccountRegisterRequest): Promise<AccountSessionPayload> {
     const body: Record<string, unknown> = {
-      email: input.email.trim(),
+      username: input.username.trim(),
       password: input.password,
       client: ACCOUNT_CLIENT,
       label: this.label
     };
     if (input.captchaId !== undefined) body.captchaId = input.captchaId;
     if (input.captchaAnswer !== undefined) body.captchaAnswer = input.captchaAnswer;
-    if (input.displayName !== undefined) body.displayName = input.displayName;
     const raw = await this.requestJson('/v1/auth/register', { method: 'POST', body });
     return parseSessionPayload(raw);
   }
 
   async login(input: AccountLoginRequest): Promise<AccountSessionPayload> {
     const body: Record<string, unknown> = {
-      email: input.email.trim(),
+      identifier: input.identifier.trim(),
       password: input.password,
       client: ACCOUNT_CLIENT,
       label: this.label

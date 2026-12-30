@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   albumNeedsCloudRequest,
   cloudStatusFromState,
+  DEFAULT_CLOUD_BASE_URL,
   defaultCloudState,
   idleCloudProgress,
   sanitizeCloudState,
@@ -40,7 +41,7 @@ describe('cloud state model', () => {
     expect(initial).toEqual({
       version: 1,
       enabled: false,
-      baseUrl: '',
+      baseUrl: DEFAULT_CLOUD_BASE_URL,
       token: '',
       includeUnavailableTracks: false,
       lastSyncAt: null,

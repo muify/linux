@@ -1,11 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { artistIdFor, resolveTracks } from '../../../shared/library';
-import { albumNeedsCloudRequest } from '../../../shared/cloud';
 import { DetailActions } from '../components/DetailActions';
 import { CoverArt } from '../components/CoverArt';
 import { AlbumCard } from '../components/LibraryCards';
 import { useAlbumMenu } from '../components/menus';
-import { DownloadIcon, EmptyCloudIcon, RefreshIcon } from '../components/Icons';
+import { DownloadIcon, RefreshIcon } from '../components/Icons';
 import { NotFound } from '../components/NotFound';
 import { SectionHeader } from '../components/Cards';
 import { TrackList } from '../components/TrackList';
@@ -193,17 +192,6 @@ export function AlbumScreen({ albumId }: { albumId: string }) {
         onMore={(button) => albumMenu.openFromButton(button, album)}
         moreLabel={t('common.moreOptionsFor', { name: album.title })}
       >
-        {missingIds.length > 0 && albumNeedsCloudRequest(tracks, cloud) ? (
-          <span
-            className="cloud-request-indicator detail-actions__cloud-request"
-            role="img"
-            aria-label={t('cloud.request')}
-            title={t('cloud.request')}
-          >
-            <EmptyCloudIcon size={16} />
-            <span className="cloud-request-indicator__label">{t('cloud.request')}</span>
-          </span>
-        ) : null}
         {missingIds.length > 0 ? (
           <button
             type="button"

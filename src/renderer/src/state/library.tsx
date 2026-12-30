@@ -9,8 +9,7 @@ import type {
   AccountDeviceStartResult,
   AccountLoginInput,
   AccountRegisterInput,
-  AccountStatus,
-  AccountStatusResult
+  AccountStatus
 } from '../../../shared/account';
 import type { TelegramStatus } from '../../../shared/telegram';
 import type { ImportResult, ImportStatus } from '../../../shared/spotify-import';
@@ -137,7 +136,6 @@ interface LibraryContextValue {
   syncCloud: () => Promise<boolean>;
   cancelCloudSync: () => Promise<boolean>;
   disconnectCloud: () => Promise<boolean>;
-  setAccountBaseUrl: (baseUrl: string) => Promise<AccountStatusResult>;
   getAccountCaptcha: () => Promise<AccountCaptchaResult>;
   registerAccount: (input: AccountRegisterInput) => Promise<AccountAuthResult>;
   loginAccount: (input: AccountLoginInput) => Promise<AccountAuthResult>;
@@ -744,20 +742,6 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
     }
   }, [toast, t, language ]);
 
-  const setAccountBaseUrl = useCallback(async (baseUrl: string): Promise<AccountStatusResult> => {
-    try {
-      const result = await window.muify.accountSetBaseUrl(baseUrl);
-      setAccount(result.status);
-      return result;
-    } catch (error) {
-      return {
-        ok: false,
-        status: accountRef.current,
-        error: { code: 'invalid_url', message: localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.invalidServerUrl'))) }
-      };
-    }
-  }, [, t, language ]);
-
   const getAccountCaptcha = useCallback(async (): Promise<AccountCaptchaResult> => {
     try {
       const result = await window.muify.accountGetCaptcha();
@@ -1156,7 +1140,6 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
       syncCloud,
       cancelCloudSync,
       disconnectCloud,
-      setAccountBaseUrl,
       getAccountCaptcha,
       registerAccount,
       loginAccount,
@@ -1237,7 +1220,6 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
       syncCloud,
       cancelCloudSync,
       disconnectCloud,
-      setAccountBaseUrl,
       getAccountCaptcha,
       registerAccount,
       loginAccount,

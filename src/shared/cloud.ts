@@ -6,6 +6,9 @@ import type { Track } from './types';
 
 export type { CloudStats };
 
+/** Built-in Muify Cloud endpoint (accounts and cloud sync are not user-configurable). */
+export const DEFAULT_CLOUD_BASE_URL = 'https://muify.45-135-242-168.nip.io';
+
 /** Maximum persisted pending cloud track ids per set. */
 export const MAX_PENDING_CLOUD_IDS = 500;
 /** Maximum length of a single pending cloud track id. */
@@ -195,7 +198,7 @@ export function defaultCloudState(): CloudState {
   return {
     version: 1,
     enabled: false,
-    baseUrl: '',
+    baseUrl: DEFAULT_CLOUD_BASE_URL,
     token: '',
     includeUnavailableTracks: false,
     lastSyncAt: null,

@@ -1317,8 +1317,14 @@ export const en = {
   'sources.cloud.auth.google': 'Continue with Google',
   'sources.cloud.auth.openingBrowser': 'Opening browser…',
   'sources.cloud.auth.googleHint':
-    'Opens the Muify account page in your browser — approve the code to finish any browser-based sign-in.',
-  'sources.cloud.auth.divider': 'or use email and password',
+    'Opens your browser to link this device with Google.',
+  'sources.cloud.auth.googleDisabledHint':
+    'Google sign-in is currently disabled. Use your username and password.',
+  'sources.cloud.auth.divider': 'or with username and password',
+  'sources.cloud.auth.username': 'Username',
+  'sources.cloud.auth.usernamePlaceholder': 'Your username',
+  'sources.cloud.auth.confirmPassword': 'Confirm password',
+  'sources.cloud.auth.confirmPasswordPlaceholder': 'Type your password again',
   'sources.cloud.auth.email': 'Email',
   'sources.cloud.auth.password': 'Password',
   'sources.cloud.auth.passwordHint': 'at least 10 characters',
@@ -1338,6 +1344,10 @@ export const en = {
     'For legacy API keys. Used with the Server URL above and stored only in Muify’s local data folder.',
   'sources.cloud.auth.saveConnection': 'Save connection',
   'sources.cloud.auth.connectApiKey': 'Connect with API key',
+  'sources.cloud.auth.enterUsername': 'Enter your username.',
+  'sources.cloud.auth.usernameInvalid': 'Username must be 3-32 characters using letters, numbers, or . _ -.',
+  'sources.cloud.auth.enterConfirmPassword': 'Confirm your password.',
+  'sources.cloud.auth.passwordMismatch': 'Passwords do not match.',
   'sources.cloud.auth.enterEmail': 'Enter your email address.',
   'sources.cloud.auth.enterPassword': 'Enter your password.',
   'sources.cloud.auth.loadingQuestion': 'Loading the security question — try again in a moment.',
@@ -1565,7 +1575,9 @@ export const en = {
   // -------------------------------------------------------------------------
   // Account server error codes (shared/account.ts)
   // -------------------------------------------------------------------------
-  'account.error.invalid_credentials': 'That email or password doesn’t match. Check them and try again.',
+  'account.error.invalid_credentials': 'That username or password doesn’t match. Check them and try again.',
+  'account.error.username_taken': 'That username is already taken. Choose another one.',
+  'account.error.invalid_username': 'Username must be 3-32 characters using letters, numbers, or . _ -.',
   'account.error.email_taken': 'An account already exists for that email. Switch to Sign in instead.',
   'account.error.weak_password': 'Choose a stronger password of at least 10 characters.',
   'account.error.invalid_email': 'Enter a valid email address.',
@@ -1575,10 +1587,10 @@ export const en = {
   'account.error.rate_limited': 'Too many attempts. Wait a minute and try again.',
   'account.error.account_suspended': 'This account is suspended.',
   'account.error.google_unavailable':
-    'Google sign-in isn’t available on this server. Sign in with email and password or use the device code page.',
+    'Google sign-in isn’t available right now. Use your username and password.',
   'account.error.unauthorized': 'Your session has expired. Sign in again.',
   'account.error.invalid_code': 'That device code is wrong or has expired.',
-  'account.error.network': 'Couldn’t reach the Cloud server. Check your connection and the Server URL.',
+  'account.error.network': 'Couldn’t reach Muify Cloud. Check your connection.',
   'account.error.timeout': 'The Cloud server took too long to respond. Try again.',
   'account.error.invalid_url':
     'Enter a valid https:// Server URL (http:// is only allowed for localhost).',
