@@ -1438,6 +1438,9 @@ export const en = {
   'sources.spotify.metaUpdated': ', {count} updated',
   'sources.spotify.metaPlaylists': ' • +{count} playlists',
   'sources.spotify.metaLiked': ' • +{count} liked',
+  'sources.spotify.metaSkipped': ' • {count} unnamed playlists skipped',
+  'sources.spotify.skippedNote':
+    'Unnamed playlist records from a Spotify Account Data export are skipped. Tracks that only appeared in those records are still imported into your library without a playlist.',
   'sources.spotify.emptyTitle': 'No Spotify backup imported yet',
   'sources.spotify.emptyDescription':
     'Imported tracks stay metadata-only until you add audio by importing local files, downloading from the cloud archive, or using Telegram. Playlists and Liked Songs from the backup are merged into your library without deleting anything you already have.',
@@ -1529,7 +1532,8 @@ export const en = {
   'state.spotifyNothingNew': 'No new tracks were added.',
   'state.spotifyPartUpdated': ', {count} updated',
   'state.spotifyPartPlaylists': ', +{count} playlists',
-  'state.spotifyPartBackup': '{name}: +{added} tracks{updated}{playlists}',
+  'state.spotifyPartSkipped': ', {count} unnamed playlists skipped',
+  'state.spotifyPartBackup': '{name}: +{added} tracks{updated}{playlists}{skipped}',
 
   // -------------------------------------------------------------------------
   // Activity / updates / player / toast

@@ -191,6 +191,56 @@ describe('ImportService', () => {
     ]);
   });
 
+  it('skips unnamed Account Data playlists, reports the count, and keeps their tracks', async () => {
+    const h = createHarness();
+    await Promise.all([h.libraryStore.load(), h.playlistStore.load(), h.importStore.load()]);
+    const dir = path.join(h.root, 'spotify_backup');
+    fs.mkdirSync(path.join(dir, 'Spotify Account Data'), { recursive: true });
+    const unnamed = {
+      playlists: [
+        {
+          name: 'Road Trip',
+          items: [{ track: { trackName: 'Song A', artistName: 'Band A', albumName: 'Record A', trackUri: 'spotify:track:4cOdK2wGLETKBW3PvgPWqT' } }]
+        },
+        {
+          name: '',
+          items: [{ track: { trackName: 'Skipped Only', artistName: 'Band S', albumName: 'Record S', trackUri: 'spotify:track:SKIPPEDONLY1' } }]
+        },
+        {
+          name: '\t ',
+          items: [{ track: { trackName: 'Whitespace Only', artistName: 'Band W', albumName: 'Record W', trackUri: 'spotify:track:SPACEONLY1' } }]
+        }
+      ]
+    };
+    fs.writeFileSync(path.join(dir, 'Spotify Account Data', 'Playlist1.json'), JSON.stringify(unnamed));
+    fs.writeFileSync(
+      path.join(dir, 'Spotify Account Data', 'YourLibrary.json'),
+      JSON.stringify({ tracks: [{ artist: 'Band C', album: 'Record C', track: 'Song C', uri: 'spotify:track:7dt6x5M1jzdTEt8oCbisTK' }] })
+    );
+
+    const result = await h.service.importPaths([dir]);
+    expect(result.playlistsSkipped).toBe(2);
+    expect(result.backups[0]).toMatchObject({
+      backupName: 'Spotify Account Data',
+      playlistsCreated: 1,
+      playlistsSkipped: 2,
+      tracksAdded: 4,
+      likedAdded: 1
+    });
+    const savedStatus = JSON.parse(fs.readFileSync(path.join(h.root, 'imports.json'), 'utf8'));
+    expect(savedStatus.backups[0].playlistsSkipped).toBe(2);
+    const plan = h.playlistService.get().playlists;
+    expect(plan.map((playlist) => playlist.name)).toEqual(['Road Trip']);
+    const titles = Object.values(h.libraryService.getLibrary().tracks).map((track) => track.title).sort();
+    expect(titles).toEqual(['Skipped Only', 'Song A', 'Song C', 'Whitespace Only'].sort());
+
+    const second = await h.service.importPaths([dir]);
+    expect(second.playlistsCreated).toBe(0);
+    expect(second.playlistsSkipped).toBe(2);
+    expect(h.playlistService.get().playlists).toHaveLength(1);
+    expect(Object.keys(h.libraryService.getLibrary().tracks)).toHaveLength(4);
+  });
+
   it('is idempotent on re-import and replaces the report for the same backup', async () => {
     const h = createHarness();
     await Promise.all([h.libraryStore.load(), h.playlistStore.load(), h.importStore.load()]);

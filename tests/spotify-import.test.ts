@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   applyImportedBackups,
-  parseSpotifyBackupFiles
+  parseSpotifyBackupFiles,
+  sanitizeImportStatus
 } from '../src/shared/spotify-import';
 import { coverIdForUrl } from '../src/shared/covers';
 import { makeLibrary, makePlaylist, makePlaylists, makeTrack, trackIdFor } from './helpers';
@@ -78,6 +79,30 @@ function accountPlaylistJson(): string {
         ]
       },
       { name: 'Empty Mix', items: [] }
+    ]
+  });
+}
+
+function unnamedAccountPlaylistJson(): string {
+  return JSON.stringify({
+    playlists: [
+      {
+        name: 'Road Trip',
+        items: [{ track: { trackName: 'Song A', artistName: 'Band A', albumName: 'Record A', trackUri: uriA } }]
+      },
+      {
+        name: '',
+        items: [{ track: { trackName: 'Exclusive Empty', artistName: 'Band E', albumName: 'Record E', trackUri: 'spotify:track:EMPTYONLY1' } }]
+      },
+      {
+        name: 'Night Drive',
+        items: [{ track: { trackName: 'Song B', artistName: 'Band B', albumName: 'Record B', trackUri: uriB } }]
+      },
+      {
+        name: '   \t  ',
+        items: [{ track: { trackName: 'Exclusive Space', artistName: 'Band S', albumName: 'Record S', trackUri: 'spotify:track:SPACEONLY1' } }]
+      },
+      { name: '', items: [] }
     ]
   });
 }
@@ -242,6 +267,91 @@ describe('parseSpotifyBackupFiles', () => {
     expect(parsedBundle.tracks[0]).toMatchObject({ title: 'Bundle Song', durationMs: 123000 });
     expect(parsedBundle.playlists[0].trackIds).toEqual([parsedBundle.tracks[0].id]);
     expect(parsedBundle.likedTrackIds).toEqual([parsedBundle.tracks[0].id]);
+  });
+
+  it('skips empty-name and whitespace-only Account Data playlists while retaining their tracks', () => {
+    const files = [{ name: 'Spotify Account Data/Playlist1.json', text: unnamedAccountPlaylistJson() }];
+    const backups = parseSpotifyBackupFiles(files);
+    expect(backups).toHaveLength(1);
+    const backup = backups[0];
+    expect(backup.skippedPlaylists).toBe(3);
+    expect(backup.playlists.map((playlist) => playlist.name)).toEqual(['Road Trip', 'Night Drive']);
+    expect(backup.tracks.map((track) => track.title).sort()).toEqual(
+      ['Exclusive Empty', 'Exclusive Space', 'Song A', 'Song B'].sort()
+    );
+
+    const applied = applyImportedBackups(makeLibrary([]), makePlaylists(), backups, 1000);
+    expect(applied.summaries[0]).toMatchObject({
+      kind: 'account-data',
+      tracksAdded: 4,
+      playlistsCreated: 2,
+      playlistsSkipped: 3
+    });
+    const importedTitles = Object.values(applied.library.tracks).map((track) => track.title).sort();
+    expect(importedTitles).toEqual(['Exclusive Empty', 'Exclusive Space', 'Song A', 'Song B'].sort());
+    expect(applied.playlists.playlists.map((playlist) => playlist.name)).toEqual(['Road Trip', 'Night Drive']);
+
+    const withUnnamed = parseSpotifyBackupFiles(files, { includeUnnamedAccountPlaylists: true })[0];
+    expect(withUnnamed.skippedPlaylists).toBe(0);
+    expect(withUnnamed.playlists.map((playlist) => playlist.name)).toEqual([
+      'Road Trip',
+      'Untitled Playlist',
+      'Night Drive',
+      'Untitled Playlist',
+      'Untitled Playlist'
+    ]);
+    expect(withUnnamed.playlists.filter((playlist) => playlist.originalNameMissing)).toHaveLength(3);
+    // Named playlist IDs stay identical whether unnamed records are skipped or included.
+    expect(
+      withUnnamed.playlists.filter((playlist) => !playlist.originalNameMissing).map((playlist) => playlist.id)
+    ).toEqual(backup.playlists.map((playlist) => playlist.id));
+  });
+
+  it('keeps repeated Account Data imports idempotent when unnamed records are skipped', () => {
+    const backups = parseSpotifyBackupFiles([
+      { name: 'Spotify Account Data/Playlist1.json', text: unnamedAccountPlaylistJson() }
+    ]);
+    const first = applyImportedBackups(makeLibrary([]), makePlaylists(), backups, 1000);
+    expect(first.playlists.playlists).toHaveLength(2);
+    expect(Object.keys(first.library.tracks)).toHaveLength(4);
+    const second = applyImportedBackups(first.library, first.playlists, backups, 2000);
+    expect(Object.keys(second.library.tracks)).toHaveLength(4);
+    expect(second.playlists.playlists).toHaveLength(2);
+    expect(second.summaries[0]).toMatchObject({
+      tracksAdded: 0,
+      tracksUpdated: 0,
+      playlistsCreated: 0,
+      playlistsUpdated: 0,
+      playlistsSkipped: 3
+    });
+  });
+
+  it('sanitizes skipped playlist counts for new and legacy import reports', () => {
+    const sanitized = sanitizeImportStatus({
+      version: 1,
+      lastImportAt: 500,
+      backups: [
+        {
+          backupName: 'Spotify Account Data',
+          kind: 'account-data',
+          sourceLabel: 'backup',
+          tracksAdded: 4,
+          playlistsCreated: 2,
+          playlistsSkipped: 7,
+          importedAt: 500
+        },
+        {
+          backupName: 'Spotify Extended Streaming History',
+          kind: 'extended-history',
+          sourceLabel: 'legacy',
+          tracksAdded: 2,
+          importedAt: 400
+        }
+      ]
+    });
+    expect(sanitized).not.toBeNull();
+    expect(sanitized!.backups[0].playlistsSkipped).toBe(7);
+    expect(sanitized!.backups[1].playlistsSkipped).toBe(0);
   });
 
   it('recognises both supplied backup shapes when passed together and ignores unrelated files', () => {

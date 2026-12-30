@@ -1027,7 +1027,10 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
             playlists:
               backup.playlistsCreated + backup.playlistsUpdated
                 ? t('state.spotifyPartPlaylists', { count: formatNumber(language, backup.playlistsCreated) })
-                : ''
+                : '',
+            skipped: backup.playlistsSkipped
+              ? t('state.spotifyPartSkipped', { count: formatNumber(language, backup.playlistsSkipped) })
+              : ''
           })
         );
         toast(parts.length > 0 ? t('state.spotifyImported', { parts: parts.join(' · ') }) : t('state.spotifyNothingNew'), 'success');

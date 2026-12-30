@@ -34,6 +34,13 @@ export interface ImportedBackupPlaylist {
   name: string;
   description: string;
   trackIds: string[];
+  /** True when a Spotify Account Data record had no name and was included for recovery analysis. */
+  originalNameMissing?: boolean;
+}
+
+export interface ParseSpotifyBackupOptions {
+  /** Recovery-only: include empty-name Account Data playlist records instead of skipping them. */
+  includeUnnamedAccountPlaylists?: boolean;
 }
 
 export interface ParsedBackup {
@@ -43,6 +50,7 @@ export interface ParsedBackup {
   tracks: ImportedBackupTrack[];
   playlists: ImportedBackupPlaylist[];
   likedTrackIds: string[];
+  skippedPlaylists: number;
   stats: { streams: number; msPlayed: number };
 }
 
@@ -53,6 +61,7 @@ export interface BackupApplySummary {
   tracksUpdated: number;
   playlistsCreated: number;
   playlistsUpdated: number;
+  playlistsSkipped: number;
   likedAdded: number;
   totalTracks: number;
   totalPlaylists: number;
@@ -80,6 +89,7 @@ export interface ImportResult {
   tracksAdded: number;
   tracksUpdated: number;
   playlistsCreated: number;
+  playlistsSkipped: number;
 }
 
 const BACKUP_KINDS: readonly SpotifyBackupKind[] = ['account-data', 'extended-history', 'rich-backup', 'muify-import'];
@@ -113,6 +123,7 @@ export function sanitizeImportStatus(raw: unknown): ImportStatus | null {
         tracksUpdated: nonNegInt(item.tracksUpdated),
         playlistsCreated: nonNegInt(item.playlistsCreated),
         playlistsUpdated: nonNegInt(item.playlistsUpdated),
+        playlistsSkipped: nonNegInt(item.playlistsSkipped),
         likedAdded: nonNegInt(item.likedAdded),
         totalTracks: nonNegInt(item.totalTracks),
         totalPlaylists: nonNegInt(item.totalPlaylists),
@@ -226,6 +237,7 @@ interface ParsedPlaylistDraft {
   name: string;
   description: string;
   trackKeys: string[];
+  originalNameMissing?: boolean;
 }
 
 class TrackAccumulator {
@@ -424,7 +436,8 @@ function finishDrafts(
     id: draft.id ?? '',
     name: draft.name.slice(0, MAX_NAME) || 'Untitled Playlist',
     description: draft.description.slice(0, MAX_DESCRIPTION),
-    trackIds: mapTrackIds(draft.trackKeys, finished.idFor)
+    trackIds: mapTrackIds(draft.trackKeys, finished.idFor),
+    ...(draft.originalNameMissing ? { originalNameMissing: true } : {})
   }));
   for (const playlist of playlists) {
     if (!PLAYLIST_ID_RE.test(playlist.id)) {
@@ -499,13 +512,15 @@ function classify(value: unknown): EntryKind | null {
 // Parsers
 // ---------------------------------------------------------------------------
 
-function parseAccountData(entries: ClassifiedEntry[]): ParsedBackup {
+function parseAccountData(entries: ClassifiedEntry[], options: ParseSpotifyBackupOptions = {}): ParsedBackup {
   const accumulator = new TrackAccumulator();
   const drafts: ParsedPlaylistDraft[] = [];
   const usedIds = new Set<string>();
   const likedKeys: string[] = [];
   let streams = 0;
   let msPlayedTotal = 0;
+  let skippedPlaylists = 0;
+  let accountPlaylistIndex = 0;
   const historyKeys = new Set<string>();
 
   for (const entry of entries) {
@@ -514,7 +529,9 @@ function parseAccountData(entries: ClassifiedEntry[]): ParsedBackup {
       if (!Array.isArray(playlists)) continue;
       for (const rawPlaylist of playlists) {
         if (!isRecord(rawPlaylist)) continue;
-        const name = cleanText(rawPlaylist.name, MAX_NAME) || 'Untitled Playlist';
+        const rawName = cleanText(rawPlaylist.name, MAX_NAME);
+        const skipDraft = rawName.length === 0 && !options.includeUnnamedAccountPlaylists;
+        const name = rawName || 'Untitled Playlist';
         const trackKeys: string[] = [];
         const items = Array.isArray(rawPlaylist.items) ? rawPlaylist.items : [];
         for (const item of items) {
@@ -529,13 +546,21 @@ function parseAccountData(entries: ClassifiedEntry[]): ParsedBackup {
             },
             2
           );
-          trackKeys.push(key);
+          // Keep ingesting tracks from skipped unnamed collections so tracks that
+          // only appear there remain in the library instead of disappearing.
+          if (!skipDraft) trackKeys.push(key);
+        }
+        const playlistIndex = accountPlaylistIndex++;
+        if (skipDraft) {
+          skippedPlaylists += 1;
+          continue;
         }
         drafts.push({
-          id: makePlaylistId('pl_sp_', `account:${normalizeText(name)}:${drafts.length}`, usedIds),
+          id: makePlaylistId('pl_sp_', `account:${normalizeText(name)}:${playlistIndex}`, usedIds),
           name,
           description: 'Imported from Spotify Account Data',
-          trackKeys
+          trackKeys,
+          ...(rawName.length === 0 ? { originalNameMissing: true } : {})
         });
       }
     } else if (entry.kind === 'account-library') {
@@ -598,6 +623,7 @@ function parseAccountData(entries: ClassifiedEntry[]): ParsedBackup {
     tracks: finished.tracks,
     playlists: finished.playlists,
     likedTrackIds: finished.likedTrackIds,
+    skippedPlaylists,
     stats: { streams, msPlayed: msPlayedTotal }
   };
 }
@@ -675,6 +701,7 @@ function parseExtendedHistory(entries: ClassifiedEntry[]): ParsedBackup {
     })),
     playlists,
     likedTrackIds: [],
+    skippedPlaylists: 0,
     stats: { streams, msPlayed: msPlayedTotal }
   };
 }
@@ -747,6 +774,7 @@ function parseRichBackup(entries: ClassifiedEntry[]): ParsedBackup {
     tracks: finished.tracks,
     playlists: finished.playlists,
     likedTrackIds: finished.likedTrackIds,
+    skippedPlaylists: 0,
     stats: { streams, msPlayed: 0 }
   };
 }
@@ -834,11 +862,12 @@ function parseMuifyImport(entries: ClassifiedEntry[]): ParsedBackup {
     tracks: finished.tracks,
     playlists: finished.playlists,
     likedTrackIds: finished.likedTrackIds,
+    skippedPlaylists: 0,
     stats: { streams: 0, msPlayed: 0 }
   };
 }
 
-export function parseSpotifyBackupFiles(files: ImportFileInput[]): ParsedBackup[] {
+export function parseSpotifyBackupFiles(files: ImportFileInput[], options: ParseSpotifyBackupOptions = {}): ParsedBackup[] {
   const buckets = new Map<EntryKind, ClassifiedEntry[]>();
   for (const file of files) {
     if (typeof file?.text !== 'string') continue;
@@ -863,7 +892,7 @@ export function parseSpotifyBackupFiles(files: ImportFileInput[]): ParsedBackup[
     ...(buckets.get('account-library') ?? []),
     ...(buckets.get('account-stream') ?? [])
   ];
-  if (accountEntries.length > 0) backups.push(parseAccountData(accountEntries));
+  if (accountEntries.length > 0) backups.push(parseAccountData(accountEntries, options));
   const extended = buckets.get('extended-history');
   if (extended && extended.length > 0) backups.push(parseExtendedHistory(extended));
   const rich = buckets.get('rich-backup');
@@ -1146,6 +1175,7 @@ export function applyImportedBackups(
       tracksUpdated,
       playlistsCreated,
       playlistsUpdated,
+      playlistsSkipped: backup.skippedPlaylists ?? 0,
       likedAdded,
       totalTracks: backup.tracks.length,
       totalPlaylists: backup.playlists.length
