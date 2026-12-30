@@ -23,6 +23,7 @@ import { useAlbumMenu, useArtistMenu, usePlaylistMenu } from '../components/menu
 import { TrackList } from '../components/TrackList';
 import { useLibrary } from '../state/library';
 import { albumCoverRef, artistCoverRef } from '../../../shared/cover-selection';
+import { findAlbumProfile, findArtistProfile } from '../../../shared/enrichment';
 import { useNavigation } from '../state/navigation';
 import { usePlayer } from '../state/player';
 import { useToast } from '../state/toast';
@@ -347,7 +348,7 @@ export function HomeScreen() {
     }
     if (card.kind === 'album') {
       const { album } = card;
-      const cover = albumCoverRef(album, enrichment.albums[album.id] ?? null);
+      const cover = albumCoverRef(album, findAlbumProfile(enrichment, album));
       return (
         <MediaCard
           key={card.key}
@@ -373,7 +374,7 @@ export function HomeScreen() {
     }
     if (card.kind === 'artist') {
       const { artist } = card;
-      const cover = artistCoverRef(artist, enrichment.artists[artist.id] ?? null);
+      const cover = artistCoverRef(artist, findArtistProfile(enrichment, artist));
       return (
         <MediaCard
           key={card.key}
@@ -480,7 +481,7 @@ export function HomeScreen() {
               );
             }
             const { album } = tile;
-            const cover = albumCoverRef(album, enrichment.albums[album.id] ?? null);
+            const cover = albumCoverRef(album, findAlbumProfile(enrichment, album));
             return (
               <QuickTile
                 key={tile.key}
@@ -560,7 +561,7 @@ export function HomeScreen() {
               />
               <div className="card-grid">
                 {downloadedAlbums.map((album) => {
-                  const cover = albumCoverRef(album, enrichment.albums[album.id] ?? null);
+                  const cover = albumCoverRef(album, findAlbumProfile(enrichment, album));
                   return (
                     <MediaCard
                       key={`downloaded-${album.id}`}

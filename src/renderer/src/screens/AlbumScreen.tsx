@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { artistIdFor, resolveTracks } from '../../../shared/library';
 import { DetailActions } from '../components/DetailActions';
 import { albumCoverRef } from '../../../shared/cover-selection';
+import { findAlbumProfile } from '../../../shared/enrichment';
 import { CoverArt } from '../components/CoverArt';
 import { AlbumCard } from '../components/LibraryCards';
 import { useAlbumMenu } from '../components/menus';
@@ -37,7 +38,7 @@ export function AlbumScreen({ albumId }: { albumId: string }) {
   const { toast } = useToast();
   const albumMenu = useAlbumMenu();
   const album = albums.find((item) => item.id === albumId);
-  const profile = enrichment.albums[albumId] ?? null;
+  const profile = album ? findAlbumProfile(enrichment, album) : enrichment.albums[albumId] ?? null;
   const requestedRef = useRef<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 

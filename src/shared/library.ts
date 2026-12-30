@@ -1,3 +1,4 @@
+import { foldIdentity } from './cloud-identity';
 import type {
   Album,
   Artist,
@@ -126,7 +127,7 @@ export function compareText(a: string, b: string): number {
 }
 
 function identityKey(input: string): string {
-  return input.normalize('NFC').trim().toLowerCase();
+  return foldIdentity(input);
 }
 
 /** Neutral release-type decorations folded away by album identity. */
@@ -147,9 +148,14 @@ export function albumIdentityKey(albumArtist: string, album: string): string {
   return `${identityKey(albumArtist)}|${identityKey(canonicalAlbumTitle(album))}`;
 }
 
-/** Fold neutral decorations inside an already-composed `artist|album` identity key. */
+/** Fold neutral decorations and spelling variants inside an existing `artist|album` key. */
 export function canonicalizeStoredAlbumKey(key: string): string {
-  return String(key ?? '').replace(ALBUM_DECORATION_RE, '').trim();
+  const text = String(key ?? '');
+  const separator = text.indexOf('|');
+  if (separator < 0) return foldIdentity(canonicalAlbumTitle(text));
+  const artist = text.slice(0, separator);
+  const album = text.slice(separator + 1);
+  return `${foldIdentity(artist)}|${foldIdentity(canonicalAlbumTitle(album))}`;
 }
 
 export function albumIdFor(albumArtist: string, album: string): string {
@@ -202,8 +208,24 @@ export function compareAlbumTrackOrder(a: Track, b: Track): number {
   return compareText(a.title, b.title);
 }
 
+/** Most frequently used display spelling, falling back to the first seen value. */
+function chooseDisplay(counts: Map<string, number>, fallback: string): string {
+  let best = fallback;
+  let bestCount = -1;
+  for (const [value, count] of counts) {
+    if (value && count > bestCount) {
+      best = value;
+      bestCount = count;
+    }
+  }
+  return best;
+}
+
 export function getAlbums(library: LibraryData): Album[] {
-  const albums = new Map<string, Album & { _genreCounts: Map<string, number> }>();
+  const albums = new Map<
+    string,
+    Album & { _genreCounts: Map<string, number>; _titleCounts: Map<string, number>; _artistCounts: Map<string, number> }
+  >();
   for (const track of Object.values(library.tracks)) {
     const key = albumIdFor(track.albumArtist, track.album);
     let album = albums.get(key);
@@ -219,7 +241,9 @@ export function getAlbums(library: LibraryData): Album[] {
         coverId: null,
         durationMs: 0,
         addedAt: 0,
-        _genreCounts: new Map()
+        _genreCounts: new Map(),
+        _titleCounts: new Map(),
+        _artistCounts: new Map()
       };
       albums.set(key, album);
     }
@@ -229,11 +253,20 @@ export function getAlbums(library: LibraryData): Album[] {
     if (album.coverId === null && track.coverId) album.coverId = track.coverId;
     if (album.year === null && track.year) album.year = track.year;
     if (track.genre) album._genreCounts.set(track.genre, (album._genreCounts.get(track.genre) ?? 0) + 1);
+    const displayTitle = canonicalAlbumTitle(track.album);
+    album._titleCounts.set(displayTitle, (album._titleCounts.get(displayTitle) ?? 0) + 1);
+    const displayArtist = String(track.albumArtist ?? '').trim();
+    album._artistCounts.set(displayArtist, (album._artistCounts.get(displayArtist) ?? 0) + 1);
   }
   const byId = library.tracks;
   const list: Album[] = [];
   for (const album of albums.values()) {
-    const { _genreCounts, ...rest } = album;
+    const { _genreCounts, _titleCounts, _artistCounts, ...rest } = album;
+    const displayTitle = chooseDisplay(_titleCounts, rest.title);
+    const displayArtist = chooseDisplay(_artistCounts, rest.albumArtist);
+    rest.title = canonicalAlbumTitle(displayTitle);
+    rest.artist = displayArtist;
+    rest.albumArtist = displayArtist;
     rest.trackIds.sort((a, b) => {
       const ta = byId[a];
       const tb = byId[b];
@@ -258,7 +291,7 @@ export function getAlbums(library: LibraryData): Album[] {
 export function getArtists(library: LibraryData, albums?: Album[]): Artist[] {
   const albumList = albums ?? getAlbums(library);
   const albumById = new Map(albumList.map((album) => [album.id, album]));
-  const artists = new Map<string, Artist & { _albumIds: Set<string> }>();
+  const artists = new Map<string, Artist & { _albumIds: Set<string>; _nameCounts: Map<string, number> }>();
   for (const track of Object.values(library.tracks)) {
     const key = artistIdFor(track.artist);
     let artist = artists.get(key);
@@ -272,11 +305,14 @@ export function getArtists(library: LibraryData, albums?: Album[]): Artist[] {
         genre: null,
         durationMs: 0,
         addedAt: 0,
-        _albumIds: new Set()
+        _albumIds: new Set(),
+        _nameCounts: new Map()
       };
       artists.set(key, artist);
     }
     artist.trackIds.push(track.id);
+    const displayName = String(track.artist ?? '').trim();
+    artist._nameCounts.set(displayName, (artist._nameCounts.get(displayName) ?? 0) + 1);
     artist.durationMs += track.durationMs;
     artist.addedAt = Math.max(artist.addedAt, track.addedAt);
     if (artist.coverId === null && track.coverId) artist.coverId = track.coverId;
@@ -285,7 +321,8 @@ export function getArtists(library: LibraryData, albums?: Album[]): Artist[] {
   }
   const list: Artist[] = [];
   for (const artist of artists.values()) {
-    const { _albumIds, ...rest } = artist;
+    const { _albumIds, _nameCounts, ...rest } = artist;
+    rest.name = chooseDisplay(_nameCounts, rest.name);
     rest.albumIds = [..._albumIds].filter((id) => albumById.has(id));
     rest.trackIds.sort((a, b) => {
       const ta = library.tracks[a];

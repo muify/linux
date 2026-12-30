@@ -29,6 +29,7 @@ import { TrackList } from '../components/TrackList';
 import { useActivity } from '../state/activity';
 import { useLibrary } from '../state/library';
 import { albumCoverRef, artistCoverRef } from '../../../shared/cover-selection';
+import { findAlbumProfile, findArtistProfile } from '../../../shared/enrichment';
 import { useNavigation, useSearch } from '../state/navigation';
 import { usePlayer } from '../state/player';
 import { performTrackActivation } from '../state/player-logic';
@@ -293,7 +294,7 @@ export function SearchScreen() {
       const active = recent?.type === 'album' && recent.id === album.id && Boolean(currentTrack && album.trackIds.includes(currentTrack.id));
       title = album.title;
       subtitle = t('search.albumMeta', { artist: album.artist });
-      const albumCover = albumCoverRef(album, enrichment.albums[album.id] ?? null);
+      const albumCover = albumCoverRef(album, findAlbumProfile(enrichment, album));
       cover = <CoverArt kind="album" coverId={albumCover.coverId} coverUrl={albumCover.coverUrl} seed={album.id} alt={t('common.coverAlt', { name: album.title })} />;
       onOpen = () => navigate({ name: 'album', id: album.id });
       onPlay = () => {
@@ -315,7 +316,7 @@ export function SearchScreen() {
       const active = recent?.type === 'artist' && recent.id === artist.id && Boolean(currentTrack && artist.trackIds.includes(currentTrack.id));
       title = artist.name;
       subtitle = t('common.artist');
-      const artistCover = artistCoverRef(artist, enrichment.artists[artist.id] ?? null);
+      const artistCover = artistCoverRef(artist, findArtistProfile(enrichment, artist));
       cover = <CoverArt kind="artist" coverId={artistCover.coverId} coverUrl={artistCover.coverUrl} seed={artist.id} alt={`${artist.name}`} />;
       onOpen = () => navigate({ name: 'artist', id: artist.id });
       onPlay = () => {

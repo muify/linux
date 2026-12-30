@@ -1,6 +1,7 @@
 import { useCallback } from 'react';
 import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react';
 import { albumIdFor, artistIdFor } from '../../../shared/library';
+import { findAlbumProfile, findArtistProfile } from '../../../shared/enrichment';
 import type { Album, Artist, Mix, Playlist, Track } from '../../../shared/types';
 import { useLibrary } from '../state/library';
 import { useNavigation, useSearch } from '../state/navigation';
@@ -456,7 +457,7 @@ export function useAlbumMenu() {
           }
         },
         (() => {
-          const profile = enrichment.albums[album.id] ?? null;
+          const profile = findAlbumProfile(enrichment, album);
           const pinned = Boolean(profile?.pinnedFields?.includes('coverUrl'));
           return {
             label: pinned ? t('menu.unlockArtwork') : t('menu.lockArtwork'),
@@ -578,7 +579,7 @@ export function useArtistMenu() {
           }
         },
         (() => {
-          const profile = enrichment.artists[artist.id] ?? null;
+          const profile = findArtistProfile(enrichment, artist);
           const pinned = Boolean(profile?.pinnedFields?.includes('imageUrl'));
           return {
             label: pinned ? t('menu.unlockArtwork') : t('menu.lockArtwork'),

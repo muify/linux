@@ -1,5 +1,6 @@
 import { resolveTracks } from '../../../shared/library';
 import { albumCoverRef, artistCoverRef } from '../../../shared/cover-selection';
+import { findAlbumProfile, findArtistProfile } from '../../../shared/enrichment';
 import type { Album, Artist, Mix, Playlist } from '../../../shared/types';
 import { useLibrary } from '../state/library';
 import { useNavigation } from '../state/navigation';
@@ -63,7 +64,7 @@ export function PlaylistCard({ playlist }: { playlist: Playlist }) {
 export function AlbumCard({ album }: { album: Album }) {
   const { t } = useI18n();
   const { tracksById, enrichment } = useLibrary();
-  const profile = enrichment.albums[album.id] ?? null;
+  const profile = findAlbumProfile(enrichment, album);
   const cover = albumCoverRef(album, profile);
   const { state, currentTrack, playContext, togglePlay } = usePlayer();
   const { navigate } = useNavigation();
@@ -94,7 +95,7 @@ export function AlbumCard({ album }: { album: Album }) {
 export function ArtistCard({ artist }: { artist: Artist }) {
   const { t } = useI18n();
   const { enrichment } = useLibrary();
-  const profile = enrichment.artists[artist.id] ?? null;
+  const profile = findArtistProfile(enrichment, artist);
   const cover = artistCoverRef(artist, profile);
   const { state, currentTrack, playContext, togglePlay } = usePlayer();
   const { navigate } = useNavigation();

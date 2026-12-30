@@ -124,4 +124,32 @@ describe('library selectors', () => {
     expect(albumIdFor('Ebi', 'Atre To - EP')).toBe(albumIdFor('Ebi', 'Atre To'));
     expect(albumIdentityKey('Ebi', 'Atre To - EP')).toBe(albumIdentityKey('Ebi', 'Atre To'));
   });
+
+  it('merges imported and archive spellings of the same artist and album', () => {
+    const archive = makeTrack({
+      id: trackIdFor(51),
+      title: 'Geryeh Nakon',
+      artist: 'علیرضا',
+      album: 'آلبوم',
+      albumArtist: 'علیرضا',
+      path: '',
+      source: 'cloud'
+    });
+    const imported = makeTrack({
+      id: trackIdFor(52),
+      title: 'Geryeh Nakon',
+      artist: 'عليرضا',
+      album: 'آلبوم - EP',
+      albumArtist: 'عليرضا',
+      path: '',
+      source: 'spotify'
+    });
+    const lib = makeLibrary([archive, imported]);
+    const albums = getAlbums(lib);
+    expect(albums).toHaveLength(1);
+    expect(albums[0].trackIds).toHaveLength(2);
+    const artists = getArtists(lib, albums);
+    expect(artists).toHaveLength(1);
+    expect(artists[0].trackIds).toHaveLength(2);
+  });
 });

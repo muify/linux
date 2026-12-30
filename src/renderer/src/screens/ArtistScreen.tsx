@@ -3,6 +3,7 @@ import { compareText, normalizeText, resolveTracks } from '../../../shared/libra
 import { SectionHeader } from '../components/Cards';
 import { DetailActions } from '../components/DetailActions';
 import { artistCoverRef } from '../../../shared/cover-selection';
+import { findArtistProfile } from '../../../shared/enrichment';
 import { CoverArt } from '../components/CoverArt';
 import { EmptyState } from '../components/EmptyState';
 import {
@@ -46,7 +47,7 @@ export function ArtistScreen({ artistId }: { artistId: string }) {
   const { openSearch } = useSearch();
   const artistMenu = useArtistMenu();
   const artist = artists.find((item) => item.id === artistId);
-  const profile = enrichment.artists[artistId] ?? null;
+  const profile = artist ? findArtistProfile(enrichment, artist) : enrichment.artists[artistId] ?? null;
   const requestedRef = useRef<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [showAllPopular, setShowAllPopular] = useState(false);

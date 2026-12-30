@@ -609,4 +609,29 @@ describe('smart merge, provenance and pinning', () => {
     });
     expect(merged.discography).toHaveLength(1);
   });
+
+  it('re-keys persisted artist profiles to folded artist identities', () => {
+    const state = sanitizeEnrichmentState({
+      version: 1,
+      albums: {},
+      artists: {
+        'artist:legacy-id': {
+          artistId: 'artist:legacy-id',
+          name: 'علیرضا',
+          bio: 'Bio',
+          genres: [],
+          tags: [],
+          members: [],
+          aliases: [],
+          discography: [],
+          sourceUrls: {},
+          sources: ['manual'],
+          enrichedAt: 1
+        }
+      },
+      updatedAt: 1
+    });
+    expect(state).not.toBeNull();
+    expect(Object.keys(state!.artists)).toEqual([artistIdFor('علیرضا')]);
+  });
 });

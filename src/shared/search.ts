@@ -1,4 +1,5 @@
-import { compareText, getAlbums, getArtists, normalizeText } from './library';
+import { foldIdentity } from './cloud-identity';
+import { compareText, getAlbums, getArtists } from './library';
 import type { Album, Artist, LibraryData, Playlist, PlaylistsData, Track } from './types';
 
 /** Pure local search across songs, albums, artists and playlists. */
@@ -71,7 +72,7 @@ function createNormalizer(): (value: string | null | undefined) => string {
     if (typeof value !== 'string' || value.length === 0) return '';
     let text = cache.get(value);
     if (text === undefined) {
-      text = normalizeText(value);
+      text = foldIdentity(value);
       if (cache.size < 8000) cache.set(value, text);
     }
     return text;
@@ -172,7 +173,7 @@ export function warmSearchIndex(
 }
 
 function tokenize(query: string): string[] {
-  return normalizeText(query)
+  return foldIdentity(query)
     .split(' ')
     .filter((token) => token.length > 0);
 }

@@ -1,5 +1,6 @@
 import { coverIdForUrl, sha1Hex } from './covers';
-import { albumIdFor, albumIdentityKey, canonicalAlbumTitle, canonicalizeStoredAlbumKey, normalizeText } from './library';
+import { foldIdentity } from './cloud-identity';
+import { albumIdFor, albumIdentityKey, artistIdFor, canonicalAlbumTitle, canonicalizeStoredAlbumKey, normalizeText } from './library';
 import type { CatalogAlbum, CatalogTrack, CatalogTrackHit, TrackEnrichment } from './catalog';
 import type { LibraryData, Track } from './types';
 
@@ -209,6 +210,37 @@ export function pinnedFieldList(value: unknown, kind: 'album' | 'artist'): strin
 
 export function isFieldPinned(profile: { pinnedFields?: string[] } | null | undefined, field: string): boolean {
   return Boolean(profile?.pinnedFields?.includes(field));
+}
+
+/**
+ * Profile lookups tolerate ids stored before identity folding, so imported
+ * library items and archive items merge into the same visible metadata.
+ */
+export function findAlbumProfile(
+  state: Pick<EnrichmentState, 'albums'>,
+  album: { id: string; albumArtist: string; title: string }
+): AlbumProfile | null {
+  const direct = state.albums[album.id];
+  if (direct) return direct;
+  const wanted = albumIdentityKey(album.albumArtist, album.title);
+  for (const profile of Object.values(state.albums)) {
+    if (!profile.title) continue;
+    if (albumIdentityKey(profile.artistName ?? '', profile.title) === wanted) return profile;
+  }
+  return null;
+}
+
+export function findArtistProfile(
+  state: Pick<EnrichmentState, 'artists'>,
+  artist: { id: string; name: string }
+): ArtistProfile | null {
+  const direct = state.artists[artist.id];
+  if (direct) return direct;
+  const wanted = foldIdentity(artist.name);
+  for (const profile of Object.values(state.artists)) {
+    if (profile.name && foldIdentity(profile.name) === wanted) return profile;
+  }
+  return null;
 }
 
 function meaningfulText(value: unknown): boolean {
@@ -1061,7 +1093,12 @@ export function sanitizeEnrichmentState(raw: unknown): EnrichmentState | null {
   if (isRecord(raw.artists)) {
     for (const [artistId, profile] of Object.entries(raw.artists)) {
       const clean = sanitizeArtistProfile(profile, artistId);
-      if (clean) artists[artistId] = clean;
+      if (!clean) continue;
+      const canonicalId = clean.name ? artistIdFor(clean.name) : artistId;
+      const targetId = canonicalId || artistId;
+      const target = { ...clean, artistId: targetId };
+      const existing = artists[targetId];
+      artists[targetId] = existing ? mergeArtistProfile(existing, target) : target;
     }
   }
   return {

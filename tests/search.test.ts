@@ -93,4 +93,21 @@ describe('searchLibrary', () => {
     expect(result.songs).toHaveLength(1);
     expect(result.artists).toHaveLength(1);
   });
+
+  it('finds imported tracks across spelling variants in the library search', () => {
+    const imported = makeTrack({
+      id: trackIdFor(61),
+      title: 'Geryeh Nakon',
+      artist: 'عليرضا',
+      album: 'آلبوم',
+      albumArtist: 'عليرضا',
+      path: '',
+      source: 'spotify'
+    });
+    const customLibrary = makeLibrary([imported]);
+    const result = searchLibrary(customLibrary, makePlaylists(), 'علیرضا');
+    expect(result.songs.map((track) => track.id)).toEqual([imported.id]);
+    expect(result.artists).toHaveLength(1);
+    expect(result.artists[0].name).toBe('عليرضا');
+  });
 });
