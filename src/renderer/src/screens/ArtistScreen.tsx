@@ -138,7 +138,7 @@ export function ArtistScreen({ artistId }: { artistId: string }) {
       <header className="detail-hero detail-hero--artist">
         <CoverArt
           kind="artist"
-          coverId={artist.coverId ?? profile?.coverId ?? null}
+          coverId={profile?.coverId ?? artist.coverId ?? null}
           coverUrl={profile?.imageUrl ?? null}
           seed={artist.id}
           className="detail-hero__art detail-hero__art--round"

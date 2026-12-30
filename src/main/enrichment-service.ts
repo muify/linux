@@ -2,8 +2,11 @@ import {
   applyAlbumTracklist,
   applyTrackEnrichment,
   mergeAlbumProfile,
-  mergeArtistProfile
+  mergeArtistProfile,
+  mergeCloudAlbumProfile,
+  mergeCloudArtistProfile
 } from '../shared/enrichment';
+import type { CloudMergeProfiles } from '../shared/cloud-merge';
 import {
   materializeCatalogTrackHit
 } from '../shared/enrichment';
@@ -157,8 +160,9 @@ export class EnrichmentService {
         resultProfile = applied.profile;
         return applied.library;
       });
-      const merged = mergeAlbumProfile(existingProfile ?? undefined, resultProfile!);
       const currentState = this.getState();
+      const baseProfile = currentState.albums[albumId] ?? existingProfile ?? undefined;
+      const merged = mergeAlbumProfile(baseProfile, resultProfile!);
       await this.saveState({
         ...currentState,
         albums: { ...currentState.albums, [albumId]: merged },
@@ -220,8 +224,9 @@ export class EnrichmentService {
         this.emitProgress({ running: false, phase: 'Complete', currentLabel: name, processed: 1, total: 1, summary });
         return existing ?? null;
       }
-      const merged = mergeArtistProfile(existing, { ...profile, artistId });
       const state = this.getState();
+      const baseProfile = state.artists[artistId] ?? existing ?? undefined;
+      const merged = mergeArtistProfile(baseProfile, { ...profile, artistId });
       await this.saveState({
         ...state,
         artists: { ...state.artists, [artistId]: merged },
@@ -419,6 +424,41 @@ export class EnrichmentService {
     const artistId = artistIdFor(artist.name);
     await this.enrichArtist(artistId, false, artist.name, artist.mbid ?? null);
     return artistId;
+  }
+
+  /**
+   * Merge cloud archive album/artist metadata seeds into the local enrichment
+   * state. Archive-hosted artwork and album metadata refresh from the manifest,
+   * while locally enriched tracklists, biographies and discographies survive.
+   */
+  async applyCloudProfiles(profiles: CloudMergeProfiles): Promise<void> {
+    const albumSeeds = profiles.albums ?? [];
+    const artistSeeds = profiles.artists ?? [];
+    if (albumSeeds.length === 0 && artistSeeds.length === 0) return;
+    const state = this.getState();
+    let albums: Record<string, AlbumProfile> | null = null;
+    for (const incoming of albumSeeds) {
+      const existing = (albums ?? state.albums)[incoming.albumId];
+      const merged = mergeCloudAlbumProfile(existing, incoming);
+      if (existing && JSON.stringify(existing) === JSON.stringify(merged)) continue;
+      if (!albums) albums = { ...state.albums };
+      albums[incoming.albumId] = merged;
+    }
+    let artists: Record<string, ArtistProfile> | null = null;
+    for (const incoming of artistSeeds) {
+      const existing = (artists ?? state.artists)[incoming.artistId];
+      const merged = mergeCloudArtistProfile(existing, incoming);
+      if (existing && JSON.stringify(existing) === JSON.stringify(merged)) continue;
+      if (!artists) artists = { ...state.artists };
+      artists[incoming.artistId] = merged;
+    }
+    if (!albums && !artists) return;
+    await this.saveState({
+      ...state,
+      albums: albums ?? state.albums,
+      artists: artists ?? state.artists,
+      updatedAt: this.now()
+    });
   }
 
   searchCatalog(query: string): Promise<CatalogSearchResult> {

@@ -18,11 +18,20 @@ export interface CoverArtProps {
   rounded?: 'square' | 'circle';
 }
 
-function coverUrl(coverId: string): string {
-  return `muify://cover/${encodeURIComponent(coverId)}`;
+function coverUrl(coverId: string, remoteUrl?: string | null): string {
+  const base = `muify://cover/${encodeURIComponent(coverId)}`;
+  return remoteUrl ? `${base}?url=${encodeURIComponent(remoteUrl)}` : base;
 }
 
-function CoverImage({ coverId, className }: { coverId: string; className?: string }) {
+function CoverImage({
+  coverId,
+  remoteUrl,
+  className
+}: {
+  coverId: string;
+  remoteUrl?: string | null;
+  className?: string;
+}) {
   const [failed, setFailed] = useState(false);
   if (failed) {
     return <span className={cx('cover-art__cell cover-art__cell--missing', className)} style={coverGradientStyle(coverId)} />;
@@ -30,7 +39,7 @@ function CoverImage({ coverId, className }: { coverId: string; className?: strin
   return (
     <img
       className={cx('cover-art__img', className)}
-      src={coverUrl(coverId)}
+      src={coverUrl(coverId, remoteUrl)}
       alt=""
       draggable={false}
       loading="lazy"
@@ -80,9 +89,14 @@ export function CoverArt({
 
   const singleCover = uniqueCovers[0] ?? resolvedCoverId;
   if (singleCover) {
+    // Transient covers (search results, archive/catalog items) may not be in
+    // the main-process cover index yet; include the matching remote URL so the
+    // cover protocol can fetch it directly.
+    const hintedUrl =
+      coverUrl && coverIdForUrl(coverUrl) === singleCover ? coverUrl : null;
     return (
       <span className={rootClass} role={alt ? 'img' : undefined} aria-label={alt || undefined} aria-hidden={alt ? undefined : true}>
-        <CoverImage key={singleCover} coverId={singleCover} />
+        <CoverImage key={singleCover} coverId={singleCover} remoteUrl={hintedUrl} />
       </span>
     );
   }

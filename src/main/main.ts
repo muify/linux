@@ -473,11 +473,21 @@ async function writeCoverFile(coverPath: string, data: Buffer): Promise<void> {
   }
 }
 
-async function serveRemoteCover(request: Request, coverId: string, coverPath: string): Promise<Response> {
+function validCoverHint(rawUrl: string | null, coverId: string): string | null {
+  if (!rawUrl || rawUrl.length > 4096) return null;
+  return coverIdForUrl(rawUrl) === coverId ? rawUrl : null;
+}
+
+async function serveRemoteCover(
+  request: Request,
+  coverId: string,
+  coverPath: string,
+  hintedUrl: string | null = null
+): Promise<Response> {
   try {
     await fs.access(coverPath);
   } catch {
-    const remoteUrl = remoteCoverUrlFor(coverId);
+    const remoteUrl = remoteCoverUrlFor(coverId) ?? validCoverHint(hintedUrl, coverId);
     if (!remoteUrl) return notFound();
     try {
       // ui-craft-detect-ignore-next-line
@@ -528,7 +538,7 @@ async function handleMuifyProtocol(request: Request): Promise<Response> {
       if (!isValidCoverId(id)) return notFound();
       const coverPath = path.join(coversDir, id);
       if (path.dirname(coverPath) !== coversDir) return notFound();
-      return await serveRemoteCover(request, id, coverPath);
+      return await serveRemoteCover(request, id, coverPath, url.searchParams.get('url'));
     }
     if (url.hostname === 'audio') {
       if (!isValidTrackId(id)) return notFound();
@@ -1934,7 +1944,8 @@ async function initServices(): Promise<void> {
     userDataDir: userData,
     onState: (status: CloudStatus) => sendToRenderer(CHANNELS.cloudState, status),
     tokenProvider: () => accountService.getActiveToken(),
-    onUnauthorized: () => accountService.markExpired()
+    onUnauthorized: () => accountService.markExpired(),
+    applyCloudProfiles: (profiles) => enrichmentService.applyCloudProfiles(profiles)
   });
   cloudPoller = new CloudPoller({
     fetchStatuses: (ids) => cloudService.fetchTrackStatuses(ids),

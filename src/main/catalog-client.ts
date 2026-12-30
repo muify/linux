@@ -49,6 +49,32 @@ function keyText(value: string): string {
   return normalizeText(value).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 }
 
+/** Drop an ISO time-of-day component from provider dates (`2022-02-22T08:00:00Z`). */
+function dateOnly(value: unknown): string | null {
+  const text = str(value);
+  if (!text) return null;
+  const match = /^(\d{4}-\d{2}-\d{2})(?:[T\s].*)?$/.exec(text);
+  return match ? match[1] : text;
+}
+
+function stripWikipediaDisambiguation(title: string): string {
+  return title.replace(/\s*\([^)]*\)\s*$/, '').trim();
+}
+
+/** Pick a Wikipedia search hit whose page title is the artist itself (not an unrelated band). */
+function pickWikipediaArtistTitle(name: string, results: unknown): string {
+  if (!Array.isArray(results)) return '';
+  const wanted = keyText(stripWikipediaDisambiguation(name));
+  if (!wanted) return '';
+  for (const entry of results) {
+    if (!isRecord(entry)) continue;
+    const candidate = str(entry.title);
+    if (!candidate) continue;
+    if (keyText(stripWikipediaDisambiguation(candidate)) === wanted) return candidate;
+  }
+  return '';
+}
+
 function compact(value: string): string {
   return keyText(value).replace(/\s+/g, '');
 }
@@ -253,7 +279,7 @@ export class OpenCatalogClient {
       title,
       artistName: artistName || 'Unknown Artist',
       year: firstYear(item.releaseDate),
-      releaseDate: str(item.releaseDate) || null,
+      releaseDate: dateOnly(item.releaseDate),
       albumType: normalizeAlbumType(item.collectionType ?? 'album'),
       coverUrl,
       trackCount: num(item.trackCount) ?? null,
@@ -293,7 +319,7 @@ export class OpenCatalogClient {
       albumProviderId: collectionId !== null ? String(collectionId) : null,
       albumCoverUrl: upgradeITunesArtwork(item.artworkUrl100),
       year: firstYear(item.releaseDate),
-      releaseDate: str(item.releaseDate) || null,
+      releaseDate: dateOnly(item.releaseDate),
       albumType: null,
       providerId: 'itunes',
       genres: str(item.primaryGenreName) ? [str(item.primaryGenreName)] : []
@@ -840,15 +866,9 @@ export class OpenCatalogClient {
     // Wikipedia
     try {
       const search = await this.fetchJson(
-        `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(`${name} musician band`)}&srlimit=1&format=json`
+        `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(`intitle:"${name.replace(/"/g, ' ')}"`)}&srlimit=5&format=json`
       );
-      const title =
-        isRecord(search) &&
-        isRecord(search.query) &&
-        Array.isArray(search.query.search) &&
-        isRecord(search.query.search[0])
-          ? str(search.query.search[0].title)
-          : '';
+      const title = isRecord(search) && isRecord(search.query) ? pickWikipediaArtistTitle(name, search.query.search) : '';
       if (title) {
         const summary = await this.fetchJson(
           `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title.replace(/\s+/g, '_'))}`

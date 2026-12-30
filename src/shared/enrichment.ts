@@ -463,8 +463,61 @@ function longerText(a: string | null | undefined, b: string | null | undefined):
   return left || null;
 }
 
+/** URL + cache id pair whose id always matches the URL (never a mixed pair). */
+function resolveCoverPair(rawUrl: unknown, rawCoverId: unknown = null): { coverUrl: string | null; coverId: string | null } {
+  const url = safeUrl(rawUrl);
+  if (!url) return { coverUrl: null, coverId: null };
+  const derived = enrichmentCoverId(url);
+  if (!derived) return { coverUrl: null, coverId: null };
+  const stored = typeof rawCoverId === 'string' && rawCoverId === derived ? rawCoverId : derived;
+  return { coverUrl: url, coverId: stored };
+}
+
+function wikipediaTitleFromUrl(rawUrl: unknown): string | null {
+  if (typeof rawUrl !== 'string' || !rawUrl) return null;
+  try {
+    const url = new URL(rawUrl);
+    if (!/(^|\.)wikipedia\.org$/i.test(url.hostname)) return null;
+    const match = /^\/wiki\/(.+)$/.exec(url.pathname);
+    if (!match) return null;
+    let title = match[1];
+    try {
+      title = decodeURIComponent(title);
+    } catch {
+      // keep the raw path segment
+    }
+    return title.replace(/_/g, ' ').replace(/\s*\([^)]*\)\s*$/, '').trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+function wikiNameKey(value: string): string {
+  return normalizeText(value).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+
+/** True when a stored Wikipedia source page refers to the same artist name. */
+export function wikipediaSourceMatchesName(pageUrl: unknown, name: string | null | undefined): boolean {
+  const title = wikipediaTitleFromUrl(pageUrl);
+  if (!title) return false;
+  const left = wikiNameKey(title);
+  const right = wikiNameKey(name ?? '');
+  return Boolean(left && right && left === right);
+}
+
+function isWikimediaImageUrl(url: string | null): boolean {
+  if (!url) return false;
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return host === 'wikimedia.org' || host.endsWith('.wikimedia.org');
+  } catch {
+    return false;
+  }
+}
+
 export function mergeAlbumProfile(existing: AlbumProfile | undefined, incoming: AlbumProfile): AlbumProfile {
   if (!existing) {
+    const cover = resolveCoverPair(incoming.coverUrl, incoming.coverId);
     return {
       ...incoming,
       genres: uniqueStrings(incoming.genres ?? [], 16),
@@ -472,11 +525,15 @@ export function mergeAlbumProfile(existing: AlbumProfile | undefined, incoming: 
       sources: uniqueSources(incoming.sources ?? []),
       externalIds: { ...(incoming.externalIds ?? {}) },
       tracklist: incoming.tracklist ?? [],
-      coverId: incoming.coverId ?? enrichmentCoverId(incoming.coverUrl)
+      coverUrl: cover.coverUrl,
+      coverId: cover.coverId
     };
   }
-  const coverUrl = safeUrl(incoming.coverUrl) ?? safeUrl(existing.coverUrl);
-  const coverId = existing.coverId ?? incoming.coverId ?? enrichmentCoverId(coverUrl);
+  const existingCover = resolveCoverPair(existing.coverUrl, existing.coverId);
+  const incomingCover = resolveCoverPair(incoming.coverUrl, incoming.coverId);
+  // Keep the existing URL/id pair intact; only adopt the incoming pair when
+  // there is no usable existing cover.
+  const cover = existingCover.coverId ? existingCover : incomingCover;
   const tracklist = (incoming.tracklist ?? []).length > 0 ? incoming.tracklist : existing.tracklist;
   return {
     ...existing,
@@ -490,8 +547,8 @@ export function mergeAlbumProfile(existing: AlbumProfile | undefined, incoming: 
     tags: uniqueStrings([...(existing.tags ?? []), ...(incoming.tags ?? [])], 24),
     label: existing.label ?? incoming.label ?? null,
     description: longerText(existing.description, incoming.description),
-    coverUrl: coverId ? coverUrl : null,
-    coverId,
+    coverUrl: cover.coverUrl,
+    coverId: cover.coverId,
     trackCount: incoming.trackCount ?? existing.trackCount ?? null,
     externalIds: { ...(incoming.externalIds ?? {}), ...(existing.externalIds ?? {}) },
     tracklist,
@@ -531,13 +588,31 @@ function mergeDiscography(existing: DiscographyRelease[], incoming: DiscographyR
   return out;
 }
 
+function trustedArtistExisting(existing: ArtistProfile, incomingName?: string | null): {
+  wikiTrusted: boolean;
+  image: { coverUrl: string | null; coverId: string | null };
+  sourceUrls: Record<string, string>;
+} {
+  const name = existing.name ?? incomingName ?? '';
+  const wikiUrl = existing.sourceUrls?.wikipedia;
+  const wikiTrusted = !wikiUrl || wikipediaSourceMatchesName(wikiUrl, name);
+  const pair = resolveCoverPair(existing.imageUrl, existing.coverId);
+  const sourceUrls = { ...(existing.sourceUrls ?? {}) };
+  if (!wikiTrusted) delete sourceUrls.wikipedia;
+  return {
+    wikiTrusted,
+    image: !wikiTrusted && isWikimediaImageUrl(pair.coverUrl) ? { coverUrl: null, coverId: null } : pair,
+    sourceUrls
+  };
+}
+
 export function mergeArtistProfile(existing: ArtistProfile | undefined, incoming: ArtistProfile): ArtistProfile {
   if (!existing) {
-    const imageUrl = safeUrl(incoming.imageUrl);
+    const image = resolveCoverPair(incoming.imageUrl, incoming.coverId);
     return {
       ...incoming,
-      imageUrl,
-      coverId: incoming.coverId ?? enrichmentCoverId(imageUrl),
+      imageUrl: image.coverUrl,
+      coverId: image.coverId,
       genres: uniqueStrings(incoming.genres ?? [], 16),
       tags: uniqueStrings(incoming.tags ?? [], 24),
       members: uniqueStrings(incoming.members ?? [], 40),
@@ -547,18 +622,19 @@ export function mergeArtistProfile(existing: ArtistProfile | undefined, incoming
       sourceUrls: { ...(incoming.sourceUrls ?? {}) }
     };
   }
-  const imageUrl = safeUrl(incoming.imageUrl) ?? safeUrl(existing.imageUrl);
-  const coverId = existing.coverId ?? incoming.coverId ?? enrichmentCoverId(imageUrl);
+  const trusted = trustedArtistExisting(existing, incoming.name);
+  const incomingImage = resolveCoverPair(incoming.imageUrl, incoming.coverId);
+  const image = trusted.image.coverId ? trusted.image : incomingImage;
   return {
     ...existing,
     mbid: existing.mbid ?? incoming.mbid ?? null,
     name: existing.name ?? incoming.name ?? null,
     sortName: existing.sortName ?? incoming.sortName ?? null,
     disambiguation: existing.disambiguation ?? incoming.disambiguation ?? null,
-    bio: longerText(existing.bio, incoming.bio),
-    shortBio: longerText(existing.shortBio, incoming.shortBio),
-    imageUrl,
-    coverId,
+    bio: longerText(trusted.wikiTrusted ? existing.bio : null, incoming.bio),
+    shortBio: longerText(trusted.wikiTrusted ? existing.shortBio : null, incoming.shortBio),
+    imageUrl: image.coverUrl,
+    coverId: image.coverId,
     genres: uniqueStrings([...(existing.genres ?? []), ...(incoming.genres ?? [])], 16),
     tags: uniqueStrings([...(existing.tags ?? []), ...(incoming.tags ?? [])], 24),
     country: existing.country ?? incoming.country ?? null,
@@ -568,7 +644,80 @@ export function mergeArtistProfile(existing: ArtistProfile | undefined, incoming
     members: uniqueStrings([...(existing.members ?? []), ...(incoming.members ?? [])], 40),
     aliases: uniqueStrings([...(existing.aliases ?? []), ...(incoming.aliases ?? [])], 20),
     discography: mergeDiscography(existing.discography ?? [], incoming.discography ?? []),
-    sourceUrls: { ...(incoming.sourceUrls ?? {}), ...(existing.sourceUrls ?? {}) },
+    sourceUrls: { ...(incoming.sourceUrls ?? {}), ...trusted.sourceUrls },
+    sources: uniqueSources([...(existing.sources ?? []), ...(incoming.sources ?? [])]),
+    enrichedAt: Math.max(existing.enrichedAt ?? 0, incoming.enrichedAt ?? 0)
+  };
+}
+
+/**
+ * Merge a cloud archive album profile seed into the local enrichment profile.
+ * The archive is authoritative for artwork and album metadata (it is re-hosted
+ * under the archive origin and refreshed by metadata fills), while locally
+ * enriched tracklists, descriptions and mbid values are preserved.
+ */
+export function mergeCloudAlbumProfile(existing: AlbumProfile | undefined, incoming: AlbumProfile): AlbumProfile {
+  if (!existing) {
+    return mergeAlbumProfile(undefined, incoming);
+  }
+  const existingCover = resolveCoverPair(existing.coverUrl, existing.coverId);
+  const cloudCover = resolveCoverPair(incoming.coverUrl, incoming.coverId);
+  const cover = cloudCover.coverId ? cloudCover : existingCover;
+  return {
+    ...existing,
+    mbid: existing.mbid ?? incoming.mbid ?? null,
+    title: existing.title ?? incoming.title ?? null,
+    artistName: existing.artistName ?? incoming.artistName ?? null,
+    albumType: incoming.albumType ?? existing.albumType ?? null,
+    releaseDate: incoming.releaseDate ?? existing.releaseDate ?? null,
+    year: incoming.year ?? existing.year ?? null,
+    genres: uniqueStrings([...(existing.genres ?? []), ...(incoming.genres ?? [])], 16),
+    tags: uniqueStrings([...(existing.tags ?? []), ...(incoming.tags ?? [])], 24),
+    label: incoming.label ?? existing.label ?? null,
+    description: existing.description ?? incoming.description ?? null,
+    coverUrl: cover.coverUrl,
+    coverId: cover.coverId,
+    trackCount: incoming.trackCount ?? existing.trackCount ?? null,
+    externalIds: { ...(existing.externalIds ?? {}), ...(incoming.externalIds ?? {}) },
+    tracklist: existing.tracklist ?? [],
+    tracklistUpdatedAt: existing.tracklistUpdatedAt ?? 0,
+    sources: uniqueSources([...(existing.sources ?? []), ...(incoming.sources ?? [])]),
+    enrichedAt: Math.max(existing.enrichedAt ?? 0, incoming.enrichedAt ?? 0)
+  };
+}
+
+/**
+ * Merge a cloud archive artist profile seed into the local enrichment profile.
+ * Archive-hosted artwork wins; local biography, discography and source links
+ * are preserved unless they came from a Wikipedia page for a different artist.
+ */
+export function mergeCloudArtistProfile(existing: ArtistProfile | undefined, incoming: ArtistProfile): ArtistProfile {
+  if (!existing) {
+    return mergeArtistProfile(undefined, incoming);
+  }
+  const trusted = trustedArtistExisting(existing, incoming.name);
+  const cloudImage = resolveCoverPair(incoming.imageUrl, incoming.coverId);
+  const image = cloudImage.coverId ? cloudImage : trusted.image;
+  return {
+    ...existing,
+    mbid: existing.mbid ?? incoming.mbid ?? null,
+    name: existing.name ?? incoming.name ?? null,
+    sortName: existing.sortName ?? incoming.sortName ?? null,
+    disambiguation: existing.disambiguation ?? incoming.disambiguation ?? null,
+    bio: longerText(trusted.wikiTrusted ? existing.bio : null, incoming.bio),
+    shortBio: longerText(trusted.wikiTrusted ? existing.shortBio : null, incoming.shortBio),
+    imageUrl: image.coverUrl,
+    coverId: image.coverId,
+    genres: uniqueStrings([...(existing.genres ?? []), ...(incoming.genres ?? [])], 16),
+    tags: uniqueStrings([...(existing.tags ?? []), ...(incoming.tags ?? [])], 24),
+    country: existing.country ?? incoming.country ?? null,
+    area: existing.area ?? incoming.area ?? null,
+    formedYear: existing.formedYear ?? incoming.formedYear ?? null,
+    disbandedYear: existing.disbandedYear ?? incoming.disbandedYear ?? null,
+    members: uniqueStrings([...(existing.members ?? []), ...(incoming.members ?? [])], 40),
+    aliases: uniqueStrings([...(existing.aliases ?? []), ...(incoming.aliases ?? [])], 20),
+    discography: mergeDiscography(existing.discography ?? [], incoming.discography ?? []),
+    sourceUrls: { ...(incoming.sourceUrls ?? {}), ...trusted.sourceUrls },
     sources: uniqueSources([...(existing.sources ?? []), ...(incoming.sources ?? [])]),
     enrichedAt: Math.max(existing.enrichedAt ?? 0, incoming.enrichedAt ?? 0)
   };

@@ -110,13 +110,14 @@ export function AlbumScreen({ albumId }: { albumId: string }) {
   };
 
   const albumArtist = album.albumArtist || album.artist;
+  const releaseLabel = profile?.releaseDate || album.year || profile?.year || null;
 
   return (
     <div className="screen detail-screen album-screen">
       <header className="detail-hero">
         <CoverArt
           kind="album"
-          coverId={album.coverId ?? profile?.coverId ?? null}
+          coverId={profile?.coverId ?? album.coverId ?? null}
           coverUrl={profile?.coverUrl ?? null}
           seed={album.id}
           className="detail-hero__art"
@@ -134,16 +135,10 @@ export function AlbumScreen({ albumId }: { albumId: string }) {
             >
               {albumArtist || t('common.unknownArtist')}
             </button>
-            {album.year || profile?.year ? (
+            {releaseLabel ? (
               <>
                 <span className="dot" aria-hidden="true">•</span>
-                <span>{album.year ?? profile?.year}</span>
-              </>
-            ) : null}
-            {profile?.releaseDate ? (
-              <>
-                <span className="dot" aria-hidden="true">•</span>
-                <span>{profile.releaseDate}</span>
+                <span>{releaseLabel}</span>
               </>
             ) : null}
             <span className="dot" aria-hidden="true">•</span>

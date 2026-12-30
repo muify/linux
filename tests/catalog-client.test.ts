@@ -114,7 +114,7 @@ describe('OpenCatalogClient', () => {
       title: 'Eternity',
       artistName: 'Anathema',
       year: 1996,
-      releaseDate: '1996-11-11T08:00:00Z',
+      releaseDate: '1996-11-11',
       albumType: 'album',
       coverUrl: 'https://img.example/600x600bb.jpg',
       label: 'Peaceville Records',
@@ -259,6 +259,95 @@ describe('OpenCatalogClient', () => {
       coverUrl: expect.stringContaining('coverartarchive.org')
     });
     expect(profile!.sources).toEqual(expect.arrayContaining(['wikipedia', 'musicbrainz']));
+  });
+
+  it('normalizes iTunes release dates and rejects unrelated Wikipedia artist matches', async () => {
+    const fakeFetch = (async (input: string | URL | Request) => {
+      const url = new URL(String(input));
+      if (url.hostname === 'itunes.apple.com') {
+        if (url.pathname === '/search') {
+          if (url.searchParams.get('entity') === 'album') {
+            return jsonResponse({
+              results: [
+                {
+                  wrapperType: 'collection',
+                  collectionType: 'Album',
+                  collectionId: 501,
+                  collectionName: 'The Cairns - EP',
+                  artistName: 'Our Last Hope Lost Hope',
+                  releaseDate: '2022-02-22T08:00:00Z',
+                  artworkUrl100: 'https://img.example/100x100bb.jpg'
+                }
+              ]
+            });
+          }
+          return jsonResponse({
+            results: [
+              {
+                wrapperType: 'track',
+                kind: 'song',
+                trackId: 1,
+                trackName: 'The Cairns 1: Broken Monoliths',
+                artistName: 'Our Last Hope Lost Hope',
+                collectionName: 'The Cairns - EP',
+                collectionId: 501,
+                trackNumber: 1,
+                discNumber: 1,
+                trackTimeMillis: 347000,
+                releaseDate: '2022-02-22T08:00:00Z'
+              }
+            ]
+          });
+        }
+        if (url.pathname === '/lookup') {
+          return jsonResponse({
+            results: [
+              {
+                wrapperType: 'collection',
+                collectionType: 'Album',
+                collectionId: 501,
+                collectionName: 'The Cairns - EP',
+                artistName: 'Our Last Hope Lost Hope',
+                releaseDate: '2022-02-22T08:00:00Z',
+                artworkUrl100: 'https://img.example/100x100bb.jpg'
+              },
+              {
+                wrapperType: 'track',
+                kind: 'song',
+                trackId: 1,
+                trackName: 'The Cairns 1: Broken Monoliths',
+                artistName: 'Our Last Hope Lost Hope',
+                collectionName: 'The Cairns - EP',
+                collectionId: 501,
+                trackNumber: 1,
+                discNumber: 1,
+                trackTimeMillis: 347000,
+                releaseDate: '2022-02-22T08:00:00Z'
+              }
+            ]
+          });
+        }
+        return jsonResponse({ results: [] });
+      }
+      if (url.hostname === 'en.wikipedia.org') {
+        if (url.pathname === '/w/api.php') {
+          return jsonResponse({ query: { search: [{ title: 'For King & Country (band)' }, { title: 'Low (band)' }] } });
+        }
+        throw new Error('unrelated Wikipedia pages must not be fetched');
+      }
+      return jsonResponse({}, 404);
+    }) as typeof fetch;
+    const client = new OpenCatalogClient({ fetchImpl: fakeFetch, musicBrainzMinIntervalMs: 0 });
+    const album = await client.fetchAlbumTracklist({ title: 'The Cairns', artist: 'Our Last Hope Lost Hope', year: 2022 });
+    expect(album?.releaseDate).toBe('2022-02-22');
+    const enrichment = await client.enrichTrack({
+      title: 'The Cairns 1: Broken Monoliths',
+      artist: 'Our Last Hope Lost Hope',
+      album: 'The Cairns',
+      durationMs: 347000
+    });
+    expect(enrichment?.releaseDate).toBe('2022-02-22');
+    expect(await client.enrichArtist({ name: 'Our Last Hope Lost Hope' })).toBeNull();
   });
 
   it('fetches and ranks LRCLIB lyrics by duration, with synced lines and plain fallback', async () => {

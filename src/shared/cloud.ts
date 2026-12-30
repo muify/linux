@@ -9,6 +9,15 @@ export type { CloudStats };
 /** Built-in Muify Cloud endpoint (accounts and cloud sync are not user-configurable). */
 export const DEFAULT_CLOUD_BASE_URL = 'https://api.muify.ir';
 
+/**
+ * Revision of the local cloud-catalog merge. Bumping it makes the next sync
+ * fetch the full artist and album manifests once so album-only changes made
+ * before the previous sync watermark (for example an artwork host migration)
+ * are applied to existing tracks. Bump when merge semantics change or when a
+ * full catalog refresh is needed for existing installs.
+ */
+export const CLOUD_CATALOG_REVISION = 1;
+
 /** Maximum persisted pending cloud track ids per set. */
 export const MAX_PENDING_CLOUD_IDS = 500;
 /** Maximum length of a single pending cloud track id. */
@@ -21,6 +30,8 @@ export interface CloudState {
   /** Bearer token. Stored only in app-private cloud.json and never returned to the renderer. */
   token: string;
   includeUnavailableTracks: boolean;
+  /** Highest `CLOUD_CATALOG_REVISION` already merged into the local library. */
+  catalogRevision: number;
   lastSyncAt: number | null;
   lastSummary: string;
   lastError: string;
@@ -201,6 +212,7 @@ export function defaultCloudState(): CloudState {
     baseUrl: DEFAULT_CLOUD_BASE_URL,
     token: '',
     includeUnavailableTracks: false,
+    catalogRevision: 0,
     lastSyncAt: null,
     lastSummary: '',
     lastError: '',
@@ -275,12 +287,17 @@ export function sanitizeCloudState(raw: unknown): CloudState | null {
       : typeof value.lastSyncAt === 'number' && Number.isFinite(value.lastSyncAt)
         ? value.lastSyncAt
         : null;
+  const catalogRevision =
+    typeof value.catalogRevision === 'number' && Number.isFinite(value.catalogRevision) && value.catalogRevision > 0
+      ? Math.trunc(value.catalogRevision)
+      : 0;
   return {
     version: 1,
     enabled: value.enabled,
     baseUrl,
     token,
     includeUnavailableTracks: value.includeUnavailableTracks === true,
+    catalogRevision,
     lastSyncAt,
     lastSummary: optionString(value.lastSummary, 500),
     lastError: optionString(value.lastError, 600),

@@ -5,7 +5,7 @@ import {
   mergeCloudArchive
 } from '../src/shared/cloud-merge';
 import { coverIdForUrl } from '../src/shared/covers';
-import { getAlbums, getArtists } from '../src/shared/library';
+import { albumIdFor, artistIdFor, getAlbums, getArtists } from '../src/shared/library';
 import { makeLibrary, makePlaylist, makePlaylists, makeTrack, trackIdFor } from './helpers';
 import type { LibraryData, PlaylistsData, Track } from '../src/shared/types';
 
@@ -405,6 +405,104 @@ describe('mergeCloudArchive', () => {
     expect(result.playlists.playlists.find((playlist) => playlist.id === CLOUD_ARCHIVE_PLAYLIST_ID)?.trackIds).toEqual([
       cloudTrackLocalId('tr-aaaaaaaaaaaaaaaa')
     ]);
+  });
+
+  it('applies album-only manifest updates (artwork host migration) to existing cloud tracks', () => {
+    const oldCover = 'https://muify.45-135-242-168.nip.io/v1/images/cache/cover.jpg';
+    const newCover = 'https://muify.ir/v1/images/cache/cover.jpg';
+    const oldArtistImage = 'https://muify.45-135-242-168.nip.io/v1/images/cache/artist.jpg';
+    const newArtistImage = 'https://muify.ir/v1/images/cache/artist.jpg';
+    const seeded = mergeCloudArchive(makeLibrary([]), makePlaylists(), {
+      artists: [{ ...artists[0], imageUrl: oldArtistImage }],
+      albums: [{ ...albums[0], coverUrl: oldCover }],
+      tracks: [cloudTrack()],
+      now
+    });
+    const id = cloudTrackLocalId('tr-aaaaaaaaaaaaaaaa');
+    expect(seeded.library.tracks[id]).toMatchObject({ coverUrl: oldCover, coverId: coverIdForUrl(oldCover) });
+
+    const migrated = mergeCloudArchive(seeded.library, seeded.playlists, {
+      artists: [{ ...artists[0], imageUrl: newArtistImage, bio: 'English doom metal band.', updatedAt: now + 500 }],
+      albums: [
+        {
+          ...albums[0],
+          coverUrl: newCover,
+          releaseDate: '1996-11-11T08:00:00Z',
+          label: 'Peaceville',
+          albumType: 'album',
+          trackCount: 12,
+          updatedAt: now + 500
+        }
+      ],
+      tracks: [],
+      now: now + 1000
+    });
+    const track = migrated.library.tracks[id];
+    expect(track).toMatchObject({ coverUrl: newCover, coverId: coverIdForUrl(newCover) });
+    expect(migrated.summary).toMatchObject({ tracksUpdated: 1, tracksAdded: 0, cloudTracks: 0 });
+    expect(migrated.library).not.toBe(seeded.library);
+    const albumProfile = migrated.profiles.albums.find((profile) => profile.albumId === albumIdFor('Anathema', 'Eternity'));
+    expect(albumProfile).toMatchObject({
+      title: 'Eternity',
+      artistName: 'Anathema',
+      releaseDate: '1996-11-11',
+      albumType: 'album',
+      label: 'Peaceville',
+      coverUrl: newCover,
+      coverId: coverIdForUrl(newCover),
+      genres: ['death doom'],
+      trackCount: 12,
+      enrichedAt: now + 500
+    });
+    const artistProfile = migrated.profiles.artists.find((profile) => profile.artistId === artistIdFor('Anathema'));
+    expect(artistProfile).toMatchObject({
+      name: 'Anathema',
+      imageUrl: newArtistImage,
+      coverId: coverIdForUrl(newArtistImage),
+      bio: 'English doom metal band.',
+      genres: ['doom metal'],
+      enrichedAt: now + 500
+    });
+
+    const repeat = mergeCloudArchive(migrated.library, migrated.playlists, {
+      artists: [{ ...artists[0], imageUrl: newArtistImage, bio: 'English doom metal band.', updatedAt: now + 500 }],
+      albums: [
+        {
+          ...albums[0],
+          coverUrl: newCover,
+          releaseDate: '1996-11-11T08:00:00Z',
+          label: 'Peaceville',
+          albumType: 'album',
+          trackCount: 12,
+          updatedAt: now + 500
+        }
+      ],
+      tracks: [],
+      now: now + 2000
+    });
+    expect(repeat.library).toBe(migrated.library);
+    expect(repeat.summary.tracksUpdated).toBe(0);
+  });
+
+  it('leaves unrelated local tracks untouched and returns no profiles when nothing matches', () => {
+    const local = makeTrack({
+      id: trackIdFor(11),
+      title: 'Local',
+      artist: 'Local Artist',
+      album: 'Local Album',
+      albumArtist: 'Local Artist',
+      coverUrl: 'https://local.example/cover.jpg',
+      coverId: coverIdForUrl('https://local.example/cover.jpg')
+    });
+    const library = makeLibrary([local]);
+    const result = mergeCloudArchive(library, makePlaylists(), {
+      artists: [{ _id: 'ar-9999999999999999', name: 'Cloud Artist', imageUrl: 'https://img.example/a.jpg' }],
+      albums: [{ _id: 'al-9999999999999999', artistId: 'ar-9999999999999999', title: 'Unrelated', coverUrl: 'https://img.example/c.jpg' }],
+      tracks: [],
+      now
+    });
+    expect(result.library).toBe(library);
+    expect(result.profiles).toEqual({ albums: [], artists: [] });
   });
 
   it('prunes existing metadata-only cloud placeholders without touching available, local or imported tracks', () => {

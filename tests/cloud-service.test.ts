@@ -8,6 +8,8 @@ import { CloudService } from '../src/main/cloud-service';
 import { sanitizeLibraryData, sanitizePlaylistsForSave } from '../src/main/validation';
 import { defaultCloudState, resolveCloudRowState, sanitizeCloudState } from '../src/shared/cloud';
 import { CLOUD_ARCHIVE_PLAYLIST_ID, cloudTrackLocalId } from '../src/shared/cloud-merge';
+import type { CloudMergeProfiles } from '../src/shared/cloud-merge';
+import { CLOUD_CATALOG_REVISION } from '../src/shared/cloud';
 import { emptyLibrary } from '../src/shared/types';
 import type { CloudState, CloudStatus } from '../src/shared/cloud';
 import type { CloudDownloadRequestResult, CloudTrackStatus } from '../src/main/cloud-client';
@@ -118,6 +120,7 @@ function createHarness(
     extraTrack?: boolean;
     trackStatuses?: Record<string, Partial<CloudTrackStatus>>;
     requestResult?: Partial<CloudDownloadRequestResult>;
+    applyCloudProfiles?: (profiles: CloudMergeProfiles) => Promise<void>;
   } = {}
 ) {
   const root = makeTempDir('muify-cloud-');
@@ -191,7 +194,8 @@ function createHarness(
     fetchImpl: fakeFetch,
     onState: (status) => states.push(status),
     onProgress: (value) => progress.push(value),
-    now: () => 10000000
+    now: () => 10000000,
+    applyCloudProfiles: options.applyCloudProfiles
   });
   return { root, libraryStore, playlistStore, cloudStore, libraryService, playlistService, cloudService, calls, states, progress, libraryUpdates, playlistUpdates, audioBytes, fakeFetch };
 }
@@ -242,6 +246,58 @@ describe('CloudService', () => {
     const archiveCallsSecond = h.calls.filter((call) => call.url.includes('/v1/archive/'));
     expect(archiveCallsSecond).toHaveLength(3);
     expect(archiveCallsSecond.every((call) => call.url.includes('since=8940000'))).toBe(true);
+  });
+
+  it('refreshes the full artist and album manifests once after a catalog revision bump', async () => {
+    const h = createHarness();
+    await Promise.all([h.libraryStore.load(), h.playlistStore.load(), h.cloudStore.load()]);
+    await h.cloudService.configure({ baseUrl: 'https://muify.example.test', token: TOKEN });
+    await h.cloudService.syncNow();
+    expect(h.cloudStore.get().catalogRevision).toBe(CLOUD_CATALOG_REVISION);
+
+    // Simulate an installation synced before album-only updates were applied:
+    // the watermark is past the album change, but the merge revision is still 0.
+    await h.cloudStore.save({ ...h.cloudStore.get(), lastSyncAt: 7_000_000, catalogRevision: 0 });
+    h.calls.length = 0;
+    await h.cloudService.syncNow();
+    const archiveCalls = h.calls.filter((call) => call.url.includes('/v1/archive/'));
+    const artistsCall = archiveCalls.find((call) => call.url.includes('/v1/archive/artists'));
+    const albumsCall = archiveCalls.find((call) => call.url.includes('/v1/archive/albums'));
+    const tracksCall = archiveCalls.find((call) => call.url.includes('/v1/archive/tracks'));
+    expect(artistsCall!.url).toContain('since=0');
+    expect(albumsCall!.url).toContain('since=0');
+    expect(tracksCall!.url).toContain('since=6940000');
+    expect(h.cloudStore.get().catalogRevision).toBe(CLOUD_CATALOG_REVISION);
+
+    h.calls.length = 0;
+    await h.cloudService.syncNow();
+    const incremental = h.calls.filter((call) => call.url.includes('/v1/archive/'));
+    expect(incremental).toHaveLength(3);
+    expect(incremental.every((call) => call.url.includes('since=8940000'))).toBe(true);
+  });
+
+  it('passes cloud album and artist metadata profiles to the enrichment store', async () => {
+    const received: CloudMergeProfiles[] = [];
+    const h = createHarness({
+      applyCloudProfiles: async (profiles) => {
+        received.push(profiles);
+      }
+    });
+    await Promise.all([h.libraryStore.load(), h.playlistStore.load(), h.cloudStore.load()]);
+    await h.cloudService.configure({ baseUrl: 'https://muify.example.test', token: TOKEN });
+    await h.cloudService.syncNow();
+    expect(received).toHaveLength(1);
+    expect(received[0].albums).toEqual([
+      expect.objectContaining({
+        albumId: 'album:anathema|eternity',
+        title: 'Eternity',
+        artistName: 'Anathema',
+        genres: ['doom']
+      })
+    ]);
+    expect(received[0].artists).toEqual([
+      expect.objectContaining({ artistId: 'artist:anathema', name: 'Anathema', genres: ['doom'] })
+    ]);
   });
 
   it('streams cloud audio with Range and auth, and stops when disconnected', async () => {

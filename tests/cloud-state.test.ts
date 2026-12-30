@@ -44,6 +44,7 @@ describe('cloud state model', () => {
       baseUrl: DEFAULT_CLOUD_BASE_URL,
       token: '',
       includeUnavailableTracks: false,
+      catalogRevision: 0,
       lastSyncAt: null,
       lastSummary: '',
       lastError: '',
@@ -58,7 +59,7 @@ describe('cloud state model', () => {
   it('decodes legacy cloud.json files with useForDownloads and without pending keys', () => {
     const legacy = legacyState({ useForDownloads: true });
     const clean = sanitizeCloudState(legacy)!;
-    expect(clean).toEqual({ ...legacyState(), pendingStatusTrackIds: [], pendingOfflineDownloadIds: [] });
+    expect(clean).toEqual({ ...legacyState(), catalogRevision: 0, pendingStatusTrackIds: [], pendingOfflineDownloadIds: [] });
     expect('useForDownloads' in clean).toBe(false);
     expect(clean.pendingStatusTrackIds).toEqual([]);
     expect(clean.pendingOfflineDownloadIds).toEqual([]);
@@ -72,7 +73,15 @@ describe('cloud state model', () => {
     }
     const withoutKey = legacyState();
     const clean = sanitizeCloudState(withoutKey)!;
-    expect(clean).toEqual({ ...legacyState(), pendingStatusTrackIds: [], pendingOfflineDownloadIds: [] });
+    expect(clean).toEqual({ ...legacyState(), catalogRevision: 0, pendingStatusTrackIds: [], pendingOfflineDownloadIds: [] });
+  });
+
+  it('sanitizes the cloud catalog revision used for one-time catalog refreshes', () => {
+    expect(sanitizeCloudState(legacyState({ catalogRevision: 3 }))!.catalogRevision).toBe(3);
+    for (const value of [0, -1, '2', null, Number.NaN, 1.9]) {
+      const expected = typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.trunc(value) : 0;
+      expect(sanitizeCloudState(legacyState({ catalogRevision: value }))!.catalogRevision).toBe(expected);
+    }
   });
 
   it('accepts, trims and dedupes pending track id arrays', () => {

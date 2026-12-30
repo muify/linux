@@ -61,7 +61,8 @@ export function PlaylistCard({ playlist }: { playlist: Playlist }) {
 
 export function AlbumCard({ album }: { album: Album }) {
   const { t } = useI18n();
-  const { tracksById } = useLibrary();
+  const { tracksById, enrichment } = useLibrary();
+  const profile = enrichment.albums[album.id] ?? null;
   const { state, currentTrack, playContext, togglePlay } = usePlayer();
   const { navigate } = useNavigation();
   const menu = useAlbumMenu();
@@ -77,7 +78,7 @@ export function AlbumCard({ album }: { album: Album }) {
     <MediaCard
       title={album.title}
       subtitle={subtitle}
-      cover={<CoverArt kind="album" coverId={album.coverId} seed={album.id} alt={t('common.coverAlt', { name: album.title })} />}
+      cover={<CoverArt kind="album" coverId={profile?.coverId ?? album.coverId} coverUrl={profile?.coverUrl ?? null} seed={album.id} alt={t('common.coverAlt', { name: album.title })} />}
       onOpen={() => navigate({ name: 'album', id: album.id })}
       onPlay={handlePlay}
       playing={active && state.isPlaying}
@@ -90,6 +91,8 @@ export function AlbumCard({ album }: { album: Album }) {
 
 export function ArtistCard({ artist }: { artist: Artist }) {
   const { t } = useI18n();
+  const { enrichment } = useLibrary();
+  const profile = enrichment.artists[artist.id] ?? null;
   const { state, currentTrack, playContext, togglePlay } = usePlayer();
   const { navigate } = useNavigation();
   const menu = useArtistMenu();
@@ -103,7 +106,7 @@ export function ArtistCard({ artist }: { artist: Artist }) {
       title={artist.name}
       subtitle={t('common.artist')}
       round
-      cover={<CoverArt kind="artist" coverId={artist.coverId} seed={artist.id} alt={`${artist.name}`} />}
+      cover={<CoverArt kind="artist" coverId={profile?.coverId ?? artist.coverId} coverUrl={profile?.imageUrl ?? null} seed={artist.id} alt={`${artist.name}`} />}
       onOpen={() => navigate({ name: 'artist', id: artist.id })}
       onPlay={handlePlay}
       playing={active && state.isPlaying}

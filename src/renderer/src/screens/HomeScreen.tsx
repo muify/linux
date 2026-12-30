@@ -61,7 +61,8 @@ export function HomeScreen() {
     addFolders,
     coverIdsForPlaylist,
     isTrackPlayable,
-    history
+    history,
+    enrichment
   } = useLibrary();
   const { navigate } = useNavigation();
   const { state, currentTrack, playContext, togglePlay, toggleShuffle, playNext, addToQueue } = usePlayer();
@@ -345,12 +346,21 @@ export function HomeScreen() {
     }
     if (card.kind === 'album') {
       const { album } = card;
+      const profile = enrichment.albums[album.id] ?? null;
       return (
         <MediaCard
           key={card.key}
           title={album.title}
           subtitle={album.artist}
-          cover={<CoverArt kind="album" coverId={album.coverId} seed={album.id} alt={t('common.coverAlt', { name: album.title })} />}
+          cover={
+            <CoverArt
+              kind="album"
+              coverId={profile?.coverId ?? album.coverId}
+              coverUrl={profile?.coverUrl ?? null}
+              seed={album.id}
+              alt={t('common.coverAlt', { name: album.title })}
+            />
+          }
           onOpen={() => navigate({ name: 'album', id: album.id })}
           onPlay={() => playAlbum(album)}
           playing={state.isPlaying && isContextActive('album', album.id, album.trackIds)}
@@ -362,13 +372,22 @@ export function HomeScreen() {
     }
     if (card.kind === 'artist') {
       const { artist } = card;
+      const profile = enrichment.artists[artist.id] ?? null;
       return (
         <MediaCard
           key={card.key}
           title={artist.name}
           subtitle={t('common.artist')}
           round
-          cover={<CoverArt kind="artist" coverId={artist.coverId} seed={artist.id} alt={`${artist.name}`} />}
+          cover={
+            <CoverArt
+              kind="artist"
+              coverId={profile?.coverId ?? artist.coverId}
+              coverUrl={profile?.imageUrl ?? null}
+              seed={artist.id}
+              alt={`${artist.name}`}
+            />
+          }
           onOpen={() => navigate({ name: 'artist', id: artist.id })}
           onPlay={() => playArtist(artist)}
           playing={state.isPlaying && isContextActive('artist', artist.id, artist.trackIds)}
@@ -460,11 +479,20 @@ export function HomeScreen() {
               );
             }
             const { album } = tile;
+            const profile = enrichment.albums[album.id] ?? null;
             return (
               <QuickTile
                 key={tile.key}
                 title={album.title}
-                cover={<CoverArt kind="album" coverId={album.coverId} seed={album.id} alt={t('common.coverAlt', { name: album.title })} />}
+                cover={
+                  <CoverArt
+                    kind="album"
+                    coverId={profile?.coverId ?? album.coverId}
+                    coverUrl={profile?.coverUrl ?? null}
+                    seed={album.id}
+                    alt={t('common.coverAlt', { name: album.title })}
+                  />
+                }
                 onOpen={() => navigate({ name: 'album', id: album.id })}
                 onPlay={() => playAlbum(album)}
                 onContextMenu={(event) => albumMenu.openAt(event, album)}
@@ -530,20 +558,31 @@ export function HomeScreen() {
                 onAction={() => navigate({ name: 'library', tab: 'albums' })}
               />
               <div className="card-grid">
-                {downloadedAlbums.map((album) => (
-                  <MediaCard
-                    key={`downloaded-${album.id}`}
-                    title={album.title}
-                    subtitle={`${album.artist}${album.year ? ` • ${album.year}` : ''}`}
-                    cover={<CoverArt kind="album" coverId={album.coverId} seed={album.id} alt={`${album.title} cover`} />}
-                    onOpen={() => navigate({ name: 'album', id: album.id })}
-                    onPlay={() => playAlbum(album)}
-                    playing={state.isPlaying && isContextActive('album', album.id, album.trackIds)}
-                    onMore={(button) => albumMenu.openFromButton(button, album)}
-                    onContextMenu={(event) => albumMenu.openAt(event, album)}
-                    menuLabel={`More options for ${album.title}`}
-                  />
-                ))}
+                {downloadedAlbums.map((album) => {
+                  const profile = enrichment.albums[album.id] ?? null;
+                  return (
+                    <MediaCard
+                      key={`downloaded-${album.id}`}
+                      title={album.title}
+                      subtitle={`${album.artist}${album.year ? ` • ${album.year}` : ''}`}
+                      cover={
+                        <CoverArt
+                          kind="album"
+                          coverId={profile?.coverId ?? album.coverId}
+                          coverUrl={profile?.coverUrl ?? null}
+                          seed={album.id}
+                          alt={`${album.title} cover`}
+                        />
+                      }
+                      onOpen={() => navigate({ name: 'album', id: album.id })}
+                      onPlay={() => playAlbum(album)}
+                      playing={state.isPlaying && isContextActive('album', album.id, album.trackIds)}
+                      onMore={(button) => albumMenu.openFromButton(button, album)}
+                      onContextMenu={(event) => albumMenu.openAt(event, album)}
+                      menuLabel={`More options for ${album.title}`}
+                    />
+                  );
+                })}
               </div>
             </section>
           ) : null}

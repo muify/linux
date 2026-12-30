@@ -4,13 +4,18 @@ import {
   applyTrackEnrichment,
   catalogTrackLocalId,
   defaultEnrichmentState,
+  mergeAlbumProfile,
   mergeArtistProfile,
-  sanitizeEnrichmentState
+  mergeCloudAlbumProfile,
+  mergeCloudArtistProfile,
+  sanitizeEnrichmentState,
+  wikipediaSourceMatchesName
 } from '../src/shared/enrichment';
 import { coverIdForUrl } from '../src/shared/covers';
 import { getAlbums } from '../src/shared/library';
 import { makeLibrary, makeTrack, trackIdFor } from './helpers';
 import type { CatalogAlbum } from '../src/shared/catalog';
+import type { AlbumProfile, ArtistProfile } from '../src/shared/enrichment';
 
 const album: CatalogAlbum = {
   providerId: 'itunes',
@@ -232,5 +237,163 @@ describe('enrichment state and pure apply helpers', () => {
     expect(sanitizeEnrichmentState(state)).toEqual(state);
     expect(sanitizeEnrichmentState({ version: 2 })).toBeNull();
     expect(sanitizeEnrichmentState('bad')).toBeNull();
+  });
+});
+
+describe('cloud archive metadata profiles', () => {
+  const baseAlbumProfile = (overrides: Partial<AlbumProfile> = {}): AlbumProfile => ({
+    albumId: 'album:anathema|eternity',
+    title: 'Eternity',
+    artistName: 'Anathema',
+    albumType: 'album',
+    releaseDate: '1996-11-11T08:00:00Z',
+    year: 1996,
+    genres: ['Rock'],
+    tags: [],
+    label: 'Dagsvärk',
+    description: 'Local description',
+    coverUrl: 'https://is1-ssl.mzstatic.com/cover.jpg',
+    coverId: coverIdForUrl('https://is1-ssl.mzstatic.com/cover.jpg'),
+    trackCount: 10,
+    externalIds: { itunes: '1' },
+    tracklist: [{ title: 'Sentient', artists: ['Anathema'], durationMs: 100000, trackNumber: 1, discNumber: 1, explicit: false }],
+    tracklistUpdatedAt: 500,
+    sources: ['itunes'],
+    enrichedAt: 500,
+    ...overrides
+  });
+
+  it('refreshes cloud-hosted album artwork and metadata while preserving the local tracklist', () => {
+    const cloudCover = 'https://muify.ir/v1/images/cache/cover.jpg';
+    const merged = mergeCloudAlbumProfile(baseAlbumProfile(), {
+      albumId: 'album:anathema|eternity',
+      title: 'Eternity',
+      artistName: 'Anathema',
+      albumType: 'EP',
+      releaseDate: '1996-11-11',
+      year: 1996,
+      genres: ['rock'],
+      tags: [],
+      label: null,
+      description: null,
+      coverUrl: cloudCover,
+      coverId: coverIdForUrl(cloudCover),
+      trackCount: 12,
+      externalIds: { deezer: '9' },
+      tracklist: [],
+      tracklistUpdatedAt: 0,
+      sources: ['deezer'],
+      enrichedAt: 1000
+    });
+    expect(merged).toMatchObject({
+      coverUrl: cloudCover,
+      coverId: coverIdForUrl(cloudCover),
+      releaseDate: '1996-11-11',
+      albumType: 'EP',
+      label: 'Dagsvärk',
+      description: 'Local description',
+      genres: ['Rock'],
+      trackCount: 12,
+      externalIds: { itunes: '1', deezer: '9' },
+      sources: ['itunes', 'deezer'],
+      enrichedAt: 1000
+    });
+    expect(merged.tracklist).toHaveLength(1);
+    expect(merged.tracklistUpdatedAt).toBe(500);
+  });
+
+  it('replaces a mismatched Wikipedia artist bio/image with cloud artwork but keeps discography', () => {
+    const cloudImage = 'https://muify.ir/v1/images/cache/artist.jpg';
+    const existing: ArtistProfile = {
+      artistId: 'artist:our last hope lost hope',
+      name: 'Our Last Hope Lost Hope',
+      bio: 'For King & Country, formerly known as Joel & Luke, is a Christian pop duo.',
+      shortBio: 'Christian pop duo',
+      imageUrl: 'https://upload.wikimedia.org/wikipedia/commons/for-king.jpg',
+      coverId: coverIdForUrl('https://upload.wikimedia.org/wikipedia/commons/for-king.jpg'),
+      genres: [],
+      tags: [],
+      members: [],
+      aliases: [],
+      discography: [{ title: 'The Cairns', year: 2022, albumType: 'EP' }],
+      sourceUrls: { wikipedia: 'https://en.wikipedia.org/wiki/For_King_%26_Country_(band)' },
+      sources: ['wikipedia'],
+      enrichedAt: 500
+    };
+    const merged = mergeCloudArtistProfile(existing, {
+      artistId: 'artist:our last hope lost hope',
+      name: 'Our Last Hope Lost Hope',
+      bio: 'Swedish post-rock band.',
+      imageUrl: cloudImage,
+      coverId: coverIdForUrl(cloudImage),
+      genres: ['post-rock'],
+      tags: [],
+      members: [],
+      aliases: [],
+      discography: [],
+      sourceUrls: {},
+      sources: ['deezer'],
+      enrichedAt: 1000
+    });
+    expect(merged).toMatchObject({
+      bio: 'Swedish post-rock band.',
+      imageUrl: cloudImage,
+      coverId: coverIdForUrl(cloudImage),
+      sourceUrls: {},
+      genres: ['post-rock']
+    });
+    expect(merged.discography).toHaveLength(1);
+  });
+
+  it('keeps a trusted local Wikipedia bio and never mixes cover URLs with another cover id', () => {
+    expect(wikipediaSourceMatchesName('https://en.wikipedia.org/wiki/Anathema_(band)', 'Anathema')).toBe(true);
+    expect(wikipediaSourceMatchesName('https://en.wikipedia.org/wiki/For_King_%26_Country_(band)', 'Our Last Hope Lost Hope')).toBe(false);
+    expect(wikipediaSourceMatchesName('https://example.com/wiki/Anathema', 'Anathema')).toBe(false);
+
+    const coverA = 'https://img.example/a.jpg';
+    const coverB = 'https://img.example/b.jpg';
+    const albumMerged = mergeAlbumProfile(baseAlbumProfile({ coverUrl: coverA, coverId: coverIdForUrl(coverA) }), {
+      ...baseAlbumProfile(),
+      coverUrl: coverB,
+      coverId: coverIdForUrl(coverB)
+    });
+    expect(albumMerged.coverUrl).toBe(coverA);
+    expect(albumMerged.coverId).toBe(coverIdForUrl(coverA));
+
+    const artistMerged = mergeArtistProfile(
+      {
+        artistId: 'artist:anathema',
+        name: 'Anathema',
+        bio: 'Anathema were an English rock band from Liverpool with a long local biography.',
+        imageUrl: coverA,
+        coverId: coverIdForUrl(coverA),
+        genres: ['doom'],
+        tags: [],
+        members: [],
+        aliases: [],
+        discography: [],
+        sourceUrls: { wikipedia: 'https://en.wikipedia.org/wiki/Anathema_(band)' },
+        sources: ['wikipedia'],
+        enrichedAt: 500
+      },
+      {
+        artistId: 'artist:anathema',
+        name: 'Anathema',
+        bio: 'Short cloud bio.',
+        imageUrl: coverB,
+        coverId: coverIdForUrl(coverB),
+        genres: [],
+        tags: [],
+        members: [],
+        aliases: [],
+        discography: [],
+        sourceUrls: {},
+        sources: ['deezer'],
+        enrichedAt: 1000
+      }
+    );
+    expect(artistMerged.bio).toContain('long local biography');
+    expect(artistMerged.imageUrl).toBe(coverA);
+    expect(artistMerged.coverId).toBe(coverIdForUrl(coverA));
   });
 });

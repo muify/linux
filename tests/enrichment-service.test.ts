@@ -6,6 +6,7 @@ import { LibraryService } from '../src/main/library';
 import { EnrichmentService } from '../src/main/enrichment-service';
 import { sanitizeLibraryData } from '../src/main/validation';
 import { defaultEnrichmentState, sanitizeEnrichmentState } from '../src/shared/enrichment';
+import { coverIdForUrl } from '../src/shared/covers';
 import type { EnrichmentState } from '../src/shared/enrichment';
 import type { CatalogAlbum, CatalogSearchResult, LyricsResult, TrackEnrichment } from '../src/shared/catalog';
 import type { ArtistProfile } from '../src/shared/enrichment';
@@ -282,5 +283,76 @@ describe('EnrichmentService', () => {
     const summary = await h.service.enrichMissing({ limit: 2 });
     expect(summary.requested).toBe(2);
     expect(h.fake.calls.track).toBe(2);
+  });
+
+  it('merges cloud album and artist profiles without clobbering local tracklists', async () => {
+    const h = await createHarness();
+    const albumId = 'album:anathema|eternity';
+    const artistId = 'artist:anathema';
+    await h.service.ensureAlbumTracklist(albumId);
+    await h.service.enrichArtist(artistId);
+    const cloudCover = 'https://muify.ir/v1/images/cache/cover.jpg';
+    const cloudImage = 'https://muify.ir/v1/images/cache/artist.jpg';
+    const profiles = {
+      albums: [
+        {
+          albumId,
+          title: 'Eternity',
+          artistName: 'Anathema',
+          albumType: 'album',
+          releaseDate: '1996-11-11',
+          year: 1996,
+          genres: ['rock'],
+          tags: [],
+          label: null,
+          description: null,
+          coverUrl: cloudCover,
+          coverId: coverIdForUrl(cloudCover),
+          trackCount: 2,
+          externalIds: { deezer: '9' },
+          tracklist: [],
+          tracklistUpdatedAt: 0,
+          sources: ['deezer'],
+          enrichedAt: 6000
+        }
+      ],
+      artists: [
+        {
+          artistId,
+          name: 'Anathema',
+          bio: 'Cloud bio.',
+          imageUrl: cloudImage,
+          coverId: coverIdForUrl(cloudImage),
+          genres: ['doom'],
+          tags: [],
+          members: [],
+          aliases: [],
+          discography: [],
+          sourceUrls: {},
+          sources: ['deezer'],
+          enrichedAt: 6000
+        }
+      ]
+    };
+    const before = h.states.length;
+    await h.service.applyCloudProfiles(profiles);
+    const state = h.enrichmentStore.get();
+    expect(state.albums[albumId]).toMatchObject({
+      coverUrl: cloudCover,
+      coverId: coverIdForUrl(cloudCover),
+      label: 'Peaceville'
+    });
+    expect(state.albums[albumId].genres).toEqual(expect.arrayContaining(['Doom Metal', 'rock']));
+    expect(state.albums[albumId].tracklist).toHaveLength(2);
+    expect(state.artists[artistId]).toMatchObject({
+      imageUrl: cloudImage,
+      coverId: coverIdForUrl(cloudImage),
+      bio: 'Cloud bio.'
+    });
+    expect(h.states.length).toBeGreaterThan(before);
+
+    const afterFirst = h.states.length;
+    await h.service.applyCloudProfiles(profiles);
+    expect(h.states.length).toBe(afterFirst);
   });
 });

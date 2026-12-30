@@ -3,6 +3,7 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import {
+  CLOUD_CATALOG_REVISION,
   MAX_PENDING_CLOUD_IDS,
   cleanCloudToken,
   cloudStatusFromState,
@@ -19,7 +20,7 @@ import type {
   CloudSyncResult
 } from '../shared/cloud';
 import { cloudDocAudioAvailable, mergeCloudArchive } from '../shared/cloud-merge';
-import type { CloudStats, CloudTrackDoc } from '../shared/cloud-merge';
+import type { CloudMergeProfiles, CloudStats, CloudTrackDoc } from '../shared/cloud-merge';
 import { getAlbums, getArtists } from '../shared/library';
 import type { CloudTrackLink, PlaylistsData, Track } from '../shared/types';
 import type { JsonStore } from './store';
@@ -48,6 +49,8 @@ export interface CloudServiceDeps {
   tokenProvider?: () => string | null;
   /** Called when the cloud API rejects the active token with 401. */
   onUnauthorized?: () => void | Promise<void>;
+  /** Merge cloud album/artist metadata seeds into the local enrichment store. */
+  applyCloudProfiles?: (profiles: CloudMergeProfiles) => Promise<void>;
 }
 
 export interface CloudConfigureInput {
@@ -552,6 +555,7 @@ export class CloudService {
       token: manualToken ?? (providerToken ? '' : current.token),
       stats,
       lastError: '',
+      catalogRevision: baseChanged ? 0 : current.catalogRevision,
       lastSyncAt: baseChanged ? null : current.lastSyncAt,
       lastSummary: baseChanged ? '' : current.lastSummary,
       pendingStatusTrackIds: baseChanged ? [] : current.pendingStatusTrackIds,
@@ -653,6 +657,10 @@ export class CloudService {
       const client = this.client(current, controller.signal);
       const stats: CloudStats = await client.getStats();
       const since = current.lastSyncAt !== null ? Math.max(0, current.lastSyncAt - SYNC_OVERLAP_MS) : 0;
+      // Album/artist manifest updates (artwork re-hosting, metadata fills) can
+      // land without any track doc changing. After a merge change, re-read the
+      // full catalog once so existing libraries pick up missed album/artist data.
+      const catalogSince = current.catalogRevision < CLOUD_CATALOG_REVISION ? 0 : since;
 
       this.setProgress({
         running: true,
@@ -663,14 +671,14 @@ export class CloudService {
         tracksFetched: 0,
         downloaded: 0
       });
-      const artists = await client.fetchManifest('artists', since, (fetched) => {
+      const artists = await client.fetchManifest('artists', catalogSince, (fetched) => {
         reportPage({
           message: `Fetching archive artists… ${fetched.toLocaleString()}${stats.artists.total > 0 ? ` of ${stats.artists.total.toLocaleString()}` : ''}`,
           artistsFetched: fetched
         });
       });
       this.setProgress({ ...this.progress, phase: 'Fetching albums', message: 'Fetching archive albums…', artistsFetched: artists.items.length });
-      const albums = await client.fetchManifest('albums', since, (fetched) => {
+      const albums = await client.fetchManifest('albums', catalogSince, (fetched) => {
         reportPage({
           message: `Fetching archive albums… ${fetched.toLocaleString()}${stats.albums.total > 0 ? ` of ${stats.albums.total.toLocaleString()}` : ''}`,
           albumsFetched: fetched
@@ -715,16 +723,19 @@ export class CloudService {
       };
       const playlistsBeforeMerge = this.deps.playlistService.get();
       let mergedPlaylists: PlaylistsData | null = null;
+      let mergeProfiles: CloudMergeProfiles = { albums: [], artists: [] };
       await this.deps.libraryService.mutateLibrary((library) => {
         const merged = mergeCloudArchive(library, playlistsBeforeMerge, manifest);
         mergeSummary = merged.summary;
         mergedPlaylists = merged.playlists;
+        mergeProfiles = merged.profiles;
         return merged.library;
       });
       await this.deps.playlistService.mutate((playlists) => {
         if (playlists === playlistsBeforeMerge && mergedPlaylists) return mergedPlaylists;
         return mergeCloudArchive(this.deps.libraryService.getLibrary(), playlists, manifest).playlists;
       });
+      await this.deps.applyCloudProfiles?.(mergeProfiles);
 
       const serverTime = Math.max(artists.serverTime, albums.serverTime, tracks.serverTime);
       const summaryText = summarizeSync(mergeSummary, 0);
@@ -732,6 +743,7 @@ export class CloudService {
       await this.deps.store.save({
         ...latest,
         stats,
+        catalogRevision: CLOUD_CATALOG_REVISION,
         lastSyncAt: serverTime > 0 ? serverTime : this.now(),
         lastSummary: summaryText,
         lastError: ''
