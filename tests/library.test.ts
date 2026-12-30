@@ -152,4 +152,11 @@ describe('library selectors', () => {
     expect(artists).toHaveLength(1);
     expect(artists[0].trackIds).toHaveLength(2);
   });
+
+  it('folds translated album subtitles but keeps distinct version subtitles', () => {
+    expect(canonicalAlbumTitle('Bazam Bekhand ( بازم بخند ) - Single')).toBe('Bazam Bekhand');
+    expect(canonicalAlbumTitle('Addicted (ਆਦੀ)')).toBe('Addicted');
+    expect(canonicalAlbumTitle('Девочка сказка (Cover)')).toBe('Девочка сказка (Cover)');
+    expect(canonicalAlbumTitle('Song (Live)')).toBe('Song (Live)');
+  });
 });

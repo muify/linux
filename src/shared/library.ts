@@ -132,6 +132,22 @@ function identityKey(input: string): string {
 
 /** Neutral release-type decorations folded away by album identity. */
 const ALBUM_DECORATION_RE = /\s*(?:[-–—]\s*(?:ep|single)|\(\s*(?:ep|single)\s*\))\s*$/i;
+const TRAILING_PAREN_RE = /\s*[(\[]([^()\[\]]+)[)\]]\s*$/;
+const DISTINCT_VERSION_WORDS = /\b(?:live|unplugged|acoustic|instrumental|remix|rmx|demo|edit|radio|extended|version|remaster(?:ed)?|deluxe|cover|bootleg|mashup|mix|session|tour|mono|stereo)\b/i;
+
+/**
+ * Drop a trailing non-Latin translation subtitle in parentheses, e.g.
+ * `Bazam Bekhand ( بازم بخند )`. Version subtitles such as `(Live)` or `(Cover)`
+ * denote distinct releases and are kept.
+ */
+function stripTranslationSubtitle(title: string): string {
+  const match = TRAILING_PAREN_RE.exec(title);
+  if (!match) return title;
+  const inner = match[1];
+  if (DISTINCT_VERSION_WORDS.test(inner)) return title;
+  if (!Array.from(inner).some((char) => char.charCodeAt(0) > 127 && /\p{L}/u.test(char))) return title;
+  return title.slice(0, match.index).trim();
+}
 
 /**
  * Canonical album display title: `Atre To - EP` and `Atre To` are the same release
@@ -139,8 +155,8 @@ const ALBUM_DECORATION_RE = /\s*(?:[-–—]\s*(?:ep|single)|\(\s*(?:ep|single)\
  */
 export function canonicalAlbumTitle(title: string): string {
   const raw = String(title ?? '').trim();
-  const stripped = raw.replace(ALBUM_DECORATION_RE, '').trim();
-  return stripped || raw;
+  const undecorated = raw.replace(ALBUM_DECORATION_RE, '').trim();
+  return stripTranslationSubtitle(undecorated) || undecorated || raw;
 }
 
 /** Stable identity of an album release used for merging and cover provenance. */
