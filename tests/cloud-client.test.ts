@@ -556,3 +556,146 @@ describe('CloudClient redirect-safe audio streaming', () => {
     expect(outcome === 'rejected' || outcome === 'closed').toBe(true);
   });
 });
+
+
+describe('CloudClient cloud search and artist import', () => {
+  it('searches the cloud archive and sanitizes every result list', async () => {
+    const calls: Array<{ url: string; headers: Record<string, string> }> = [];
+    const fakeFetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(url), headers: (init?.headers ?? {}) as Record<string, string> });
+      return new Response(
+        JSON.stringify({
+          query: 'taylor swift',
+          artists: [
+            {
+              id: 'ar-57a1b6092b97905d',
+              name: 'Taylor Swift',
+              imageUrl: 'https://cdn.example/artist.jpg',
+              bio: 'Singer-songwriter',
+              albumCount: 110,
+              trackCount: 577
+            },
+            { id: 'bad id', name: 'Rejected' },
+            { id: 'ar-2', name: '' }
+          ],
+          albums: [
+            {
+              id: 'al-1',
+              artistId: 'ar-57a1b6092b97905d',
+              artistName: 'Taylor Swift',
+              title: '1989',
+              year: 2014,
+              albumType: 'album',
+              coverUrl: 'https://cdn.example/cover.jpg',
+              trackCount: 19,
+              genres: ['pop', 'pop']
+            },
+            { id: 'al-2', title: '' }
+          ],
+          tracks: [
+            {
+              id: 'tr-1',
+              artistId: 'ar-57a1b6092b97905d',
+              albumId: 'al-1',
+              albumTitle: '1989',
+              title: 'Blank Space',
+              artists: ['Taylor Swift'],
+              durationMs: 231000
+            },
+            { id: 'bad id', title: 'Rejected track' }
+          ]
+        }),
+        { status: 200 }
+      );
+    }) as typeof fetch;
+    const client = new CloudClient(BASE, TOKEN, fakeFetch);
+    const results = await client.search('  taylor swift  ', 5);
+    expect(results.query).toBe('taylor swift');
+    expect(results.artists).toEqual([
+      {
+        id: 'ar-57a1b6092b97905d',
+        name: 'Taylor Swift',
+        imageUrl: 'https://cdn.example/artist.jpg',
+        bio: 'Singer-songwriter',
+        albumCount: 110,
+        trackCount: 577
+      }
+    ]);
+    expect(results.albums).toEqual([
+      {
+        id: 'al-1',
+        artistId: 'ar-57a1b6092b97905d',
+        artistName: 'Taylor Swift',
+        title: '1989',
+        year: 2014,
+        albumType: 'album',
+        coverUrl: 'https://cdn.example/cover.jpg',
+        trackCount: 19,
+        genres: ['pop']
+      }
+    ]);
+    expect(results.tracks).toEqual([
+      {
+        id: 'tr-1',
+        artistId: 'ar-57a1b6092b97905d',
+        albumId: 'al-1',
+        albumTitle: '1989',
+        title: 'Blank Space',
+        artists: ['Taylor Swift'],
+        durationMs: 231000
+      }
+    ]);
+    expect(results.tracks[0].artistId).toBe('ar-57a1b6092b97905d');
+    expect(calls[0].url).toBe(`${BASE}/v1/search?q=taylor+swift&type=all&limit=5`);
+    expect(calls[0].headers.Authorization).toBe(`Bearer ${TOKEN}`);
+  });
+
+  it('fetches artist details and paginates artist tracks', async () => {
+    const track = (index: number) => ({
+      id: `tr-${String(index).padStart(16, '0')}`,
+      artistId: 'ar-1111111111111111',
+      albumId: 'al-2222222222222222',
+      albumTitle: 'Album',
+      title: `Song ${index}`,
+      artists: ['Artist'],
+      durationMs: 180000
+    });
+    const urls: string[] = [];
+    const fakeFetch = (async (url: string | URL | Request) => {
+      const href = String(url);
+      urls.push(href);
+      if (href.endsWith('/v1/artists/ar-1111111111111111')) {
+        return new Response(
+          JSON.stringify({
+            artist: { id: 'ar-1111111111111111', name: 'Artist', genres: ['rock'] },
+            albums: [{ id: 'al-2222222222222222', title: 'Album', year: 2020 }],
+            stats: {}
+          }),
+          { status: 200 }
+        );
+      }
+      if (href.includes('/v1/artists/ar-1111111111111111/tracks')) {
+        const offset = Number(new URL(href, BASE).searchParams.get('offset') ?? '0');
+        const items = offset === 0 ? Array.from({ length: 500 }, (_, i) => track(i)) : [track(500)];
+        return new Response(JSON.stringify({ items, total: 501 }), { status: 200 });
+      }
+      return new Response('not found', { status: 404 });
+    }) as typeof fetch;
+    const client = new CloudClient(BASE, TOKEN, fakeFetch);
+    const detail = await client.fetchArtistDetail('ar-1111111111111111');
+    expect(detail.artist.name).toBe('Artist');
+    expect(detail.albums).toHaveLength(1);
+    const tracks = await client.fetchArtistTracks('ar-1111111111111111');
+    expect(tracks).toHaveLength(501);
+    expect(tracks[500].id).toBe('tr-0000000000000500');
+    expect(urls[1]).toContain('/v1/artists/ar-1111111111111111/tracks?limit=500&offset=0');
+    expect(urls[2]).toContain('/v1/artists/ar-1111111111111111/tracks?limit=500&offset=500');
+  });
+
+  it('rejects malformed artist detail responses', async () => {
+    const fakeFetch = (async () => new Response(JSON.stringify({ artist: {} }), { status: 200 })) as typeof fetch;
+    const client = new CloudClient(BASE, TOKEN, fakeFetch);
+    await expect(client.fetchArtistDetail('ar-1')).rejects.toMatchObject({ code: 'invalid_response' });
+    await expect(client.fetchArtistDetail('')).rejects.toMatchObject({ code: 'invalid_request' });
+  });
+});

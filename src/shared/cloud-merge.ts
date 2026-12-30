@@ -312,7 +312,7 @@ function mergeIntoExisting(base: Track, prepared: PreparedCloudTrack): Track {
     explicit: prepared.explicit ?? base.explicit,
     sourceUrl: prepared.sourceUrl ?? base.sourceUrl ?? null,
     attribution: prepared.attribution ?? base.attribution ?? null,
-    cloud: prepared.link
+    cloud: base.cloud?.pinned === true ? { ...prepared.link, pinned: true } : prepared.link
   };
   if (prepared.coverUrl && prepared.coverId) {
     next.coverUrl = prepared.coverUrl;
@@ -473,7 +473,13 @@ export function mergeCloudArchive(
 
   if (!includeUnavailableTracks) {
     for (const [trackId, track] of Object.entries(nextTracks)) {
-      if (track.source === 'cloud' && track.path === '' && track.cloud?.trackId && !track.cloud.audioAvailable) {
+      if (
+        track.source === 'cloud' &&
+        track.path === '' &&
+        track.cloud?.trackId &&
+        !track.cloud.audioAvailable &&
+        track.cloud.pinned !== true
+      ) {
         delete nextTracks[trackId];
         tracksRemoved += 1;
         libraryChanged = true;

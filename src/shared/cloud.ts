@@ -95,6 +95,44 @@ export interface CloudOfflineDownloadResult {
   track?: Track;
 }
 
+export interface CloudSearchArtist {
+  id: string;
+  name: string;
+  imageUrl: string | null;
+  bio: string | null;
+  albumCount: number;
+  trackCount: number;
+}
+
+export interface CloudSearchAlbum {
+  id: string;
+  artistId: string | null;
+  artistName: string;
+  title: string;
+  year: number | null;
+  albumType: string | null;
+  coverUrl: string | null;
+  trackCount: number;
+  genres: string[];
+}
+
+export interface CloudSearchTrack {
+  id: string;
+  artistId: string | null;
+  albumId: string | null;
+  albumTitle: string;
+  title: string;
+  artists: string[];
+  durationMs: number;
+}
+
+export interface CloudSearchResult {
+  query: string;
+  artists: CloudSearchArtist[];
+  albums: CloudSearchAlbum[];
+  tracks: CloudSearchTrack[];
+}
+
 export type CloudRowState =
   | 'local'
   | 'offline-downloading'

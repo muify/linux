@@ -578,6 +578,49 @@ describe('mergeCloudArchive', () => {
   });
 });
 
+describe('pinned cloud imports', () => {
+  it('keeps pinned metadata-only tracks through prune and later merges', () => {
+    const metadataOnly = () => cloudTrack({ audio: { status: 'none', available: false } });
+    const seeded = mergeCloudArchive(makeLibrary([]), makePlaylists(), {
+      artists,
+      albums,
+      tracks: [metadataOnly()],
+      now,
+      includeUnavailableTracks: true
+    });
+    const id = cloudTrackLocalId('tr-aaaaaaaaaaaaaaaa');
+    expect(seeded.library.tracks[id]).toBeTruthy();
+    const pinnedLibrary: LibraryData = {
+      ...seeded.library,
+      tracks: {
+        ...seeded.library.tracks,
+        [id]: { ...seeded.library.tracks[id], cloud: { ...seeded.library.tracks[id].cloud!, pinned: true } }
+      }
+    };
+    const pruned = mergeCloudArchive(pinnedLibrary, seeded.playlists, {
+      artists: [],
+      albums: [],
+      tracks: [],
+      now: now + 1,
+      includeUnavailableTracks: false
+    });
+    expect(pruned.summary.tracksRemoved).toBe(0);
+    expect(pruned.library.tracks[id]?.cloud).toMatchObject({ trackId: 'tr-aaaaaaaaaaaaaaaa', pinned: true });
+
+    const merged = mergeCloudArchive(pruned.library, pruned.playlists, {
+      artists,
+      albums,
+      tracks: [metadataOnly()],
+      now: now + 2,
+      includeUnavailableTracks: true
+    });
+    expect(merged.library.tracks[id]?.cloud).toMatchObject({
+      trackId: 'tr-aaaaaaaaaaaaaaaa',
+      pinned: true
+    });
+  });
+});
+
 describe('canonical cloud album identity', () => {
   it('collapses duplicate provider album spellings into one library album', () => {
     const first = cloudTrack({ _id: 'tr-aaaaaaaaaaaaaaa1', albumId: 'al-1', albumTitle: null, title: 'Geryeh Nakon', isrc: 'USAAA0000001' });

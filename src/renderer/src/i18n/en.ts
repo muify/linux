@@ -242,7 +242,7 @@ export const en = {
   'search.openedAlbum': 'Opened “{title}” with its complete tracklist.',
   'search.catalogueError': 'The online catalogue could not be reached.',
   'search.archiveError': 'Internet Archive could not be reached.',
-  'search.fromCatalogue': 'From the catalogue',
+  'search.fromCatalogue': 'From open catalogues',
   'search.searchingCatalogues': 'Searching online music catalogues…',
   'search.catalogueSongs': 'Catalogue songs',
   'search.catalogueAlbums': 'Catalogue albums',
@@ -265,6 +265,16 @@ export const en = {
   'search.catalogueTrackError': 'That catalogue track could not be added.',
   'search.catalogueAlbumError': 'That catalogue album could not be loaded.',
   'search.catalogueArtistError': 'That catalogue artist could not be loaded.',
+  'search.fromCloud': 'From the Cloud Archive',
+  'search.searchingCloud': 'Searching your cloud archive…',
+  'search.noCloudMatches': 'No matches for “{query}” in your cloud archive.',
+  'search.cloudSearchError': 'The Cloud Archive could not be searched.',
+  'search.cloudTrackAdded': 'Added “{title}” from the Cloud Archive as a metadata-only track.',
+  'search.cloudAlbumOpened': 'Opened “{title}” from the Cloud Archive.',
+  'search.cloudArtistOpened': 'Opened “{name}” from the Cloud Archive.',
+  'search.cloudTrackError': 'That Cloud Archive track could not be added.',
+  'search.cloudAlbumError': 'That Cloud Archive album could not be opened.',
+  'search.cloudArtistError': 'That Cloud Archive artist could not be opened.',
 
   // -------------------------------------------------------------------------
   // Library

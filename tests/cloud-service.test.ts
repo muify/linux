@@ -10,6 +10,7 @@ import { defaultCloudState, resolveCloudRowState, sanitizeCloudState } from '../
 import { CLOUD_ARCHIVE_PLAYLIST_ID, cloudTrackLocalId } from '../src/shared/cloud-merge';
 import type { CloudMergeProfiles } from '../src/shared/cloud-merge';
 import { CLOUD_CATALOG_REVISION } from '../src/shared/cloud';
+import { albumIdFor, artistIdFor } from '../src/shared/library';
 import { emptyLibrary } from '../src/shared/types';
 import type { CloudState, CloudStatus } from '../src/shared/cloud';
 import type { CloudDownloadRequestResult, CloudTrackStatus } from '../src/main/cloud-client';
@@ -27,6 +28,105 @@ async function waitFor(check: () => boolean, timeoutMs = 1000): Promise<void> {
     if (Date.now() - started > timeoutMs) throw new Error('Timed out waiting for condition.');
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
+}
+
+const IMPORT_ARTIST_ID = 'ar-3333333333333333';
+const IMPORT_ALBUM_ID = 'al-4444444444444444';
+const IMPORT_ALBUM2_ID = 'al-5555555555555555';
+const IMPORT_TRACK_A = 'tr-6666666666666666';
+const IMPORT_TRACK_B = 'tr-7777777777777777';
+const IMPORT_TRACK_C = 'tr-8888888888888888';
+
+function importArtistDoc() {
+  return {
+    id: IMPORT_ARTIST_ID,
+    name: 'Cloud Artist',
+    imageUrl: 'https://img.example/cloud-artist.jpg',
+    bio: 'Cloud bio',
+    genres: ['indie'],
+    externalIds: { musicbrainz: '11111111-2222-3333-4444-555555555555' },
+    updatedAt: 1
+  };
+}
+
+function importAlbumDocs() {
+  return [
+    {
+      id: IMPORT_ALBUM_ID,
+      artistId: IMPORT_ARTIST_ID,
+      title: 'Cloud Album',
+      year: 2024,
+      albumType: 'album',
+      coverUrl: 'https://img.example/cloud.jpg',
+      genres: ['indie'],
+      trackCount: 2,
+      sources: ['spotify-art']
+    },
+    {
+      id: IMPORT_ALBUM2_ID,
+      artistId: IMPORT_ARTIST_ID,
+      title: 'Cloud Album Two',
+      year: 2025,
+      albumType: 'ep',
+      coverUrl: null,
+      genres: [],
+      trackCount: 1
+    }
+  ];
+}
+
+function importTrackDocs() {
+  const base = {
+    artistId: IMPORT_ARTIST_ID,
+    artists: ['Cloud Artist'],
+    audio: { status: 'none', available: false },
+    updatedAt: 1
+  };
+  return [
+    { ...base, id: IMPORT_TRACK_A, albumId: IMPORT_ALBUM_ID, albumTitle: 'Cloud Album', title: 'Cloud Song A', durationMs: 200000, trackNumber: 1 },
+    { ...base, id: IMPORT_TRACK_B, albumId: IMPORT_ALBUM_ID, albumTitle: 'Cloud Album', title: 'Cloud Song B', durationMs: 210000, trackNumber: 2 },
+    { ...base, id: IMPORT_TRACK_C, albumId: IMPORT_ALBUM2_ID, albumTitle: 'Cloud Album Two', title: 'Cloud Song C', durationMs: 180000, trackNumber: 1 }
+  ];
+}
+
+function importSearchJson() {
+  return {
+    query: 'cloud',
+    artists: [
+      {
+        id: IMPORT_ARTIST_ID,
+        name: 'Cloud Artist',
+        imageUrl: 'https://img.example/cloud-artist.jpg',
+        bio: 'Cloud bio',
+        albumCount: 2,
+        trackCount: 3
+      }
+    ],
+    albums: [
+      {
+        id: IMPORT_ALBUM_ID,
+        artistId: IMPORT_ARTIST_ID,
+        artistName: 'Cloud Artist',
+        title: 'Cloud Album',
+        year: 2024,
+        albumType: 'album',
+        coverUrl: 'https://img.example/cloud.jpg',
+        trackCount: 2,
+        genres: ['indie']
+      }
+    ],
+    tracks: [
+      {
+        id: IMPORT_TRACK_A,
+        artistId: IMPORT_ARTIST_ID,
+        albumId: IMPORT_ALBUM_ID,
+        albumTitle: 'Cloud Album',
+        title: 'Cloud Song A',
+        artists: ['Cloud Artist'],
+        durationMs: 200000
+      }
+    ]
+  };
 }
 
 const TOKEN = 'mfy_secret_token_for_tests_987654321';
@@ -148,6 +248,18 @@ function createHarness(
     const href = String(url);
     const headers = (init?.headers ?? {}) as Record<string, string>;
     calls.push({ url: href, method: init?.method ?? 'GET', headers, body: typeof init?.body === 'string' ? init.body : null });
+    if (href.includes('/v1/search?')) {
+      return new Response(JSON.stringify(importSearchJson()), { status: 200 });
+    }
+    if (href.includes(`/v1/artists/${IMPORT_ARTIST_ID}/tracks`)) {
+      return new Response(JSON.stringify({ items: importTrackDocs(), total: 3 }), { status: 200 });
+    }
+    if (href.endsWith(`/v1/artists/${IMPORT_ARTIST_ID}`)) {
+      return new Response(
+        JSON.stringify({ artist: importArtistDoc(), albums: importAlbumDocs(), stats: {} }),
+        { status: 200 }
+      );
+    }
     if (href.endsWith('/v1/stats')) return new Response(JSON.stringify(statsJson()), { status: 200 });
     if (href.includes('/v1/archive/artists')) return new Response(JSON.stringify(manifestJson('artists')), { status: 200 });
     if (href.includes('/v1/archive/albums')) return new Response(JSON.stringify(manifestJson('albums')), { status: 200 });
@@ -1438,5 +1550,99 @@ describe('CloudService', () => {
       isrc: 'QZ4JJ1653119',
       durationMs: 330000
     });
+  });
+  it('searches the cloud archive only while connected', async () => {
+    const h = createHarness();
+    await Promise.all([h.libraryStore.load(), h.playlistStore.load(), h.cloudStore.load()]);
+    expect(await h.cloudService.searchCatalog('cloud')).toBeNull();
+    await h.cloudService.configure({ baseUrl: 'https://muify.example.test', token: TOKEN });
+    expect(await h.cloudService.searchCatalog('   ')).toEqual({ query: '', artists: [], albums: [], tracks: [] });
+    const result = await h.cloudService.searchCatalog('  cloud  ');
+    expect(result).toMatchObject({ query: 'cloud' });
+    expect(result?.artists[0]).toMatchObject({
+      id: IMPORT_ARTIST_ID,
+      name: 'Cloud Artist',
+      albumCount: 2,
+      trackCount: 3
+    });
+    expect(result?.albums[0]).toMatchObject({
+      id: IMPORT_ALBUM_ID,
+      title: 'Cloud Album',
+      artistName: 'Cloud Artist'
+    });
+    expect(result?.tracks[0]).toMatchObject({
+      id: IMPORT_TRACK_A,
+      title: 'Cloud Song A',
+      albumTitle: 'Cloud Album'
+    });
+    const call = h.calls.find((entry) => entry.url.includes('/v1/search'));
+    expect(call?.headers.Authorization).toBe(`Bearer ${TOKEN}`);
+  });
+
+  it('imports a cloud artist on demand with pinned metadata-only tracks', async () => {
+    const h = createHarness();
+    await Promise.all([h.libraryStore.load(), h.playlistStore.load(), h.cloudStore.load()]);
+    await h.cloudService.configure({ baseUrl: 'https://muify.example.test', token: TOKEN });
+    const artistId = await h.cloudService.importCloudArtist(IMPORT_ARTIST_ID);
+    expect(artistId).toBe(artistIdFor('Cloud Artist'));
+    const importedIds = new Set([IMPORT_TRACK_A, IMPORT_TRACK_B, IMPORT_TRACK_C]);
+    const library = h.libraryService.getLibrary();
+    const imported = Object.values(library.tracks).filter((track) => importedIds.has(track.cloud?.trackId ?? ''));
+    expect(imported).toHaveLength(3);
+    const trackA = imported.find((track) => track.cloud?.trackId === IMPORT_TRACK_A)!;
+    expect(trackA).toMatchObject({
+      title: 'Cloud Song A',
+      artist: 'Cloud Artist',
+      album: 'Cloud Album',
+      source: 'cloud',
+      format: 'Cloud',
+      path: ''
+    });
+    expect(trackA.cloud).toMatchObject({
+      trackId: IMPORT_TRACK_A,
+      artistId: IMPORT_ARTIST_ID,
+      albumId: IMPORT_ALBUM_ID,
+      audioAvailable: false,
+      pinned: true
+    });
+    expect(trackA.coverUrl).toBe('https://img.example/cloud.jpg');
+    const cloudPlaylist = h.playlistService.get().playlists.find((playlist) => playlist.id === CLOUD_ARCHIVE_PLAYLIST_ID);
+    expect(cloudPlaylist?.trackIds).toHaveLength(3);
+    expect(h.cloudStore.get().includeUnavailableTracks).toBe(false);
+
+    const pruned = await h.cloudService.pruneUnavailableTracks();
+    expect(pruned.removed).toBe(0);
+    expect(
+      Object.values(h.libraryService.getLibrary().tracks).some((track) => track.cloud?.trackId === IMPORT_TRACK_A)
+    ).toBe(true);
+    await h.cloudService.syncNow();
+    expect(
+      Object.values(h.libraryService.getLibrary().tracks).some((track) => track.cloud?.trackId === IMPORT_TRACK_A)
+    ).toBe(true);
+    expect(h.cloudService.status().linkedTrackCount).toBeGreaterThanOrEqual(3);
+  });
+
+  it('imports a single cloud album or track on demand', async () => {
+    const h = createHarness();
+    await Promise.all([h.libraryStore.load(), h.playlistStore.load(), h.cloudStore.load()]);
+    await h.cloudService.configure({ baseUrl: 'https://muify.example.test', token: TOKEN });
+    const albumId = await h.cloudService.importCloudAlbum(IMPORT_ARTIST_ID, IMPORT_ALBUM_ID);
+    expect(albumId).toBe(albumIdFor('Cloud Artist', 'Cloud Album'));
+    const afterAlbum = Object.values(h.libraryService.getLibrary().tracks);
+    expect(afterAlbum.filter((track) => track.cloud?.trackId === IMPORT_TRACK_A || track.cloud?.trackId === IMPORT_TRACK_B)).toHaveLength(2);
+    expect(afterAlbum.some((track) => track.cloud?.trackId === IMPORT_TRACK_C)).toBe(false);
+
+    const trackId = await h.cloudService.importCloudTrack(IMPORT_ARTIST_ID, IMPORT_TRACK_C);
+    const track = h.libraryService.getLibrary().tracks[trackId];
+    expect(track).toMatchObject({ title: 'Cloud Song C', album: 'Cloud Album Two', path: '', source: 'cloud' });
+    expect(track.cloud).toMatchObject({ trackId: IMPORT_TRACK_C, albumId: IMPORT_ALBUM2_ID, pinned: true });
+    await expect(h.cloudService.importCloudAlbum(IMPORT_ARTIST_ID, 'al-missing')).rejects.toThrow(/no longer/);
+    await expect(h.cloudService.importCloudTrack(IMPORT_ARTIST_ID, 'tr-missing')).rejects.toThrow(/no longer/);
+  });
+
+  it('refuses cloud imports while disconnected', async () => {
+    const h = createHarness();
+    await Promise.all([h.libraryStore.load(), h.playlistStore.load(), h.cloudStore.load()]);
+    await expect(h.cloudService.importCloudArtist(IMPORT_ARTIST_ID)).rejects.toThrow(/Connect your cloud archive first/);
   });
 });

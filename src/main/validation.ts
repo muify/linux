@@ -169,7 +169,8 @@ function sanitizeCloudLink(raw: unknown): CloudTrackLink | undefined {
     provider: cleanOptionalString(raw.provider, 60),
     license: cleanOptionalString(raw.license, 200),
     sourceUrl: safeHttpUrl(raw.sourceUrl),
-    updatedAt: nonNegativeInt(raw.updatedAt) ?? 0
+    updatedAt: nonNegativeInt(raw.updatedAt) ?? 0,
+    ...(raw.pinned === true ? { pinned: true } : {})
   };
 }
 

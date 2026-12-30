@@ -14,6 +14,7 @@ import {
 import type {
   CloudOfflineDownload,
   CloudOfflineDownloadResult,
+  CloudSearchResult,
   CloudState,
   CloudStatus,
   CloudSyncProgress,
@@ -21,8 +22,10 @@ import type {
 } from '../shared/cloud';
 import { cloudDocAudioAvailable, mergeCloudArchive } from '../shared/cloud-merge';
 import type { CloudMergeProfiles, CloudStats, CloudTrackDoc } from '../shared/cloud-merge';
-import { getAlbums, getArtists } from '../shared/library';
-import type { CloudTrackLink, PlaylistsData, Track } from '../shared/types';
+import { cloudDocId } from '../shared/cloud-metadata';
+import type { CloudAlbumDoc, CloudArtistDoc } from '../shared/cloud-metadata';
+import { albumIdFor, artistIdFor, getAlbums, getArtists } from '../shared/library';
+import type { CloudTrackLink, LibraryData, PlaylistsData, Track } from '../shared/types';
 import type { JsonStore } from './store';
 import type { LibraryService } from './library';
 import type { PlaylistService } from './playlists';
@@ -104,6 +107,15 @@ function extensionForContentType(contentType: string | null): string {
     default:
       return 'mp3';
   }
+}
+
+function importText(value: unknown, max: number): string {
+  if (typeof value !== 'string') return '';
+  return value
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, max);
 }
 
 function summarizeSync(
@@ -1182,6 +1194,166 @@ export class CloudService {
       if (error instanceof CloudClientError && error.status === 401) await this.handleUnauthorized();
       return false;
     }
+  }
+
+  /** Live search against the cloud archive's public `/v1/search` endpoint. */
+  async searchCatalog(query: string): Promise<CloudSearchResult | null> {
+    const state = this.getState();
+    if (!state.enabled || !this.hasActiveToken(state)) return null;
+    const trimmed = String(query ?? '').trim();
+    if (trimmed.length < 2) return { query: '', artists: [], albums: [], tracks: [] };
+    try {
+      return await this.client(state).search(trimmed, 10);
+    } catch (error) {
+      if (error instanceof CloudClientError && error.status === 401) await this.handleUnauthorized();
+      throw error;
+    }
+  }
+
+  private async cloudImportClient(): Promise<CloudClient> {
+    const state = this.getState();
+    if (!state.enabled || !this.hasActiveToken(state)) {
+      throw new CloudServiceError('Connect your cloud archive first.');
+    }
+    return this.client(state);
+  }
+
+  private async withCloudImportErrors<T>(operation: () => Promise<T>): Promise<T> {
+    try {
+      return await operation();
+    } catch (error) {
+      if (error instanceof CloudClientError && error.status === 401) await this.handleUnauthorized();
+      throw error;
+    }
+  }
+
+  /**
+   * Merge explicitly imported cloud archive docs into the local library even
+   * when the global "include unavailable tracks" setting is off. Imported
+   * metadata-only tracks are pinned so later syncs/prunes keep them.
+   */
+  private async mergeCloudImport(input: {
+    artists: CloudArtistDoc[];
+    albums: CloudAlbumDoc[];
+    tracks: CloudTrackDoc[];
+    pinTrackIds: string[];
+  }): Promise<LibraryData> {
+    const now = this.now();
+    const mergeInput = {
+      artists: input.artists,
+      albums: input.albums,
+      tracks: input.tracks,
+      now,
+      includeUnavailableTracks: true
+    };
+    const playlistsBeforeMerge = this.deps.playlistService.get();
+    let mergedPlaylists: PlaylistsData | null = null;
+    let mergeProfiles: CloudMergeProfiles = { albums: [], artists: [] };
+    let resultLibrary: LibraryData = this.deps.libraryService.getLibrary();
+    const pinIds = new Set(input.pinTrackIds);
+    await this.deps.libraryService.mutateLibrary((library) => {
+      const merged = mergeCloudArchive(library, playlistsBeforeMerge, mergeInput);
+      mergedPlaylists = merged.playlists;
+      mergeProfiles = merged.profiles;
+      let nextLibrary = merged.library;
+      if (pinIds.size > 0) {
+        let changed = false;
+        const tracks = { ...nextLibrary.tracks };
+        for (const [localId, track] of Object.entries(tracks)) {
+          const cloudId = track.cloud?.trackId;
+          if (cloudId && pinIds.has(cloudId) && track.cloud?.pinned !== true) {
+            tracks[localId] = { ...track, cloud: { ...track.cloud!, pinned: true } };
+            changed = true;
+          }
+        }
+        if (changed) nextLibrary = { ...nextLibrary, tracks };
+      }
+      resultLibrary = nextLibrary;
+      return nextLibrary;
+    });
+    await this.deps.playlistService.mutate((playlists) => {
+      if (playlists === playlistsBeforeMerge && mergedPlaylists) return mergedPlaylists;
+      return mergeCloudArchive(this.deps.libraryService.getLibrary(), playlists, mergeInput).playlists;
+    });
+    await this.deps.applyCloudProfiles?.(mergeProfiles);
+    this.linkedCountCache = null;
+    this.emitState();
+    return resultLibrary;
+  }
+
+  async importCloudArtist(artistId: string): Promise<string> {
+    const id = String(artistId ?? '').trim();
+    if (!id) throw new CloudServiceError('Invalid artist id.');
+    const client = await this.cloudImportClient();
+    const detail = await this.withCloudImportErrors(() => client.fetchArtistDetail(id));
+    const tracks = await this.withCloudImportErrors(() => client.fetchArtistTracks(id));
+    const artistName = importText(detail.artist.name, 200);
+    if (!artistName) throw new CloudServiceError('That artist is no longer in the cloud archive.');
+    if (tracks.length === 0) {
+      throw new CloudServiceError('That artist has no tracks in the cloud archive yet.');
+    }
+    const trackIds = tracks
+      .map((track) => cloudDocId(track))
+      .filter((value): value is string => value.length > 0);
+    await this.mergeCloudImport({
+      artists: [detail.artist],
+      albums: detail.albums,
+      tracks,
+      pinTrackIds: trackIds
+    });
+    return artistIdFor(artistName);
+  }
+
+  async importCloudAlbum(artistId: string, albumId: string): Promise<string> {
+    const artistKey = String(artistId ?? '').trim();
+    const albumKey = String(albumId ?? '').trim();
+    if (!artistKey || !albumKey) throw new CloudServiceError('Invalid album id.');
+    const client = await this.cloudImportClient();
+    const detail = await this.withCloudImportErrors(() => client.fetchArtistDetail(artistKey));
+    const tracks = await this.withCloudImportErrors(() => client.fetchArtistTracks(artistKey));
+    const artistName = importText(detail.artist.name, 200);
+    if (!artistName) throw new CloudServiceError('That album is no longer in the cloud archive.');
+    const album = detail.albums.find((doc) => cloudDocId(doc) === albumKey);
+    const albumTitle = importText(album?.title, 300);
+    if (!album || !albumTitle) throw new CloudServiceError('That album is no longer in the cloud archive.');
+    const albumTracks = tracks.filter((track) => (typeof track.albumId === 'string' ? track.albumId.trim() : '') === albumKey);
+    if (albumTracks.length === 0) {
+      throw new CloudServiceError('That album has no tracks in the cloud archive yet.');
+    }
+    const trackIds = albumTracks
+      .map((track) => cloudDocId(track))
+      .filter((value): value is string => value.length > 0);
+    await this.mergeCloudImport({
+      artists: [detail.artist],
+      albums: [album],
+      tracks: albumTracks,
+      pinTrackIds: trackIds
+    });
+    return albumIdFor(artistName, albumTitle);
+  }
+
+  async importCloudTrack(artistId: string, trackId: string): Promise<string> {
+    const artistKey = String(artistId ?? '').trim();
+    const trackKey = String(trackId ?? '').trim();
+    if (!artistKey || !trackKey) throw new CloudServiceError('Invalid track id.');
+    const client = await this.cloudImportClient();
+    const detail = await this.withCloudImportErrors(() => client.fetchArtistDetail(artistKey));
+    const tracks = await this.withCloudImportErrors(() => client.fetchArtistTracks(artistKey));
+    const artistName = importText(detail.artist.name, 200);
+    if (!artistName) throw new CloudServiceError('That track is no longer in the cloud archive.');
+    const track = tracks.find((doc) => cloudDocId(doc) === trackKey);
+    if (!track) throw new CloudServiceError('That track is no longer in the cloud archive.');
+    const albumId = typeof track.albumId === 'string' ? track.albumId.trim() : '';
+    const album = albumId ? detail.albums.find((doc) => cloudDocId(doc) === albumId) : undefined;
+    const library = await this.mergeCloudImport({
+      artists: [detail.artist],
+      albums: album ? [album] : [],
+      tracks: [track],
+      pinTrackIds: [trackKey]
+    });
+    const localTrack = Object.values(library.tracks).find((entry) => entry.cloud?.trackId === trackKey);
+    if (!localTrack) throw new CloudServiceError('That track could not be added. Try again.');
+    return localTrack.id;
   }
 
   async requestAlbum(albumId: string): Promise<CloudDownloadRequestResult> {

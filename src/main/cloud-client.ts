@@ -1,5 +1,7 @@
 import { sanitizeCloudStats } from '../shared/cloud-merge';
-import type { CloudStats } from '../shared/cloud-merge';
+import type { CloudStats, CloudTrackDoc } from '../shared/cloud-merge';
+import type { CloudAlbumDoc, CloudArtistDoc } from '../shared/cloud-metadata';
+import type { CloudSearchAlbum, CloudSearchArtist, CloudSearchResult, CloudSearchTrack } from '../shared/cloud';
 
 /** HTTP client for the Muify Cloud Provider `/v1` API. */
 
@@ -108,6 +110,53 @@ function safeStreamPath(value: unknown): string | null {
   const path = trimmedString(value);
   if (!path || !path.startsWith('/') || path.startsWith('//')) return null;
   return path;
+}
+
+function cloudSearchText(value: unknown, max: number): string {
+  const text = trimmedString(value);
+  if (!text) return '';
+  return text.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+}
+
+function cloudSearchUrl(value: unknown): string | null {
+  const text = trimmedString(value);
+  if (!text || text.length > 2048) return null;
+  try {
+    const url = new URL(text);
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+    if (url.username || url.password) return null;
+    return text;
+  } catch {
+    return null;
+  }
+}
+
+function cloudEntityId(value: unknown): string | null {
+  const text = trimmedString(value);
+  if (!text || text.length > 128 || !/^[A-Za-z0-9_-]+$/.test(text)) return null;
+  return text;
+}
+
+function cloudSearchList(value: unknown, max: number, maxLength: number): string[] {
+  if (!Array.isArray(value)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of value) {
+    const text = cloudSearchText(entry, maxLength);
+    if (!text) continue;
+    const key = text.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(text);
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+function positiveYear(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 1500 && value <= 2199
+    ? Math.trunc(value)
+    : null;
 }
 
 export class CloudClient {
@@ -311,6 +360,117 @@ export class CloudClient {
       });
     }
     return statuses;
+  }
+
+  async search(query: string, limit = 10): Promise<CloudSearchResult> {
+    const trimmed = query.trim().slice(0, 80);
+    if (!trimmed) return { query: '', artists: [], albums: [], tracks: [] };
+    const bounded = Math.max(1, Math.min(25, Number.isFinite(limit) ? Math.trunc(limit) : 10));
+    const params = new URLSearchParams({ q: trimmed, type: 'all', limit: String(bounded) });
+    const raw = await this.requestJson<unknown>(`/v1/search?${params.toString()}`);
+    if (!isRecord(raw)) {
+      throw new CloudClientError('The cloud archive returned unexpected search results.', null, 'invalid_response');
+    }
+    const itemsOf = (value: unknown): Record<string, unknown>[] =>
+      Array.isArray(value) ? value.filter(isRecord) : [];
+    const artists: CloudSearchArtist[] = [];
+    for (const item of itemsOf(raw.artists)) {
+      const id = cloudEntityId(item.id);
+      const name = cloudSearchText(item.name, 200);
+      if (!id || !name) continue;
+      artists.push({
+        id,
+        name,
+        imageUrl: cloudSearchUrl(item.imageUrl),
+        bio: cloudSearchText(item.bio, 600) || null,
+        albumCount: nonNegativeInt(item.albumCount),
+        trackCount: nonNegativeInt(item.trackCount)
+      });
+    }
+    const albums: CloudSearchAlbum[] = [];
+    for (const item of itemsOf(raw.albums)) {
+      const id = cloudEntityId(item.id ?? item._id);
+      const title = cloudSearchText(item.title, 300);
+      if (!id || !title) continue;
+      albums.push({
+        id,
+        artistId: cloudEntityId(item.artistId),
+        artistName: cloudSearchText(item.artistName, 200) || 'Unknown Artist',
+        title,
+        year: positiveYear(item.year),
+        albumType: cloudSearchText(item.albumType, 40) || null,
+        coverUrl: cloudSearchUrl(item.coverUrl),
+        trackCount: nonNegativeInt(item.trackCount),
+        genres: cloudSearchList(item.genres, 6, 60)
+      });
+    }
+    const tracks: CloudSearchTrack[] = [];
+    for (const item of itemsOf(raw.tracks)) {
+      const id = cloudEntityId(item.id ?? item._id);
+      const title = cloudSearchText(item.title, 300);
+      if (!id || !title) continue;
+      tracks.push({
+        id,
+        artistId: cloudEntityId(item.artistId),
+        albumId: cloudEntityId(item.albumId),
+        albumTitle: cloudSearchText(item.albumTitle, 300),
+        title,
+        artists: cloudSearchList(item.artists, 12, 200),
+        durationMs: nonNegativeInt(item.durationMs)
+      });
+    }
+    return {
+      query: trimmed,
+      artists: artists.slice(0, bounded),
+      albums: albums.slice(0, bounded),
+      tracks: tracks.slice(0, bounded)
+    };
+  }
+
+  async fetchArtistDetail(artistId: string): Promise<{ artist: CloudArtistDoc; albums: CloudAlbumDoc[] }> {
+    const id = trimmedString(artistId);
+    if (!id || id.length > 128) throw new CloudClientError('Invalid artist id.', null, 'invalid_request');
+    const raw = await this.requestJson<unknown>(`/v1/artists/${encodeURIComponent(id)}`);
+    if (!isRecord(raw) || !isRecord(raw.artist) || !Array.isArray(raw.albums)) {
+      throw new CloudClientError('The cloud archive returned unexpected artist details.', null, 'invalid_response');
+    }
+    if (!trimmedString(raw.artist.name)) {
+      throw new CloudClientError('The cloud archive returned unexpected artist details.', null, 'invalid_response');
+    }
+    return {
+      artist: raw.artist as unknown as CloudArtistDoc,
+      albums: raw.albums.filter(isRecord) as unknown as CloudAlbumDoc[]
+    };
+  }
+
+  async fetchArtistTracks(artistId: string): Promise<CloudTrackDoc[]> {
+    const id = trimmedString(artistId);
+    if (!id || id.length > 128) throw new CloudClientError('Invalid artist id.', null, 'invalid_request');
+    const PAGE_SIZE = 500;
+    const MAX_PAGES = 20;
+    const out: CloudTrackDoc[] = [];
+    let offset = 0;
+    for (let page = 0; page < MAX_PAGES; page += 1) {
+      const params = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(offset) });
+      const raw = await this.requestJson<unknown>(
+        `/v1/artists/${encodeURIComponent(id)}/tracks?${params.toString()}`
+      );
+      if (!isRecord(raw) || !Array.isArray(raw.items)) {
+        throw new CloudClientError('The cloud archive returned unexpected tracks.', null, 'invalid_response');
+      }
+      const items = raw.items.filter(isRecord);
+      for (const item of items) {
+        const docId = trimmedString(item._id) ?? trimmedString(item.id);
+        if (!docId || !trimmedString(item.title)) continue;
+        out.push(item as unknown as CloudTrackDoc);
+      }
+      offset += items.length;
+      const total = typeof raw.total === 'number' && Number.isFinite(raw.total) ? Math.trunc(raw.total) : null;
+      if (items.length === 0) break;
+      if (total !== null && offset >= total) break;
+      if (items.length < PAGE_SIZE) break;
+    }
+    return out;
   }
 
   private originOf(href: string): string | null {

@@ -146,4 +146,31 @@ describe('external track validation', () => {
     expect(clean.playlists[0].trackIds).toHaveLength(25000);
     expect(isValidTrackId(ids[0])).toBe(true);
   });
+  it('preserves the pinned flag on metadata-only cloud imports', () => {
+    const cloudLink = {
+      trackId: 'tr-aaaaaaaaaaaaaaaa',
+      artistId: 'ar-1111111111111111',
+      albumId: 'al-2222222222222222',
+      streamPath: null,
+      audioAvailable: false,
+      audioStatus: 'none',
+      sha256: null,
+      sizeBytes: 0,
+      downloadedAt: null,
+      contentType: null,
+      provider: null,
+      license: null,
+      sourceUrl: null,
+      updatedAt: 1
+    };
+    const pinned = sanitizeTrack(
+      makeTrack({ id: trackIdFor(10), title: 'Pinned', path: '', source: 'cloud', cloud: { ...cloudLink, pinned: true } })
+    )!;
+    expect(pinned.cloud?.pinned).toBe(true);
+    const plain = sanitizeTrack(
+      makeTrack({ id: trackIdFor(11), title: 'Plain', path: '', source: 'cloud', cloud: cloudLink })
+    )!;
+    expect(plain.cloud?.pinned).toBeUndefined();
+    expect('pinned' in (plain.cloud ?? {})).toBe(false);
+  });
 });

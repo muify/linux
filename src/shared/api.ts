@@ -10,7 +10,7 @@ import type {
 } from './types';
 import type { AppLanguage } from './i18n';
 import type { DownloadInfo, UpdateUiState } from './update-core';
-import type { CloudOfflineDownloadResult, CloudRequestResult, CloudStatus, CloudSyncResult, StreamCacheStatus } from './cloud';
+import type { CloudOfflineDownloadResult, CloudRequestResult, CloudSearchResult, CloudStatus, CloudSyncResult, StreamCacheStatus } from './cloud';
 import type {
   AccountAuthResult,
   AccountCaptchaResult,
@@ -134,6 +134,10 @@ export interface MuifyApi {
   cloudRequestArtist(artistId: string): Promise<CloudRequestResult>;
   cloudStreamCacheStatus(): Promise<StreamCacheStatus>;
   cloudClearStreamCache(): Promise<boolean>;
+  cloudSearch(query: string): Promise<CloudSearchResult | null>;
+  cloudImportArtist(artistId: string): Promise<string>;
+  cloudImportAlbum(artistId: string, albumId: string): Promise<string>;
+  cloudImportTrack(artistId: string, trackId: string): Promise<string>;
 
   accountGetCaptcha(): Promise<AccountCaptchaResult>;
   accountRegister(input: AccountRegisterInput): Promise<AccountAuthResult>;
@@ -260,6 +264,10 @@ export const IPC = {
   cloudRequestArtist: 'cloud:request-artist',
   cloudStreamCacheStatus: 'cloud:stream-cache-status',
   cloudClearStreamCache: 'cloud:stream-cache-clear',
+  cloudSearch: 'cloud:search',
+  cloudImportArtist: 'cloud:import-artist',
+  cloudImportAlbum: 'cloud:import-album',
+  cloudImportTrack: 'cloud:import-track',
   cloudState: 'cloud:state',
   accountGetCaptcha: 'account:get-captcha',
   accountRegister: 'account:register',

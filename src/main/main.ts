@@ -133,6 +133,10 @@ const CHANNELS = {
   cloudRequestArtist: 'cloud:request-artist',
   cloudStreamCacheStatus: 'cloud:stream-cache-status',
   cloudClearStreamCache: 'cloud:stream-cache-clear',
+  cloudSearch: 'cloud:search',
+  cloudImportArtist: 'cloud:import-artist',
+  cloudImportAlbum: 'cloud:import-album',
+  cloudImportTrack: 'cloud:import-track',
   cloudState: 'cloud:state',
   accountGetCaptcha: 'account:get-captcha',
   accountRegister: 'account:register',
@@ -1267,6 +1271,37 @@ function registerIpc(): void {
     const result = await cloudService.requestArtist(rawArtistId);
     cloudPoller?.update({ resetSchedule: true });
     return result;
+  });
+
+  ipcMain.handle(CHANNELS.cloudSearch, async (_event, rawQuery: unknown) => {
+    if (typeof rawQuery !== 'string' || rawQuery.length > 200) {
+      throw new ValidationError('Invalid cloud search query.');
+    }
+    return await cloudService.searchCatalog(rawQuery);
+  });
+
+  const cloudEntityIdArg = (raw: unknown, label: string): string => {
+    if (typeof raw !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(raw)) {
+      throw new ValidationError(`Invalid ${label} id.`);
+    }
+    return raw;
+  };
+
+  ipcMain.handle(CHANNELS.cloudImportArtist, async (_event, rawArtistId: unknown) => {
+    const artistId = cloudEntityIdArg(rawArtistId, 'artist');
+    return await cloudService.importCloudArtist(artistId);
+  });
+
+  ipcMain.handle(CHANNELS.cloudImportAlbum, async (_event, rawArtistId: unknown, rawAlbumId: unknown) => {
+    const artistId = cloudEntityIdArg(rawArtistId, 'artist');
+    const albumId = cloudEntityIdArg(rawAlbumId, 'album');
+    return await cloudService.importCloudAlbum(artistId, albumId);
+  });
+
+  ipcMain.handle(CHANNELS.cloudImportTrack, async (_event, rawArtistId: unknown, rawTrackId: unknown) => {
+    const artistId = cloudEntityIdArg(rawArtistId, 'artist');
+    const trackId = cloudEntityIdArg(rawTrackId, 'track');
+    return await cloudService.importCloudTrack(artistId, trackId);
   });
 
   ipcMain.handle(CHANNELS.cloudStreamCacheStatus, async () => {

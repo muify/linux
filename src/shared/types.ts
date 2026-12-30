@@ -36,6 +36,8 @@ export interface CloudTrackLink {
   license: string | null;
   sourceUrl: string | null;
   updatedAt: number;
+  /** True for metadata-only tracks explicitly imported from cloud search; kept by sync/prune. */
+  pinned?: boolean;
 }
 
 export interface Track {

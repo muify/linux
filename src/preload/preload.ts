@@ -11,7 +11,7 @@ import type {
 } from '../shared/api';
 import type { LibraryData, PersistedPlaybackState, PlaylistsData, ScanProgress, Settings } from '../shared/types';
 import type { DownloadInfo, UpdateUiState } from '../shared/update-core';
-import type { CloudOfflineDownloadResult, CloudRequestResult, CloudStatus, CloudSyncResult, StreamCacheStatus } from '../shared/cloud';
+import type { CloudOfflineDownloadResult, CloudRequestResult, CloudSearchResult, CloudStatus, CloudSyncResult, StreamCacheStatus } from '../shared/cloud';
 import type {
   AccountAuthResult,
   AccountCaptchaResult,
@@ -69,6 +69,10 @@ const CHANNELS = {
   cloudRequestArtist: 'cloud:request-artist',
   cloudStreamCacheStatus: 'cloud:stream-cache-status',
   cloudClearStreamCache: 'cloud:stream-cache-clear',
+  cloudSearch: 'cloud:search',
+  cloudImportArtist: 'cloud:import-artist',
+  cloudImportAlbum: 'cloud:import-album',
+  cloudImportTrack: 'cloud:import-track',
   cloudState: 'cloud:state',
   accountGetCaptcha: 'account:get-captcha',
   accountRegister: 'account:register',
@@ -204,6 +208,12 @@ const api: MuifyApi = {
     ipcRenderer.invoke(CHANNELS.cloudRequestArtist, artistId),
   cloudStreamCacheStatus: (): Promise<StreamCacheStatus> => ipcRenderer.invoke(CHANNELS.cloudStreamCacheStatus),
   cloudClearStreamCache: (): Promise<boolean> => ipcRenderer.invoke(CHANNELS.cloudClearStreamCache),
+  cloudSearch: (query: string): Promise<CloudSearchResult | null> => ipcRenderer.invoke(CHANNELS.cloudSearch, query),
+  cloudImportArtist: (artistId: string): Promise<string> => ipcRenderer.invoke(CHANNELS.cloudImportArtist, artistId),
+  cloudImportAlbum: (artistId: string, albumId: string): Promise<string> =>
+    ipcRenderer.invoke(CHANNELS.cloudImportAlbum, artistId, albumId),
+  cloudImportTrack: (artistId: string, trackId: string): Promise<string> =>
+    ipcRenderer.invoke(CHANNELS.cloudImportTrack, artistId, trackId),
 
   accountGetCaptcha: (): Promise<AccountCaptchaResult> => ipcRenderer.invoke(CHANNELS.accountGetCaptcha),
   accountRegister: (input: AccountRegisterInput): Promise<AccountAuthResult> =>

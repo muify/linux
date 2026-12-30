@@ -242,7 +242,7 @@ export const fa: Record<TranslationKey, string> = {
   'search.openedAlbum': '«{title}» با فهرست کامل قطعه‌ها باز شد.',
   'search.catalogueError': 'کاتالوگ آنلاین در دسترس نیست.',
   'search.archiveError': 'آرشیو اینترنت در دسترس نیست.',
-  'search.fromCatalogue': 'از کاتالوگ',
+  'search.fromCatalogue': 'از کاتالوگ‌های باز',
   'search.searchingCatalogues': 'در حال جستجو در کاتالوگ‌های موسیقی آنلاین…',
   'search.catalogueSongs': 'آهنگ‌های کاتالوگ',
   'search.catalogueAlbums': 'آلبوم‌های کاتالوگ',
@@ -265,6 +265,16 @@ export const fa: Record<TranslationKey, string> = {
   'search.catalogueTrackError': 'آن قطعهٔ کاتالوگ افزوده نشد.',
   'search.catalogueAlbumError': 'آن آلبوم کاتالوگ بارگذاری نشد.',
   'search.catalogueArtistError': 'آن هنرمند کاتالوگ بارگذاری نشد.',
+  'search.fromCloud': 'از آرشیو ابری',
+  'search.searchingCloud': 'در حال جستجو در آرشیو ابری شما…',
+  'search.noCloudMatches': 'هیچ موردی برای «{query}» در آرشیو ابری شما یافت نشد.',
+  'search.cloudSearchError': 'جستجو در آرشیو ابری انجام نشد.',
+  'search.cloudTrackAdded': '«{title}» به‌عنوان قطعهٔ فقط-فراداده از آرشیو ابری افزوده شد.',
+  'search.cloudAlbumOpened': '«{title}» از آرشیو ابری باز شد.',
+  'search.cloudArtistOpened': '«{name}» از آرشیو ابری باز شد.',
+  'search.cloudTrackError': 'آن قطعهٔ آرشیو ابری افزوده نشد.',
+  'search.cloudAlbumError': 'آن آلبوم آرشیو ابری باز نشد.',
+  'search.cloudArtistError': 'آن هنرمند آرشیو ابری باز نشد.',
 
   // -------------------------------------------------------------------------
   // Library
