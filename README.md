@@ -8,7 +8,7 @@ It works fully offline; metadata enrichment, Internet Archive discovery, contain
 are optional features you configure or invoke yourself. Implementation-neutral client specs
 live in [`docs/specs/`](docs/specs/README.md).
 
-Built with Electron, React, TypeScript and Vite. Version **1.3.7**.
+Built with Electron, React, TypeScript and Vite. Version **1.3.8**.
 
 ![Muify home screen with the sample library playing](docs/screenshots/home.png)
 
@@ -22,7 +22,7 @@ Built with Electron, React, TypeScript and Vite. Version **1.3.7**.
 - **Screens** — Home (greeting, content chips, quick tiles, Jump back in, Recent plays,
   Downloaded albums, Made for you mixes, playlists, Internet Archive discover card and a
   polished first-run empty state), Search (local results, recent searches, filter chips,
-  catalogue and Internet Archive results), Your Library (Playlists, Artists, Albums and
+  Cloud Archive, open catalogue and Internet Archive results), Your Library (Playlists, Artists, Albums and
   Downloaded tabs with search, sort and grid/list views), Playlist detail, Album detail,
   Artist detail + artist Liked/Downloaded collections, Internet Archive search and release
   screens, Downloads, Liked Songs, generated mixes and Settings (Music sources, Playback &
@@ -79,9 +79,13 @@ Built with Electron, React, TypeScript and Vite. Version **1.3.7**.
   imported tracks, and has progress/cancel/Enrich missing controls in Settings.
 - **Search & discovery** — instant offline search across songs, albums, artists, playlists
   and mixes with fuzzy/diacritic-insensitive matching, top result, type filters and recent
-  searches; remote **From the catalogue** and **From the Internet Archive** sections are
-  separately debounced/cancelled with independent errors. Selecting an unplayable track
-  starts smart download instead of failing.
+  searches; remote **From the Cloud Archive**, **From open catalogues** and **From the
+  Internet Archive** sections are separately debounced/cancelled with independent errors.
+  Cloud Archive results search the authenticated provider's `/v1/search` live; opening an
+  artist or album (or adding a track) imports its metadata into your library on demand as
+  pinned cloud-linked entries that later syncs and unavailable-track pruning keep, so the
+  full metadata-only archive does not need to be mirrored locally. Selecting an unplayable
+  track starts smart download instead of failing.
 - **Downloads & legal sources** — resumable HTTP Range download queue (2 workers, atomic
   `.part` files, HTML/JSON/plain rejection, filename sanitising) with pause/resume/stop/
   retry/remove, bulk queue controls, storage summary and a Downloads screen grouped by
@@ -200,28 +204,28 @@ curl -fsSL https://raw.githubusercontent.com/muify/linux/main/install.sh | bash
 This downloads the latest GitHub Release AppImage, verifies its SHA-256 checksum, installs
 it as `~/.local/bin/muify`, and adds the Muify desktop entry (`com.muify.linux.desktop`)
 and icons under `~/.local/share`. Re-run the same command to update. It never touches your
-library (`~/.config/Muify`). Pass `MUIFY_VERSION=v1.3.7` to pin a release, or
+library (`~/.config/Muify`). Pass `MUIFY_VERSION=v1.3.8` to pin a release, or
 `MUIFY_INSTALL_DIR=~/bin` to choose another location.
 
 The desktop entry identity matches Electron's Wayland app ID and X11 `WM_CLASS`
 (`com.muify.linux`), so Ubuntu/GNOME groups the running window with the launcher icon and
 lets you pin Muify to the Dash. Release builds ship raster icons from 16 to 512 px plus a
 vector fallback, and upgrades/removes the legacy v1.0.0 `muify.desktop` entry. If you
-installed v1.0.0, re-run the installer (or reinstall the 1.3.7 `.deb`) and refresh the
+installed v1.0.0, re-run the installer (or reinstall the 1.3.8 `.deb`) and refresh the
 desktop database with `update-desktop-database ~/.local/share/applications` if your
 launcher still shows the old entry.
 
 ### Manual AppImage
 
 ```bash
-chmod +x muify-linux-v1.3.7.AppImage
-./muify-linux-v1.3.7.AppImage
+chmod +x muify-linux-v1.3.8.AppImage
+./muify-linux-v1.3.8.AppImage
 ```
 
 ### Debian / Ubuntu (.deb)
 
 ```bash
-sudo apt install ./muify-linux-v1.3.7.deb
+sudo apt install ./muify-linux-v1.3.8.deb
 muify
 ```
 
@@ -229,7 +233,7 @@ Release checksums are published alongside every build as `sha256sums.txt` and pe
 `.sha256` files:
 
 ```bash
-sha256sum -c muify-linux-v1.3.7.AppImage.sha256
+sha256sum -c muify-linux-v1.3.8.AppImage.sha256
 ```
 
 ### From source
@@ -371,7 +375,7 @@ manager is `src/main/updates.ts`; `src/main/main.ts` only wires dialogs, `shell`
      AppImage atomically. Muify then spawns the new AppImage detached and quits.
    - **Otherwise** (`.deb`, or an AppImage running outside the AppImage runtime): reveal
      the downloaded file in the file manager and show the exact command, e.g.
-     `sudo apt install '/path/to/muify-linux-v1.3.7-x64.deb'`, with a Copy button. A `.deb`
+     `sudo apt install '/path/to/muify-linux-v1.3.8-x64.deb'`, with a Copy button. A `.deb`
      is never written over a running AppImage.
 
 Updates only write inside `<userData>/updates`, a small `update-state.json` cache, and the
@@ -489,14 +493,14 @@ tests/                  Vitest unit tests
 
 ## Releasing
 
-The version lives in `package.json` (`1.3.7`). Pushing a tag `v1.3.7` runs
+The version lives in `package.json` (`1.3.8`). Pushing a tag `v1.3.8` runs
 `.github/workflows/release.yml`, which:
 
 1. verifies the tag matches `package.json`,
 2. runs `npm test`,
 3. builds main + renderer,
 4. packages the AppImage and `.deb` with electron-builder,
-5. renames them to `muify-linux-v1.3.7.AppImage` and `muify-linux-v1.3.7.deb`, writes
+5. renames them to `muify-linux-v1.3.8.AppImage` and `muify-linux-v1.3.8.deb`, writes
    `sha256sums.txt` plus per-asset `.sha256` files,
 6. creates the GitHub Release with `gh release create` and uploads the artifacts.
 
@@ -510,7 +514,8 @@ asset is preferred, and its `.sha256` sibling is used for verification.
   manifest or run per-file SHA-256 deep verification.
 - Opting into **Include unavailable archive tracks** imports the full metadata-only cloud
   catalogue and can add tens of thousands of non-playable rows; leave it off unless you need
-  that metadata and accept slower startup on very large archives.
+  that metadata and accept slower startup on very large archives (search-and-import from the
+  Cloud Archive section works on demand without enabling it).
 - Volume normalisation uses a gentle Web Audio compressor rather than EBU R128 loudness
   scanning; equalizer processing needs Web Audio support (Chromium provides it).
 - Playback speed uses the Web Audio buffer playback rate, so pitch follows speed (gapless
