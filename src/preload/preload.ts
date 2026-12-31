@@ -211,9 +211,10 @@ const api: MuifyApi = {
   cloudClearStreamCache: (): Promise<boolean> => ipcRenderer.invoke(CHANNELS.cloudClearStreamCache),
   cloudSearch: (query: string): Promise<CloudSearchResult | null> => ipcRenderer.invoke(CHANNELS.cloudSearch, query),
   cloudQueueMetadata: (names: string[]): Promise<boolean> => ipcRenderer.invoke(CHANNELS.cloudQueueMetadata, names),
-  cloudImportArtist: (artistId: string): Promise<string> => ipcRenderer.invoke(CHANNELS.cloudImportArtist, artistId),
-  cloudImportAlbum: (artistId: string, albumId: string): Promise<string> =>
-    ipcRenderer.invoke(CHANNELS.cloudImportAlbum, artistId, albumId),
+  cloudImportArtist: (artistId: string, name?: string): Promise<string> =>
+    ipcRenderer.invoke(CHANNELS.cloudImportArtist, artistId, name),
+  cloudImportAlbum: (artistId: string, albumId: string, artistName?: string): Promise<string> =>
+    ipcRenderer.invoke(CHANNELS.cloudImportAlbum, artistId, albumId, artistName),
   cloudImportTrack: (artistId: string, trackId: string): Promise<string> =>
     ipcRenderer.invoke(CHANNELS.cloudImportTrack, artistId, trackId),
 

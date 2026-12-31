@@ -46,8 +46,32 @@ export function ArtistScreen({ artistId }: { artistId: string }) {
   const { navigate } = useNavigation();
   const { openSearch } = useSearch();
   const artistMenu = useArtistMenu();
-  const artist = artists.find((item) => item.id === artistId);
-  const profile = artist ? findArtistProfile(enrichment, artist) : enrichment.artists[artistId] ?? null;
+  const foundArtist = artists.find((item) => item.id === artistId);
+  const profile = foundArtist ? findArtistProfile(enrichment, foundArtist) : enrichment.artists[artistId] ?? null;
+  const artist = useMemo(() => {
+    if (foundArtist) return foundArtist;
+    if (profile || artistId.startsWith('artist:')) {
+      let decoded = artistId;
+      if (artistId.startsWith('artist:')) {
+        try {
+          decoded = decodeURIComponent(artistId.slice('artist:'.length)).replace(/\b\w/g, (ch) => ch.toUpperCase());
+        } catch {
+          decoded = artistId;
+        }
+      }
+      return {
+        id: artistId,
+        name: profile?.name || decoded,
+        trackIds: [],
+        albumIds: [],
+        coverId: profile?.coverId ?? null,
+        genre: profile?.genres?.[0] ?? null,
+        durationMs: 0,
+        addedAt: profile?.enrichedAt || 0
+      };
+    }
+    return undefined;
+  }, [foundArtist, profile, artistId]);
   const requestedRef = useRef<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [showAllPopular, setShowAllPopular] = useState(false);
@@ -67,11 +91,41 @@ export function ArtistScreen({ artistId }: { artistId: string }) {
   const artistAlbums = useMemo(() => {
     if (!artist) return [];
     const ids = new Set(artist.albumIds);
-    return albums
+    const fold = (title: string) =>
+      normalizeText(
+        title
+          .replace(/&amp;/gi, '&')
+          .replace(/\s*[-–—]\s*(single|ep)\s*$/i, '')
+          .replace(/\s*[([][^)\]]*\b(feat\.?|ft\.?|featuring)\b[^)\]]*[)\]]/gi, '')
+          .replace(/[^a-z0-9\u0600-\u06ff]+/gi, ' ')
+      );
+    const candidates = albums
       .filter((album) => ids.has(album.id))
       .slice()
-      .sort((a, b) => (b.year ?? 9999) - (a.year ?? 9999) || compareText(a.title, b.title));
+      .sort((a, b) => (b.trackIds.length - a.trackIds.length) || ((b.year ?? 9999) - (a.year ?? 9999)) || compareText(a.title, b.title));
+    const seen = new Set<string>();
+    return candidates.filter((album) => {
+      const key = fold(album.title) || album.id;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
   }, [artist, albums]);
+
+  // Background auto-fill while the provider crawls a newly clicked pending artist.
+  useEffect(() => {
+    if (!artist) return;
+    const hasAlbums = artistAlbums.length > 0 || (profile?.discography?.length ?? 0) > 0;
+    if (tracks.length > 0 && hasAlbums) return;
+    const timers = [8000, 20000].map((delay) =>
+      window.setTimeout(() => {
+        void enrichArtist(artist.id, artist.name, true);
+      }, delay)
+    );
+    return () => {
+      for (const timer of timers) window.clearTimeout(timer);
+    };
+  }, [artist, artistAlbums.length, profile?.discography?.length, tracks.length, enrichArtist]);
 
   if (!artist) {
     return (

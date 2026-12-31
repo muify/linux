@@ -396,27 +396,102 @@ export function buildUnifiedSearchView(input: UnifiedSearchInput): UnifiedSearch
   }
 
   // ---- Rank each section ---------------------------------------------------
-  const songs = Array.from(songsMap.values()).sort(
-    (a, b) =>
-      b.score - a.score ||
-      trackOriginBonus(b) - trackOriginBonus(a) ||
-      (b.coverUrl ? 1 : 0) - (a.coverUrl ? 1 : 0)
-  );
-  const artists = Array.from(artistsMap.values()).sort(
-    (a, b) =>
-      b.score - a.score ||
-      artistOriginBonus(b) - artistOriginBonus(a) ||
-      (b.imageUrl ? 1 : 0) - (a.imageUrl ? 1 : 0)
-  );
-  const albums = Array.from(albumsMap.values()).sort(
-    (a, b) =>
-      b.score - a.score ||
-      albumOriginBonus(b) - albumOriginBonus(a) ||
-      (b.coverUrl ? 1 : 0) - (a.coverUrl ? 1 : 0)
-  );
+  const v2 = Boolean(input.cloud?.schemaVersion && input.cloud.schemaVersion >= 2);
+  let songs: UnifiedTrackItem[];
+  let artists: UnifiedArtistItem[];
+  let albums: UnifiedAlbumItem[];
+
+  if (v2) {
+    const orderByCloud = <T extends { origin: string; key: string }>(
+      cloudItems: Array<{ key: string; mapKey: string }>,
+      fullMap: Map<string, T>
+    ): T[] => {
+      const out: T[] = [];
+      const used = new Set<string>();
+      for (const entry of cloudItems) {
+        if (!entry.mapKey || used.has(entry.mapKey)) continue;
+        const item = fullMap.get(entry.mapKey);
+        if (item) {
+          out.push(item);
+          used.add(entry.mapKey);
+        }
+      }
+      for (const [k, item] of fullMap.entries()) {
+        if (!used.has(k)) out.push(item);
+      }
+      return out;
+    };
+
+    songs = orderByCloud(
+      (input.cloud?.tracks ?? []).map((t) => ({
+        key: t.id,
+        mapKey: trackKey(t.title, t.artists[0] ?? '')
+      })),
+      songsMap
+    );
+    artists = orderByCloud(
+      (input.cloud?.artists ?? []).map((a) => ({
+        key: a.id,
+        mapKey: artistKey(a.name)
+      })),
+      artistsMap
+    );
+    albums = orderByCloud(
+      (input.cloud?.albums ?? []).map((a) => ({
+        key: a.id,
+        mapKey: albumKey(a.title, a.artistName)
+      })),
+      albumsMap
+    );
+  } else {
+    songs = Array.from(songsMap.values()).sort(
+      (a, b) =>
+        b.score - a.score ||
+        trackOriginBonus(b) - trackOriginBonus(a) ||
+        (b.coverUrl ? 1 : 0) - (a.coverUrl ? 1 : 0)
+    );
+    artists = Array.from(artistsMap.values()).sort(
+      (a, b) =>
+        b.score - a.score ||
+        artistOriginBonus(b) - artistOriginBonus(a) ||
+        (b.imageUrl ? 1 : 0) - (a.imageUrl ? 1 : 0)
+    );
+    albums = Array.from(albumsMap.values()).sort(
+      (a, b) =>
+        b.score - a.score ||
+        albumOriginBonus(b) - albumOriginBonus(a) ||
+        (b.coverUrl ? 1 : 0) - (a.coverUrl ? 1 : 0)
+    );
+  }
   const playlists = input.local.playlists;
 
-  // ---- Top result (local OR remote) ----------------------------------------
+  // ---- Top result (Provider v2 authoritative, else local OR remote) --------
+  const missingArchiveArtists = missingCandidates
+    .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name))
+    .slice(0, maxMissing)
+    .map((entry) => entry.name);
+
+  if (v2 && input.cloud?.topResult) {
+    const { kind, id } = input.cloud.topResult;
+    let providerTop: UnifiedTopResult | null = null;
+    if (kind === 'artist') {
+      const c = input.cloud.artists.find((a) => a.id === id);
+      const item = c ? artistsMap.get(artistKey(c.name)) : artists.find((a) => a.origin === 'cloud' && a.artist.id === id);
+      if (item) providerTop = { kind: 'artist', item };
+    } else if (kind === 'album') {
+      const c = input.cloud.albums.find((a) => a.id === id);
+      const item = c ? albumsMap.get(albumKey(c.title, c.artistName)) : albums.find((a) => a.origin === 'cloud' && a.album.id === id);
+      if (item) providerTop = { kind: 'album', item };
+    } else if (kind === 'track') {
+      const c = input.cloud.tracks.find((t) => t.id === id);
+      const item = c ? songsMap.get(trackKey(c.title, c.artists[0] ?? '')) : songs.find((t) => t.origin === 'cloud' && t.track.id === id);
+      if (item) providerTop = { kind: 'track', item };
+    }
+    if (providerTop) {
+      return { query, top: providerTop, songs, artists, albums, playlists, missingArchiveArtists };
+    }
+  }
+
   const topCandidates: Array<{ top: UnifiedTopResult; rank: number; tie: number }> = [];
   if (songs[0]) {
     topCandidates.push({ top: { kind: 'track', item: songs[0] }, rank: songs[0].score + (songs[0].origin === 'local' ? 6 : 0), tie: 4 });
@@ -435,11 +510,6 @@ export function buildUnifiedSearchView(input: UnifiedSearchInput): UnifiedSearch
     });
   }
   topCandidates.sort((a, b) => b.rank - a.rank || b.tie - a.tie);
-
-  const missingArchiveArtists = missingCandidates
-    .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name))
-    .slice(0, maxMissing)
-    .map((entry) => entry.name);
 
   return {
     query,

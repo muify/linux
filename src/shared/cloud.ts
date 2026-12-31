@@ -134,7 +134,14 @@ export interface CloudSearchTrack {
   externalIds?: Record<string, string>;
 }
 
+export interface CloudSearchTopResult {
+  kind: 'artist' | 'album' | 'track';
+  id: string;
+}
+
 export interface CloudSearchResult {
+  schemaVersion?: number;
+  topResult?: CloudSearchTopResult | null;
   query: string;
   artists: CloudSearchArtist[];
   albums: CloudSearchAlbum[];

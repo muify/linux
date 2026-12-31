@@ -1293,17 +1293,17 @@ export class CloudService {
     return resultLibrary;
   }
 
-  async importCloudArtist(artistId: string): Promise<string> {
+  async importCloudArtist(artistId: string, name?: string): Promise<string> {
     const id = String(artistId ?? '').trim();
     if (!id) throw new CloudServiceError('Invalid artist id.');
     const client = await this.cloudImportClient();
-    const detail = await this.withCloudImportErrors(() => client.fetchArtistDetail(id));
-    const tracks = await this.withCloudImportErrors(() => client.fetchArtistTracks(id));
+    const detail = await this.withCloudImportErrors(() => client.fetchArtistDetail(id, name));
+    const resolvedId = cloudDocId(detail.artist) || id;
+    const tracks = await this.withCloudImportErrors(() =>
+      client.fetchArtistTracks(resolvedId).catch(() => [] as CloudTrackDoc[])
+    );
     const artistName = importText(detail.artist.name, 200);
     if (!artistName) throw new CloudServiceError('That artist is no longer in the cloud archive.');
-    if (tracks.length === 0) {
-      throw new CloudServiceError('That artist has no tracks in the cloud archive yet.');
-    }
     const trackIds = tracks
       .map((track) => cloudDocId(track))
       .filter((value): value is string => value.length > 0);
@@ -1316,22 +1316,22 @@ export class CloudService {
     return artistIdFor(artistName);
   }
 
-  async importCloudAlbum(artistId: string, albumId: string): Promise<string> {
+  async importCloudAlbum(artistId: string, albumId: string, artistNameHint?: string): Promise<string> {
     const artistKey = String(artistId ?? '').trim();
     const albumKey = String(albumId ?? '').trim();
     if (!artistKey || !albumKey) throw new CloudServiceError('Invalid album id.');
     const client = await this.cloudImportClient();
-    const detail = await this.withCloudImportErrors(() => client.fetchArtistDetail(artistKey));
-    const tracks = await this.withCloudImportErrors(() => client.fetchArtistTracks(artistKey));
+    const detail = await this.withCloudImportErrors(() => client.fetchArtistDetail(artistKey, artistNameHint));
+    const resolvedArtistId = cloudDocId(detail.artist) || artistKey;
+    const tracks = await this.withCloudImportErrors(() =>
+      client.fetchArtistTracks(resolvedArtistId).catch(() => [] as CloudTrackDoc[])
+    );
     const artistName = importText(detail.artist.name, 200);
     if (!artistName) throw new CloudServiceError('That album is no longer in the cloud archive.');
     const album = detail.albums.find((doc) => cloudDocId(doc) === albumKey);
     const albumTitle = importText(album?.title, 300);
     if (!album || !albumTitle) throw new CloudServiceError('That album is no longer in the cloud archive.');
     const albumTracks = tracks.filter((track) => (typeof track.albumId === 'string' ? track.albumId.trim() : '') === albumKey);
-    if (albumTracks.length === 0) {
-      throw new CloudServiceError('That album has no tracks in the cloud archive yet.');
-    }
     const trackIds = albumTracks
       .map((track) => cloudDocId(track))
       .filter((value): value is string => value.length > 0);

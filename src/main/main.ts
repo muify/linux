@@ -1320,16 +1320,24 @@ function registerIpc(): void {
     return raw;
   };
 
-  ipcMain.handle(CHANNELS.cloudImportArtist, async (_event, rawArtistId: unknown) => {
+  ipcMain.handle(CHANNELS.cloudImportArtist, async (_event, rawArtistId: unknown, rawName?: unknown) => {
     const artistId = cloudEntityIdArg(rawArtistId, 'artist');
-    return await cloudService.importCloudArtist(artistId);
+    const name = typeof rawName === 'string' && rawName.trim().length > 0 && rawName.length <= 200 ? rawName.trim() : undefined;
+    return await cloudService.importCloudArtist(artistId, name);
   });
 
-  ipcMain.handle(CHANNELS.cloudImportAlbum, async (_event, rawArtistId: unknown, rawAlbumId: unknown) => {
-    const artistId = cloudEntityIdArg(rawArtistId, 'artist');
-    const albumId = cloudEntityIdArg(rawAlbumId, 'album');
-    return await cloudService.importCloudAlbum(artistId, albumId);
-  });
+  ipcMain.handle(
+    CHANNELS.cloudImportAlbum,
+    async (_event, rawArtistId: unknown, rawAlbumId: unknown, rawArtistName?: unknown) => {
+      const artistId = cloudEntityIdArg(rawArtistId, 'artist');
+      const albumId = cloudEntityIdArg(rawAlbumId, 'album');
+      const artistName =
+        typeof rawArtistName === 'string' && rawArtistName.trim().length > 0 && rawArtistName.length <= 200
+          ? rawArtistName.trim()
+          : undefined;
+      return await cloudService.importCloudAlbum(artistId, albumId, artistName);
+    }
+  );
 
   ipcMain.handle(CHANNELS.cloudImportTrack, async (_event, rawArtistId: unknown, rawTrackId: unknown) => {
     const artistId = cloudEntityIdArg(rawArtistId, 'artist');

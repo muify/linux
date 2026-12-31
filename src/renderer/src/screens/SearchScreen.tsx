@@ -258,60 +258,79 @@ export function SearchScreen() {
     setRemote((current) => ({
       ...current,
       cloudLoading: true,
-      catalogLoading: true,
-      archiveLoading: true,
+      catalogLoading: false,
+      archiveLoading: false,
       cloudError: null,
       catalogError: null,
       archiveError: null
     }));
     const timer = window.setTimeout(() => {
-      // Fire all sources in parallel and merge silently into one unified view.
+      // Provider-first: GET /v1/search already merges Cloud Archive + Deezer + iTunes + Internet Archive.
+      // Only fall back to client-side open-catalog & Internet Archive calls if provider is unavailable.
+      const runFallback = (cloudError: string | null) => {
+        setRemote((current) => ({
+          ...current,
+          cloudLoading: false,
+          catalogLoading: true,
+          archiveLoading: true,
+          cloud: null,
+          cloudError
+        }));
+        void window.muify
+          .searchCatalog(q)
+          .then((value) => {
+            if (seq !== remoteSeq.current) return;
+            setRemote((current) => ({ ...current, catalogLoading: false, catalog: value, catalogError: null }));
+          })
+          .catch((reason) => {
+            if (seq !== remoteSeq.current) return;
+            setRemote((current) => ({
+              ...current,
+              catalogLoading: false,
+              catalog: null,
+              catalogError: localizeBackendMessage(t, language, cleanErrorMessage(reason, t('search.loadError')))
+            }));
+          });
+        void window.muify
+          .searchArchive(q, { rows: 6, page: 1 })
+          .then((value) => {
+            if (seq !== remoteSeq.current) return;
+            setRemote((current) => ({ ...current, archiveLoading: false, archive: value, archiveError: null }));
+          })
+          .catch((reason) => {
+            if (seq !== remoteSeq.current) return;
+            setRemote((current) => ({
+              ...current,
+              archiveLoading: false,
+              archive: [],
+              archiveError: localizeBackendMessage(t, language, cleanErrorMessage(reason, t('search.loadError')))
+            }));
+          });
+      };
+
       void window.muify
         .cloudSearch(q)
         .then((value) => {
           if (seq !== remoteSeq.current) return;
-          setRemote((current) => ({ ...current, cloudLoading: false, cloud: value, cloudError: null }));
-        })
-        .catch((reason) => {
-          if (seq !== remoteSeq.current) return;
-          setRemote((current) => ({
-            ...current,
+          if (!value) {
+            runFallback(null);
+            return;
+          }
+          setRemote({
             cloudLoading: false,
-            cloud: null,
-            cloudError: localizeBackendMessage(t, language, cleanErrorMessage(reason, t('search.loadError')))
-          }));
-        });
-
-      void window.muify
-        .searchCatalog(q)
-        .then((value) => {
-          if (seq !== remoteSeq.current) return;
-          setRemote((current) => ({ ...current, catalogLoading: false, catalog: value, catalogError: null }));
-        })
-        .catch((reason) => {
-          if (seq !== remoteSeq.current) return;
-          setRemote((current) => ({
-            ...current,
             catalogLoading: false,
+            archiveLoading: false,
+            cloud: value,
             catalog: null,
-            catalogError: localizeBackendMessage(t, language, cleanErrorMessage(reason, t('search.loadError')))
-          }));
-        });
-
-      void window.muify
-        .searchArchive(q, { rows: 6, page: 1 })
-        .then((value) => {
-          if (seq !== remoteSeq.current) return;
-          setRemote((current) => ({ ...current, archiveLoading: false, archive: value, archiveError: null }));
+            archive: [],
+            cloudError: null,
+            catalogError: null,
+            archiveError: null
+          });
         })
         .catch((reason) => {
           if (seq !== remoteSeq.current) return;
-          setRemote((current) => ({
-            ...current,
-            archiveLoading: false,
-            archive: [],
-            archiveError: localizeBackendMessage(t, language, cleanErrorMessage(reason, t('search.loadError')))
-          }));
+          runFallback(localizeBackendMessage(t, language, cleanErrorMessage(reason, t('search.loadError'))));
         });
     }, 180);
     return () => {
@@ -463,10 +482,14 @@ export function SearchScreen() {
           navigate({ name: 'archive', identifier: iaId });
           return;
         }
-        if (album.inArchive !== false && album.artistId) {
-          const albumId = await window.muify.cloudImportAlbum(album.artistId, album.id);
-          navigate({ name: 'album', id: albumId });
-          return;
+        if (album.artistId) {
+          try {
+            const albumId = await window.muify.cloudImportAlbum(album.artistId, album.id, album.artistName);
+            navigate({ name: 'album', id: albumId });
+            return;
+          } catch {
+            // Fall back to direct catalog lookup if provider could not hydrate this album.
+          }
         }
         const albumId = await ensureCatalogAlbum(externalCatalogAlbum(album));
         if (albumId) navigate({ name: 'album', id: albumId });
@@ -491,10 +514,12 @@ export function SearchScreen() {
     try {
       if (item.origin === 'cloud') {
         const artist = item.artist;
-        if (artist.inArchive !== false) {
-          const artistId = await window.muify.cloudImportArtist(artist.id);
+        try {
+          const artistId = await window.muify.cloudImportArtist(artist.id, artist.name);
           navigate({ name: 'artist', id: artistId });
           return;
+        } catch {
+          // Fall back to direct catalog lookup only if provider is unavailable.
         }
         const artistId = await ensureCatalogArtist(externalCatalogArtist(artist));
         if (artistId) navigate({ name: 'artist', id: artistId });
@@ -744,7 +769,7 @@ export function SearchScreen() {
           <button type="button" className="unified-song-row__meta" onClick={() => void openUnifiedTrack(item, true)}>
             <span className="unified-song-row__title">{track.title}</span>
             <span className="unified-song-row__sub">
-              <span>{track.artist}</span>
+              <span className="unified-song-row__artist">{track.artist}</span>
               {cloudReady ? (
                 <span className="track-cloud-pill">
                   <CloudIcon size={12} />
@@ -804,7 +829,7 @@ export function SearchScreen() {
         >
           <span className="unified-song-row__title">{title}</span>
           <span className="unified-song-row__sub">
-            <span>{artistLine}</span>
+            <span className="unified-song-row__artist">{artistLine}</span>
             {cloudStreamable ? (
               <span className="track-cloud-pill">
                 <CloudIcon size={12} />

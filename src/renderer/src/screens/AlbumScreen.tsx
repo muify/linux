@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { artistIdFor, resolveTracks } from '../../../shared/library';
+import { artistIdFor, normalizeText, resolveTracks } from '../../../shared/library';
 import { DetailActions } from '../components/DetailActions';
 import { albumCoverRef } from '../../../shared/cover-selection';
 import { findAlbumProfile } from '../../../shared/enrichment';
@@ -37,8 +37,26 @@ export function AlbumScreen({ albumId }: { albumId: string }) {
   const { navigate } = useNavigation();
   const { toast } = useToast();
   const albumMenu = useAlbumMenu();
-  const album = albums.find((item) => item.id === albumId);
-  const profile = album ? findAlbumProfile(enrichment, album) : enrichment.albums[albumId] ?? null;
+  const foundAlbum = albums.find((item) => item.id === albumId);
+  const profile = foundAlbum ? findAlbumProfile(enrichment, foundAlbum) : enrichment.albums[albumId] ?? null;
+  const album = useMemo(() => {
+    if (foundAlbum) return foundAlbum;
+    if (profile) {
+      return {
+        id: albumId,
+        title: profile.title || albumId,
+        artist: profile.artistName || '',
+        albumArtist: profile.artistName || '',
+        year: profile.year ?? null,
+        genre: profile.genres?.[0] ?? null,
+        coverId: profile.coverId ?? null,
+        trackIds: [],
+        durationMs: 0,
+        addedAt: profile.enrichedAt || 0
+      };
+    }
+    return undefined;
+  }, [foundAlbum, profile, albumId]);
   const requestedRef = useRef<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -53,16 +71,55 @@ export function AlbumScreen({ albumId }: { albumId: string }) {
     if (album) document.title = `${album.title} • ${album.artist} • Muify`;
   }, [album]);
 
-  const tracks = useMemo(() => (album ? resolveTracks(album.trackIds, tracksById) : []), [album, tracksById]);
+  const tracks = useMemo(() => {
+    if (!album) return [];
+    const raw = resolveTracks(album.trackIds, tracksById);
+    const byKey = new Map<string, (typeof raw)[number]>();
+    for (const track of raw) {
+      const key = `${track.discNumber || 1}|${normalizeText(track.title.replace(/&amp;/gi, '&').replace(/[^a-z0-9\u0600-\u06ff]+/gi, ' '))}`;
+      const existing = byKey.get(key);
+      if (!existing) {
+        byKey.set(key, track);
+        continue;
+      }
+      const exScore = (hasLocalFile(existing) ? 100 : 0) + (existing.cloud?.audioAvailable ? 10 : 0) + (existing.durationMs > 0 ? 1 : 0);
+      const newScore = (hasLocalFile(track) ? 100 : 0) + (track.cloud?.audioAvailable ? 10 : 0) + (track.durationMs > 0 ? 1 : 0);
+      if (newScore > exScore) byKey.set(key, track);
+    }
+    return Array.from(byKey.values());
+  }, [album, tracksById, hasLocalFile]);
 
   const allAlbums = albums;
   const moreByArtist = useMemo(() => {
     if (!album) return [];
-    return allAlbums
-      .filter((item) => item.id !== album.id && artistIdFor(item.albumArtist || item.artist) === artistIdFor(album.albumArtist || album.artist))
+    const fold = (title: string) =>
+      normalizeText(
+        title
+          .replace(/&amp;/gi, '&')
+          .replace(/\s*[-–—]\s*(single|ep)\s*$/i, '')
+          .replace(/\s*[([][^)\]]*\b(feat\.?|ft\.?|featuring)\b[^)\]]*[)\]]/gi, '')
+          .replace(/[^a-z0-9\u0600-\u06ff]+/gi, ' ')
+      );
+    const currentKey = fold(album.title);
+    const candidates = allAlbums
+      .filter(
+        (item) =>
+          item.id !== album.id &&
+          artistIdFor(item.albumArtist || item.artist) === artistIdFor(album.albumArtist || album.artist) &&
+          fold(item.title) !== currentKey
+      )
       .slice()
-      .sort((a, b) => (b.year ?? 0) - (a.year ?? 0))
-      .slice(0, 6);
+      .sort((a, b) => (b.trackIds.length - a.trackIds.length) || ((b.year ?? 0) - (a.year ?? 0)));
+    const seen = new Set<string>();
+    const deduped: typeof candidates = [];
+    for (const item of candidates) {
+      const key = fold(item.title);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      deduped.push(item);
+      if (deduped.length >= 6) break;
+    }
+    return deduped;
   }, [album, allAlbums]);
 
   if (!album) {

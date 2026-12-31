@@ -445,7 +445,20 @@ export class CloudClient {
         ...(cloudExternalIds(item.externalIds) ? { externalIds: cloudExternalIds(item.externalIds) } : {})
       });
     }
+    const topRaw = isRecord(raw.topResult) ? raw.topResult : null;
+    const topKind = topRaw ? trimmedString(topRaw.kind) : null;
+    const topId = topRaw ? cloudEntityId(topRaw.id) : null;
+    const topResult: CloudSearchResult['topResult'] =
+      (topKind === 'artist' || topKind === 'album' || topKind === 'track') && topId
+        ? { kind: topKind as 'artist' | 'album' | 'track', id: topId }
+        : null;
+    const schemaVersion =
+      typeof raw.schemaVersion === 'number' && Number.isFinite(raw.schemaVersion)
+        ? Math.trunc(raw.schemaVersion)
+        : undefined;
     return {
+      ...(schemaVersion !== undefined ? { schemaVersion } : {}),
+      ...(topResult ? { topResult } : {}),
       query: trimmed,
       artists: artists.slice(0, bounded),
       albums: albums.slice(0, bounded),
@@ -453,10 +466,15 @@ export class CloudClient {
     };
   }
 
-  async fetchArtistDetail(artistId: string): Promise<{ artist: CloudArtistDoc; albums: CloudAlbumDoc[] }> {
+  async fetchArtistDetail(
+    artistId: string,
+    name?: string
+  ): Promise<{ artist: CloudArtistDoc; albums: CloudAlbumDoc[] }> {
     const id = trimmedString(artistId);
     if (!id || id.length > 128) throw new CloudClientError('Invalid artist id.', null, 'invalid_request');
-    const raw = await this.requestJson<unknown>(`/v1/artists/${encodeURIComponent(id)}`);
+    const cleanName = typeof name === 'string' ? name.replace(/\s+/g, ' ').trim().slice(0, 200) : '';
+    const qs = cleanName ? `?${new URLSearchParams({ name: cleanName }).toString()}` : '';
+    const raw = await this.requestJson<unknown>(`/v1/artists/${encodeURIComponent(id)}${qs}`);
     if (!isRecord(raw) || !isRecord(raw.artist) || !Array.isArray(raw.albums)) {
       throw new CloudClientError('The cloud archive returned unexpected artist details.', null, 'invalid_response');
     }

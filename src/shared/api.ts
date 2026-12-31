@@ -136,8 +136,8 @@ export interface MuifyApi {
   cloudClearStreamCache(): Promise<boolean>;
   cloudSearch(query: string): Promise<CloudSearchResult | null>;
   cloudQueueMetadata(names: string[]): Promise<boolean>;
-  cloudImportArtist(artistId: string): Promise<string>;
-  cloudImportAlbum(artistId: string, albumId: string): Promise<string>;
+  cloudImportArtist(artistId: string, name?: string): Promise<string>;
+  cloudImportAlbum(artistId: string, albumId: string, artistName?: string): Promise<string>;
   cloudImportTrack(artistId: string, trackId: string): Promise<string>;
 
   accountGetCaptcha(): Promise<AccountCaptchaResult>;
