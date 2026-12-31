@@ -67,10 +67,33 @@ export interface BackupApplySummary {
   totalPlaylists: number;
 }
 
+export interface BackupPlaylistApplyDetail {
+  playlistId: string;
+  created: boolean;
+  updated: boolean;
+  membershipsAdded: string[];
+  membershipsReferenced: string[];
+  playlistAfter: Playlist;
+}
+
+export interface BackupApplyDetail {
+  backupName: string;
+  kind: SpotifyBackupKind;
+  createdTrackIds: string[];
+  updatedTrackIds: string[];
+  referencedTrackIds: string[];
+  createdPlaylistIds: string[];
+  updatedPlaylistIds: string[];
+  playlists: BackupPlaylistApplyDetail[];
+  likedAddedIds: string[];
+  likedReferencedIds: string[];
+}
+
 export interface ImportApplyResult {
   library: LibraryData;
   playlists: PlaylistsData;
   summaries: BackupApplySummary[];
+  details: BackupApplyDetail[];
 }
 
 export interface ImportBackupReport extends BackupApplySummary {
@@ -1069,6 +1092,7 @@ export function applyImportedBackups(
   };
 
   const summaries: BackupApplySummary[] = [];
+  const details: BackupApplyDetail[] = [];
   for (const backup of backups) {
     let tracksAdded = 0;
     let tracksUpdated = 0;
@@ -1076,6 +1100,14 @@ export function applyImportedBackups(
     let playlistsUpdated = 0;
     let likedAdded = 0;
     const idMap = new Map<string, string>();
+    const createdTrackIds = new Set<string>();
+    const updatedTrackIds = new Set<string>();
+    const referencedTrackIds = new Set<string>();
+    const createdPlaylistIds = new Set<string>();
+    const updatedPlaylistIds = new Set<string>();
+    const likedAddedIds: string[] = [];
+    const likedReferencedIds = new Set<string>();
+    const playlistDetails: BackupPlaylistApplyDetail[] = [];
 
     for (const imported of backup.tracks) {
       const existingId = findExisting(imported);
@@ -1083,9 +1115,11 @@ export function applyImportedBackups(
         const existing = nextTracks[existingId];
         const merged = mergeImportedTrack(existing, imported, now);
         idMap.set(imported.id, existingId);
+        referencedTrackIds.add(existingId);
         if (merged !== existing) {
           nextTracks[existingId] = merged;
           tracksUpdated += 1;
+          updatedTrackIds.add(existingId);
           libraryChanged = true;
           addIndex(merged);
         }
@@ -1093,6 +1127,8 @@ export function applyImportedBackups(
         const created = createImportedTrack(imported, now);
         nextTracks[created.id] = created;
         idMap.set(imported.id, created.id);
+        referencedTrackIds.add(created.id);
+        createdTrackIds.add(created.id);
         tracksAdded += 1;
         libraryChanged = true;
         addIndex(created);
@@ -1119,6 +1155,8 @@ export function applyImportedBackups(
       const description = (importedPlaylist.description || '').slice(0, MAX_DESCRIPTION);
       if (existingIndex >= 0) {
         const existing = nextPlaylists[existingIndex];
+        const beforeIds = new Set(existing.trackIds);
+        const membershipsAdded = mappedIds.filter((id) => !beforeIds.has(id));
         const mergedTrackIds = existing.trackIds.slice();
         const present = new Set(mergedTrackIds);
         for (const id of mappedIds) {
@@ -1129,6 +1167,7 @@ export function applyImportedBackups(
         }
         const nextName = existing.name || name;
         const nextDescription = description || existing.description;
+        let updated = false;
         if (
           nextName !== existing.name ||
           nextDescription !== existing.description ||
@@ -1142,8 +1181,18 @@ export function applyImportedBackups(
             updatedAt: now
           };
           playlistsUpdated += 1;
+          updatedPlaylistIds.add(playlistId);
           playlistsChanged = true;
+          updated = true;
         }
+        playlistDetails.push({
+          playlistId,
+          created: false,
+          updated,
+          membershipsAdded,
+          membershipsReferenced: mappedIds,
+          playlistAfter: nextPlaylists[existingIndex]
+        });
       } else {
         nextPlaylists.push({
           id: playlistId,
@@ -1154,16 +1203,27 @@ export function applyImportedBackups(
           updatedAt: now
         });
         usedPlaylistIds.add(playlistId);
+        createdPlaylistIds.add(playlistId);
         playlistsCreated += 1;
         playlistsChanged = true;
+        playlistDetails.push({
+          playlistId,
+          created: true,
+          updated: false,
+          membershipsAdded: mappedIds.slice(),
+          membershipsReferenced: mappedIds.slice(),
+          playlistAfter: nextPlaylists[nextPlaylists.length - 1]
+        });
       }
     }
 
     for (const importedId of backup.likedTrackIds) {
       const localId = idMap.get(importedId) ?? importedId;
+      if (nextTracks[localId]) likedReferencedIds.add(localId);
       if (nextTracks[localId] && !liked.includes(localId)) {
         liked.push(localId);
         likedAdded += 1;
+        likedAddedIds.push(localId);
         likedChanged = true;
       }
     }
@@ -1180,6 +1240,18 @@ export function applyImportedBackups(
       totalTracks: backup.tracks.length,
       totalPlaylists: backup.playlists.length
     });
+    details.push({
+      backupName: backup.backupName,
+      kind: backup.kind,
+      createdTrackIds: [...createdTrackIds],
+      updatedTrackIds: [...updatedTrackIds],
+      referencedTrackIds: [...referencedTrackIds],
+      createdPlaylistIds: [...createdPlaylistIds],
+      updatedPlaylistIds: [...updatedPlaylistIds],
+      playlists: playlistDetails,
+      likedAddedIds,
+      likedReferencedIds: [...likedReferencedIds]
+    });
   }
 
   return {
@@ -1192,6 +1264,7 @@ export function applyImportedBackups(
           playlists: playlistsChanged ? nextPlaylists : playlists.playlists
         }
       : playlists,
-    summaries
+    summaries,
+    details
   };
 }

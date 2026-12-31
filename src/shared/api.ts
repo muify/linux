@@ -21,6 +21,15 @@ import type {
 } from './account';
 import type { TelegramStatus, TelegramSyncResult } from './telegram';
 import type { ImportResult, ImportStatus } from './spotify-import';
+import type {
+  ImportLegacyCleanupApplyOptions,
+  ImportLegacyCleanupOptions,
+  ImportManagementState,
+  ImportRemovalPreview,
+  ImportRemovalResult,
+  ImportRestorePreview,
+  ImportRestoreResult
+} from './import-management';
 import type { HistoryState } from './history';
 import type { AlbumProfile, ArtistProfile, AlbumTracklistResult, EnrichmentProgress, EnrichmentState, EnrichmentSummary } from './enrichment';
 import type { DownloadTask, SmartDownloadResult, SmartDownloadState, StorageSummary } from './downloads';
@@ -80,6 +89,7 @@ export interface BootstrapData {
   account: AccountStatus;
   telegram: TelegramStatus;
   imports: ImportStatus;
+  importManagement: ImportManagementState;
   history: HistoryState;
   enrichment: EnrichmentState;
   enrichmentProgress: EnrichmentProgress;
@@ -157,6 +167,22 @@ export interface MuifyApi {
 
   importPick(mode: 'files' | 'folder'): Promise<ImportResult | null>;
   importPaths(paths: string[]): Promise<ImportResult>;
+  importPickSource(mode: 'files' | 'folder'): Promise<string[] | null>;
+  importPreviewRemoval(batchIds: string[]): Promise<ImportRemovalPreview>;
+  importApplyRemoval(batchIds: string[], planHash: string): Promise<ImportRemovalResult>;
+  importPreviewLegacyCleanup(
+    batchId: string,
+    paths: string[],
+    options?: ImportLegacyCleanupOptions
+  ): Promise<ImportRemovalPreview>;
+  importApplyLegacyCleanup(
+    batchId: string,
+    paths: string[],
+    planHash: string,
+    options?: ImportLegacyCleanupApplyOptions
+  ): Promise<ImportRemovalResult>;
+  importPreviewRestore(backupId: string): Promise<ImportRestorePreview>;
+  importApplyRestore(backupId: string, planHash: string): Promise<ImportRestoreResult>
 
   historyRecordPlay(trackId: string): void;
   addRecentSearch(query: string): Promise<HistoryState>;
@@ -225,6 +251,7 @@ export interface MuifyApi {
   onAccountState(callback: (status: AccountStatus) => void): () => void;
   onTelegramState(callback: (status: TelegramStatus) => void): () => void;
   onImportsState(callback: (status: ImportStatus) => void): () => void;
+  onImportHistoryState(callback: (state: ImportManagementState) => void): () => void;
   onHistoryState(callback: (state: HistoryState) => void): () => void;
   onEnrichmentState(callback: (state: EnrichmentState) => void): () => void;
   onEnrichmentProgress(callback: (progress: EnrichmentProgress) => void): () => void;
@@ -287,7 +314,15 @@ export const IPC = {
   telegramState: 'telegram:state',
   importPick: 'imports:pick',
   importPaths: 'imports:paths',
+  importPickSource: 'imports:pick-source',
+  importPreviewRemoval: 'imports:preview-removal',
+  importApplyRemoval: 'imports:apply-removal',
+  importPreviewLegacyCleanup: 'imports:preview-legacy-cleanup',
+  importApplyLegacyCleanup: 'imports:apply-legacy-cleanup',
+  importPreviewRestore: 'imports:preview-restore',
+  importApplyRestore: 'imports:apply-restore',
   importsState: 'imports:state',
+  importHistoryState: 'imports:history-state',
   historyRecordPlay: 'history:record-play',
   addRecentSearch: 'history:add-search',
   removeRecentSearch: 'history:remove-search',

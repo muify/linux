@@ -5,6 +5,7 @@ import {
   parseSpotifyBackupFiles
 } from '../shared/spotify-import';
 import type {
+  BackupApplyDetail,
   BackupApplySummary,
   ImportBackupReport,
   ImportFileInput,
@@ -15,6 +16,7 @@ import type {
 import type { JsonStore } from './store';
 import type { LibraryService } from './library';
 import type { PlaylistService } from './playlists';
+import type { ImportManagementService, ImportTransactionStep } from './import-management';
 import { readZipEntries } from './zip';
 
 export class ImportServiceError extends Error {
@@ -28,6 +30,7 @@ export interface ImportServiceDeps {
   store: JsonStore<ImportStatus>;
   libraryService: LibraryService;
   playlistService: PlaylistService;
+  management?: ImportManagementService;
   onState?: (status: ImportStatus) => void;
   now?: () => number;
 }
@@ -173,6 +176,18 @@ export class ImportService {
   }
 
   async importPaths(rawPaths: string[]): Promise<ImportResult> {
+    if (this.deps.management) {
+      return await this.deps.management.runImportTransaction((notifyStep) =>
+        this.importPathsInternal(rawPaths, notifyStep)
+      );
+    }
+    return await this.importPathsInternal(rawPaths);
+  }
+
+  private async importPathsInternal(
+    rawPaths: string[],
+    notifyStep?: (step: ImportTransactionStep) => Promise<void>
+  ): Promise<ImportResult> {
     if (!Array.isArray(rawPaths) || rawPaths.length === 0 || rawPaths.length > MAX_INPUTS) {
       throw new ImportServiceError('Choose up to 32 Spotify backup files or folders to import.');
     }
@@ -190,15 +205,22 @@ export class ImportService {
     const backups = entries.map((entry) => entry.backup);
     let summaries: BackupApplySummary[] = [];
     const initialPlaylists = this.deps.playlistService.get();
+    let details: BackupApplyDetail[] = [];
     await this.deps.libraryService.mutateLibrary((library) => {
       const applied = applyImportedBackups(library, initialPlaylists, backups, now);
       summaries = applied.summaries;
+      details = applied.details;
       return applied.library;
     });
-    await this.deps.playlistService.mutate((playlists) => {
-      const applied = applyImportedBackups(this.deps.libraryService.getLibrary(), playlists, backups, now);
-      return applied.playlists;
-    });
+    await notifyStep?.('library-written');
+    await this.deps.playlistService.mutate(
+      (playlists) => {
+        const applied = applyImportedBackups(this.deps.libraryService.getLibrary(), playlists, backups, now);
+        return applied.playlists;
+      },
+      { internal: true }
+    );
+    await notifyStep?.('playlists-written');
 
     const reports: ImportBackupReport[] = summaries.map((summary, index) => ({
       ...summary,
@@ -219,6 +241,29 @@ export class ImportService {
         .slice(0, 12)
     };
     await this.deps.store.save(next);
+    await notifyStep?.('imports-written');
+    if (this.deps.management) {
+      await this.deps.management.recordImport({
+        entries: reports.map((report, index) => ({
+          report,
+          detail: details[index] ?? {
+            backupName: report.backupName,
+            kind: report.kind,
+            createdTrackIds: [],
+            updatedTrackIds: [],
+            referencedTrackIds: [],
+            createdPlaylistIds: [],
+            updatedPlaylistIds: [],
+            playlists: [],
+            likedAddedIds: [],
+            likedReferencedIds: []
+          }
+        })),
+        playlistsBefore: initialPlaylists
+      });
+    }
+    await notifyStep?.('history-written');
+    await notifyStep?.('stores-written');
     this.deps.onState?.(next);
     return {
       backups: reports,

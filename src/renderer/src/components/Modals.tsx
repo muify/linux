@@ -519,6 +519,18 @@ function RemoveFolderModal({ folderPath, onClose }: { folderPath: string; onClos
         {t('modal.removeFolderBody', { songs: songCountLabel(t, language, trackCount) })}
       </p>
       <p className="modal-note">{t('modal.removeFolderNote')}</p>
+      <button
+        type="button"
+        className="btn btn--ghost btn--sm modal-inline-link"
+        onClick={() => {
+          onClose();
+          window.setTimeout(() => {
+            document.getElementById('settings-spotify-import')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }, 0);
+        }}
+      >
+        {t('settings.library.manageImports')}
+      </button>
     </Modal>
   );
 }

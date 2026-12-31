@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { JsonStore } from '../src/main/store';
 import { PlaylistService } from '../src/main/playlists';
+import type { PlaylistServiceHooks } from '../src/main/playlists';
 import { sanitizePlaylistsForSave } from '../src/main/validation';
 import { makePlaylist, makePlaylists, makeTempDir, trackIdFor } from './helpers';
 import type { PlaylistsData } from '../src/shared/types';
@@ -13,7 +14,7 @@ afterEach(() => {
   for (const dir of temps.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
-function createService() {
+function createService(hooks: PlaylistServiceHooks = {}) {
   const root = makeTempDir('muify-playlists-');
   temps.push(root);
   const file = path.join(root, 'playlists.json');
@@ -25,7 +26,10 @@ function createService() {
     }
   });
   const emitted: PlaylistsData[] = [];
-  const service = new PlaylistService(store, { onUpdated: (data) => emitted.push(data) });
+  const service = new PlaylistService(store, {
+    onUpdated: (data) => emitted.push(data),
+    ...hooks
+  });
   return { root, file, store, service, emitted };
 }
 
@@ -76,5 +80,51 @@ describe('PlaylistService', () => {
     const { store, service } = createService();
     await store.load();
     await expect(service.saveFromRenderer({ version: 1, playlists: [], likedTrackIds: ['bad'] })).rejects.toThrow();
+  });
+
+  it('reconciles external mutations outside the playlist queue and restores state if reconciliation fails', async () => {
+    const calls: Array<{ before: number; after: number }> = [];
+    let service!: PlaylistService;
+    const created = createService({
+      onExternalMutation: async (before, after) => {
+        calls.push({ before: before.playlists.length, after: after.playlists.length });
+        // Must be outside the playlist queue, so an internal write can run while the hook awaits.
+        await service.mutate(
+          (current) => ({
+            ...current,
+            playlists: [...current.playlists, makePlaylist({ id: 'pl_nested_internal', name: 'Nested' })]
+          }),
+          { internal: true }
+        );
+      }
+    });
+    const { file, store, emitted } = created;
+    service = created.service;
+    await store.load();
+    await service.mutate((current) => ({
+      ...current,
+      playlists: [...current.playlists, makePlaylist({ id: 'pl_external_one', name: 'External' })]
+    }));
+    expect(calls).toHaveLength(1);
+    expect(service.get().playlists.map((playlist) => playlist.id)).toEqual(['pl_external_one', 'pl_nested_internal']);
+
+    const before = service.get();
+    const failing = new PlaylistService(store, {
+      onUpdated: (data) => emitted.push(data),
+      onExternalMutation: async () => {
+        throw new Error('reconcile failed');
+      }
+    });
+    await expect(
+      failing.mutate((current) => ({
+        ...current,
+        playlists: [...current.playlists, makePlaylist({ id: 'pl_should_rollback', name: 'Rollback' })]
+      }))
+    ).rejects.toThrow('reconcile failed');
+    expect(failing.get()).toEqual(before);
+    expect(JSON.parse(fs.readFileSync(file, 'utf8')).playlists.map((playlist: { id: string }) => playlist.id)).toEqual([
+      'pl_external_one',
+      'pl_nested_internal'
+    ]);
   });
 });

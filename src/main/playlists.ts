@@ -4,6 +4,12 @@ import { sanitizePlaylistsForSave } from './validation';
 
 export interface PlaylistServiceHooks {
   onUpdated?: (data: PlaylistsData) => void;
+  onExternalMutation?: (before: PlaylistsData, after: PlaylistsData) => Promise<void> | void;
+}
+
+export interface PlaylistWriteOptions {
+  /** Internal import/removal/restore writes already reconcile provenance in their own transaction. */
+  internal?: boolean;
 }
 
 /**
@@ -32,23 +38,57 @@ export class PlaylistService {
     return job;
   }
 
-  async saveFromRenderer(raw: unknown): Promise<PlaylistsData> {
-    const clean = sanitizePlaylistsForSave(raw);
-    return this.enqueue(async () => {
-      await this.store.save(clean);
-      return clean;
-    });
+  private async notifyExternalMutation(
+    before: PlaylistsData,
+    after: PlaylistsData
+  ): Promise<void> {
+    const handler = this.hooks.onExternalMutation;
+    if (!handler) return;
+    try {
+      await handler(before, after);
+    } catch (error) {
+      // If provenance reconciliation fails, restore the previous playlist state when it
+      // is still the current state so a manual edit cannot stick without provenance.
+      try {
+        await this.enqueue(async () => {
+          if (this.store.get() === after) {
+            await this.store.save(before);
+            this.hooks.onUpdated?.(before);
+          }
+        });
+      } catch {
+        // Keep the original reconciliation error as the actionable failure.
+      }
+      throw error;
+    }
   }
 
-  async mutate(transform: (current: PlaylistsData) => PlaylistsData): Promise<PlaylistsData> {
-    return this.enqueue(async () => {
+  async saveFromRenderer(raw: unknown, options: PlaylistWriteOptions = {}): Promise<PlaylistsData> {
+    const clean = sanitizePlaylistsForSave(raw);
+    const result = await this.enqueue(async () => {
+      const before = this.store.get();
+      await this.store.save(clean);
+      return { before, after: clean };
+    });
+    if (!options.internal) await this.notifyExternalMutation(result.before, result.after);
+    return result.after;
+  }
+
+  async mutate(
+    transform: (current: PlaylistsData) => PlaylistsData,
+    options: PlaylistWriteOptions = {}
+  ): Promise<PlaylistsData> {
+    const result = await this.enqueue(async () => {
       const current = this.store.get();
       const next = transform(current);
-      if (next === current) return current;
+      if (next === current) return { before: current, after: current, changed: false };
       const clean = sanitizePlaylistsForSave(next);
       await this.store.save(clean);
-      this.hooks.onUpdated?.(clean);
-      return clean;
+      return { before: current, after: clean, changed: true };
     });
+    if (!result.changed) return result.after;
+    if (!options.internal) await this.notifyExternalMutation(result.before, result.after);
+    this.hooks.onUpdated?.(result.after);
+    return result.after;
   }
 }

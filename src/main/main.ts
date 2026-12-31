@@ -32,6 +32,9 @@ import { StreamCache, STREAM_CACHE_DEFAULT_MAX_BYTES } from './stream-cache';
 import { handleCloudAudioRequest } from './cloud-audio-proxy';
 import { TelegramService } from './telegram-service';
 import { ImportService } from './import-service';
+import { ImportManagementService } from './import-management';
+import { emptyImportHistory, IMPORT_HISTORY_FILE, sanitizeImportHistory } from '../shared/import-management';
+import type { ImportHistoryData } from '../shared/import-management';
 import { HistoryService } from './history-service';
 import { EnrichmentService } from './enrichment-service';
 import { DownloadService } from './download-service';
@@ -156,7 +159,15 @@ const CHANNELS = {
   telegramState: 'telegram:state',
   importPick: 'imports:pick',
   importPaths: 'imports:paths',
+  importPickSource: 'imports:pick-source',
+  importPreviewRemoval: 'imports:preview-removal',
+  importApplyRemoval: 'imports:apply-removal',
+  importPreviewLegacyCleanup: 'imports:preview-legacy-cleanup',
+  importApplyLegacyCleanup: 'imports:apply-legacy-cleanup',
+  importPreviewRestore: 'imports:preview-restore',
+  importApplyRestore: 'imports:apply-restore',
   importsState: 'imports:state',
+  importHistoryState: 'imports:history-state',
   verifyLibraryFiles: 'library:verify-files',
   openWebUrl: 'external:open-web',
   historyRecordPlay: 'history:record-play',
@@ -263,6 +274,7 @@ let cloudStore: JsonStore<CloudState>;
 let accountStore: JsonStore<AccountStoreData>;
 let telegramStore: JsonStore<TelegramState>;
 let importStore: JsonStore<ImportStatus>;
+let importHistoryStore: JsonStore<ImportHistoryData>;
 let libraryService: LibraryService;
 let playlistService: PlaylistService;
 let updateManager: UpdateManager;
@@ -272,6 +284,7 @@ let cloudPoller: CloudPoller | null = null;
 let cloudForeground = false;
 let telegramService: TelegramService;
 let importService: ImportService;
+let importManagement: ImportManagementService;
 let historyStore: JsonStore<HistoryState>;
 let enrichmentStore: JsonStore<EnrichmentState>;
 let downloadStore: JsonStore<DownloadState>;
@@ -1035,6 +1048,7 @@ function registerIpc(): void {
       account: accountService.getStatus(),
       telegram: telegramService.status(),
       imports: importService.status(),
+      importManagement: importManagement.getState(),
       history: historyService.status(),
       enrichment: enrichmentService.getState(),
       enrichmentProgress: enrichmentService.status(),
@@ -1093,7 +1107,9 @@ function registerIpc(): void {
   });
 
   ipcMain.handle(CHANNELS.savePlaylists, async (_event, raw: unknown): Promise<PlaylistsData> => {
-    return await playlistService.saveFromRenderer(raw);
+    return await importManagement.savePlaylistsWithReconcile(() =>
+      playlistService.saveFromRenderer(raw, { internal: true })
+    );
   });
 
   ipcMain.handle(CHANNELS.saveSettings, async (_event, raw: unknown): Promise<Settings> => {
@@ -1460,6 +1476,69 @@ function registerIpc(): void {
       .filter((track) => !trackIdsBefore.has(track.id))
       .flatMap((track) => [track.artist, track.albumArtist]);
     void queueCloudMetadata(restoredArtistNames);
+    cloudService.notifyLibraryImported();
+    return result;
+  });
+
+  ipcMain.handle(CHANNELS.importPickSource, async (_event, rawMode: unknown): Promise<string[] | null> => {
+    const mode = rawMode === 'folder' ? 'folder' : rawMode === 'files' ? 'files' : null;
+    if (!mode) throw new ValidationError('Choose whether to select files or a folder.');
+    const options: Electron.OpenDialogOptions =
+      mode === 'files'
+        ? {
+            title: 'Choose original Spotify export files',
+            buttonLabel: 'Choose',
+            properties: ['openFile', 'multiSelections'],
+            filters: [
+              { name: 'Spotify export', extensions: ['zip', 'json'] },
+              { name: 'All files', extensions: ['*'] }
+            ]
+          }
+        : {
+            title: 'Choose original Spotify export folder',
+            buttonLabel: 'Choose folder',
+            properties: ['openDirectory']
+          };
+    const result = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options);
+    if (result.canceled || result.filePaths.length === 0) return null;
+    return result.filePaths;
+  });
+
+  ipcMain.handle(CHANNELS.importPreviewRemoval, async (_event, rawBatchIds: unknown) => {
+    return await importManagement.previewRemoval(rawBatchIds);
+  });
+
+  ipcMain.handle(CHANNELS.importApplyRemoval, async (_event, rawBatchIds: unknown, rawPlanHash: unknown) => {
+    if (typeof rawPlanHash !== 'string') throw new ValidationError('Invalid removal preview token.');
+    const result = await importManagement.applyRemoval(rawBatchIds, rawPlanHash);
+    cloudService.notifyLibraryImported();
+    return result;
+  });
+
+  ipcMain.handle(
+    CHANNELS.importPreviewLegacyCleanup,
+    async (_event, rawBatchId: unknown, rawPaths: unknown, rawOptions: unknown) => {
+      return await importManagement.previewLegacyCleanup(rawBatchId, rawPaths, rawOptions);
+    }
+  );
+
+  ipcMain.handle(
+    CHANNELS.importApplyLegacyCleanup,
+    async (_event, rawBatchId: unknown, rawPaths: unknown, rawPlanHash: unknown, rawOptions: unknown) => {
+      if (typeof rawPlanHash !== 'string') throw new ValidationError('Invalid cleanup preview token.');
+      const result = await importManagement.applyLegacyCleanup(rawBatchId, rawPaths, rawPlanHash, rawOptions);
+      cloudService.notifyLibraryImported();
+      return result;
+    }
+  );
+
+  ipcMain.handle(CHANNELS.importPreviewRestore, async (_event, rawBackupId: unknown) => {
+    return await importManagement.previewRestore(rawBackupId);
+  });
+
+  ipcMain.handle(CHANNELS.importApplyRestore, async (_event, rawBackupId: unknown, rawPlanHash: unknown) => {
+    if (typeof rawPlanHash !== 'string') throw new ValidationError('Invalid restore preview token.');
+    const result = await importManagement.applyRestore(rawBackupId, rawPlanHash);
     cloudService.notifyLibraryImported();
     return result;
   });
@@ -1933,6 +2012,11 @@ async function initServices(): Promise<void> {
     () => ({ version: 1, lastImportAt: null, backups: [] }),
     (raw) => sanitizeImportStatus(raw)
   );
+  importHistoryStore = new JsonStore<ImportHistoryData>(
+    path.join(userData, IMPORT_HISTORY_FILE),
+    emptyImportHistory,
+    (raw) => sanitizeImportHistory(raw)
+  );
   historyStore = new JsonStore<HistoryState>(
     path.join(userData, 'history.json'),
     defaultHistoryState,
@@ -1963,6 +2047,7 @@ async function initServices(): Promise<void> {
     accountStore.load(),
     telegramStore.load(),
     importStore.load(),
+    importHistoryStore.load(),
     historyStore.load(),
     enrichmentStore.load(),
     downloadStore.load(),
@@ -1978,7 +2063,12 @@ async function initServices(): Promise<void> {
     }
   });
   playlistService = new PlaylistService(playlistsStore, {
-    onUpdated: (data) => sendToRenderer(CHANNELS.playlistsUpdated, data)
+    onUpdated: (data) => sendToRenderer(CHANNELS.playlistsUpdated, data),
+    onExternalMutation: async (before, after) => {
+      if (typeof importManagement !== 'undefined') {
+        await importManagement.reconcileManualPlaylistSave(before, after);
+      }
+    }
   });
   historyService = new HistoryService({
     store: historyStore,
@@ -1986,6 +2076,18 @@ async function initServices(): Promise<void> {
     playlistService,
     onState: (state: HistoryState) => sendToRenderer(CHANNELS.historyState, state)
   });
+  importManagement = new ImportManagementService({
+    profileDir: userData,
+    libraryService,
+    playlistService,
+    importStore,
+    historyStore: importHistoryStore,
+    getHistoryState: () => historyStore.get(),
+    getPlaybackState: () => stateStore.get(),
+    onHistoryUpdated: (state) => sendToRenderer(CHANNELS.importHistoryState, state),
+    onImportState: (status) => sendToRenderer(CHANNELS.importsState, status)
+  });
+  await importManagement.init();
   catalogClient = new OpenCatalogClient();
   archiveClient = new InternetArchiveClient();
   lyricsService = new LyricsService({
@@ -2067,6 +2169,7 @@ async function initServices(): Promise<void> {
     store: importStore,
     libraryService,
     playlistService,
+    management: importManagement,
     onState: (status: ImportStatus) => sendToRenderer(CHANNELS.importsState, status)
   });
   downloadService = new DownloadService({
@@ -2192,6 +2295,7 @@ if (!gotSingleInstanceLock) {
       accountStore.flush(),
       telegramStore.flush(),
       importStore.flush(),
+      importHistoryStore.flush(),
       historyStore.flush(),
       enrichmentStore.flush(),
       downloadStore.flush(),

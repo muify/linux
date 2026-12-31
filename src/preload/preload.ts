@@ -23,6 +23,15 @@ import type {
 } from '../shared/account';
 import type { TelegramStatus, TelegramSyncResult } from '../shared/telegram';
 import type { ImportResult, ImportStatus } from '../shared/spotify-import';
+import type {
+  ImportLegacyCleanupApplyOptions,
+  ImportLegacyCleanupOptions,
+  ImportManagementState,
+  ImportRemovalPreview,
+  ImportRemovalResult,
+  ImportRestorePreview,
+  ImportRestoreResult
+} from '../shared/import-management';
 import type { HistoryState } from '../shared/history';
 import type { AlbumTracklistResult, ArtistProfile, EnrichmentProgress, EnrichmentState, EnrichmentSummary } from '../shared/enrichment';
 import type { DownloadTask, SmartDownloadResult, SmartDownloadState, StorageSummary } from '../shared/downloads';
@@ -92,7 +101,15 @@ const CHANNELS = {
   telegramState: 'telegram:state',
   importPick: 'imports:pick',
   importPaths: 'imports:paths',
+  importPickSource: 'imports:pick-source',
+  importPreviewRemoval: 'imports:preview-removal',
+  importApplyRemoval: 'imports:apply-removal',
+  importPreviewLegacyCleanup: 'imports:preview-legacy-cleanup',
+  importApplyLegacyCleanup: 'imports:apply-legacy-cleanup',
+  importPreviewRestore: 'imports:preview-restore',
+  importApplyRestore: 'imports:apply-restore',
   importsState: 'imports:state',
+  importHistoryState: 'imports:history-state',
   historyRecordPlay: 'history:record-play',
   addRecentSearch: 'history:add-search',
   removeRecentSearch: 'history:remove-search',
@@ -239,6 +256,29 @@ const api: MuifyApi = {
 
   importPick: (mode: 'files' | 'folder'): Promise<ImportResult | null> => ipcRenderer.invoke(CHANNELS.importPick, mode),
   importPaths: (paths: string[]): Promise<ImportResult> => ipcRenderer.invoke(CHANNELS.importPaths, paths),
+  importPickSource: (mode: 'files' | 'folder'): Promise<string[] | null> =>
+    ipcRenderer.invoke(CHANNELS.importPickSource, mode),
+  importPreviewRemoval: (batchIds: string[]): Promise<ImportRemovalPreview> =>
+    ipcRenderer.invoke(CHANNELS.importPreviewRemoval, batchIds),
+  importApplyRemoval: (batchIds: string[], planHash: string): Promise<ImportRemovalResult> =>
+    ipcRenderer.invoke(CHANNELS.importApplyRemoval, batchIds, planHash),
+  importPreviewLegacyCleanup: (
+    batchId: string,
+    paths: string[],
+    options?: ImportLegacyCleanupOptions
+  ): Promise<ImportRemovalPreview> =>
+    ipcRenderer.invoke(CHANNELS.importPreviewLegacyCleanup, batchId, paths, options),
+  importApplyLegacyCleanup: (
+    batchId: string,
+    paths: string[],
+    planHash: string,
+    options?: ImportLegacyCleanupApplyOptions
+  ): Promise<ImportRemovalResult> =>
+    ipcRenderer.invoke(CHANNELS.importApplyLegacyCleanup, batchId, paths, planHash, options),
+  importPreviewRestore: (backupId: string): Promise<ImportRestorePreview> =>
+    ipcRenderer.invoke(CHANNELS.importPreviewRestore, backupId),
+  importApplyRestore: (backupId: string, planHash: string): Promise<ImportRestoreResult> =>
+    ipcRenderer.invoke(CHANNELS.importApplyRestore, backupId, planHash),
 
   historyRecordPlay: (trackId: string): void => {
     ipcRenderer.send(CHANNELS.historyRecordPlay, trackId);
@@ -334,6 +374,8 @@ const api: MuifyApi = {
     subscribe<TelegramStatus>(CHANNELS.telegramState, callback),
   onImportsState: (callback: (status: ImportStatus) => void) =>
     subscribe<ImportStatus>(CHANNELS.importsState, callback),
+  onImportHistoryState: (callback: (state: ImportManagementState) => void) =>
+    subscribe<ImportManagementState>(CHANNELS.importHistoryState, callback),
   onHistoryState: (callback: (state: HistoryState) => void) => subscribe<HistoryState>(CHANNELS.historyState, callback),
   onEnrichmentState: (callback: (state: EnrichmentState) => void) =>
     subscribe<EnrichmentState>(CHANNELS.enrichmentState, callback),
