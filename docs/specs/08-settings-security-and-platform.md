@@ -120,9 +120,14 @@ informationally in Settings); legacy `crossfadeSeconds` fields are dropped on lo
   storage/audio picker, background playback); use system media session/notification,
   background playback foreground service, share sheet (fallback copy), SAF/MediaStore on
   Android, offline files in app-scoped storage; Wi-Fi-only downloads setting.
-- **PLAT-02** Web: use IndexedDB/File System Access when available, explicit import of
-  local files, no unrestricted background; disclose online providers; no torrents in
-  browser; preserve data export/import.
+- **PLAT-02** Web (`muify/webplayer`): browser-first SPA with zero SSR and zero background
+  cloud mirroring. Persist app state, offline/imported audio blobs, covers and cached
+  lyrics in IndexedDB (`muify-webapp-v1`); sync language preference via `localStorage`
+  (`muify-lang`). Use same-origin HttpOnly cookie auth (`client: "web"`) + `X-Muify-CSRF`
+  for Cloud Archive actions, debounce/cache `/v1/search` in memory (90 s TTL), and follow
+  307 presigned S3 redirects directly in `<audio>` and browser downloads so media bytes
+  bypass the web server. Disable desktop-only features (BitTorrent daemon, Telegram local
+  Bot API, AppImage updater). Surface Free vs Premium plan limits and upgrade CTA cleanly.
 - **PLAT-03** Every platform implements standard media controls (headset/keys/media
   session), safe area/accessibility, reduced motion and locale-aware formatting.
 - **PLAT-04** Storage locations differ but schema/logical files stay identical; export/
