@@ -81,7 +81,9 @@ function filtersFor(t: TFunction): Array<{ id: ResultFilter; label: string }> {
 }
 
 interface RemoteState {
-  loading: boolean;
+  cloudLoading: boolean;
+  catalogLoading: boolean;
+  archiveLoading: boolean;
   catalog: CatalogSearchResult | null;
   cloud: CloudSearchResult | null;
   archive: ArchiveSearchItem[];
@@ -91,7 +93,9 @@ interface RemoteState {
 }
 
 const EMPTY_REMOTE: RemoteState = {
-  loading: false,
+  cloudLoading: false,
+  catalogLoading: false,
+  archiveLoading: false,
   catalog: null,
   cloud: null,
   archive: [],
@@ -144,8 +148,11 @@ export function SearchScreen() {
   const [remote, setRemote] = useState<RemoteState>(EMPTY_REMOTE);
   const [busyRemoteKey, setBusyRemoteKey] = useState<string | null>(null);
   const [busyCloudKey, setBusyCloudKey] = useState<string | null>(null);
+  const [remoteRetryKey, setRemoteRetryKey] = useState(0);
   const remoteSeq = useRef(0);
-  const cloudSearchActive = cloud.enabled && cloud.hasToken;
+  // Cloud Archive metadata search is public and must stay available to every member even
+  // when full cloud sync has not been configured yet.
+  const cloudSearchActive = true;
 
   const query = searchQuery.trim();
   const deferredQuery = useDeferredValue(searchQuery);
@@ -170,41 +177,70 @@ export function SearchScreen() {
     }
     setRemote((current) => ({
       ...current,
-      loading: true,
+      cloudLoading: cloudSearchActive,
+      catalogLoading: true,
+      archiveLoading: true,
       catalogError: null,
       cloudError: null,
       archiveError: null
     }));
-    const timer = window.setTimeout(async () => {
-      const [catalogResult, cloudResult, archiveResult] = await Promise.allSettled([
-        window.muify.searchCatalog(q),
-        cloudSearchActive ? window.muify.cloudSearch(q) : Promise.resolve(null),
-        window.muify.searchArchive(q, { rows: 8, page: 1 })
-      ]);
-      if (seq !== remoteSeq.current) return;
-      setRemote({
-        loading: false,
-        catalog: catalogResult.status === 'fulfilled' ? catalogResult.value : null,
-        cloud: cloudResult.status === 'fulfilled' ? cloudResult.value : null,
-        archive: archiveResult.status === 'fulfilled' ? archiveResult.value : [],
-        catalogError:
-          catalogResult.status === 'rejected'
-            ? localizeBackendMessage(t, language, cleanErrorMessage(catalogResult.reason, t('search.catalogueError')))
-            : null,
-        cloudError:
-          cloudResult.status === 'rejected'
-            ? localizeBackendMessage(t, language, cleanErrorMessage(cloudResult.reason, t('search.cloudSearchError')))
-            : null,
-        archiveError:
-          archiveResult.status === 'rejected'
-            ? localizeBackendMessage(t, language, cleanErrorMessage(archiveResult.reason, t('search.archiveError')))
-            : null
-      });
+    const timer = window.setTimeout(() => {
+      // Fire each source independently so slow open-catalog or archive.org lookups never
+      // delay Cloud Archive search results.
+      void window.muify
+        .searchCatalog(q)
+        .then((value) => {
+          if (seq !== remoteSeq.current) return;
+          setRemote((current) => ({ ...current, catalogLoading: false, catalog: value, catalogError: null }));
+        })
+        .catch((reason) => {
+          if (seq !== remoteSeq.current) return;
+          setRemote((current) => ({
+            ...current,
+            catalogLoading: false,
+            catalog: null,
+            catalogError: localizeBackendMessage(t, language, cleanErrorMessage(reason, t('search.catalogueError')))
+          }));
+        });
+
+      if (cloudSearchActive) {
+        void window.muify
+          .cloudSearch(q)
+          .then((value) => {
+            if (seq !== remoteSeq.current) return;
+            setRemote((current) => ({ ...current, cloudLoading: false, cloud: value, cloudError: null }));
+          })
+          .catch((reason) => {
+            if (seq !== remoteSeq.current) return;
+            setRemote((current) => ({
+              ...current,
+              cloudLoading: false,
+              cloud: null,
+              cloudError: localizeBackendMessage(t, language, cleanErrorMessage(reason, t('search.cloudSearchError')))
+            }));
+          });
+      }
+
+      void window.muify
+        .searchArchive(q, { rows: 8, page: 1 })
+        .then((value) => {
+          if (seq !== remoteSeq.current) return;
+          setRemote((current) => ({ ...current, archiveLoading: false, archive: value, archiveError: null }));
+        })
+        .catch((reason) => {
+          if (seq !== remoteSeq.current) return;
+          setRemote((current) => ({
+            ...current,
+            archiveLoading: false,
+            archive: [],
+            archiveError: localizeBackendMessage(t, language, cleanErrorMessage(reason, t('search.archiveError')))
+          }));
+        });
     }, 220);
     return () => {
       window.clearTimeout(timer);
     };
-  }, [searchQuery, t, language, cloudSearchActive]);
+  }, [searchQuery, t, language, cloudSearchActive, remoteRetryKey]);
 
   const handleClear = () => {
     setSearchQuery('');
@@ -609,22 +645,36 @@ export function SearchScreen() {
     const showCloudSection =
       cloudSearchActive &&
       filter !== 'playlists' &&
-      (remote.loading || remote.cloudError !== null || cloudResult !== null);
-    const hasCatalog =
-      catalog && (showCatalogSongs ? catalog.tracks.length > 0 : false || (showCatalogAlbums && catalog.albums.length > 0) || (showCatalogArtists && catalog.artists.length > 0));
-    const hasAnything = Boolean(showCloudSection || hasCatalog || (catalog && (catalog.tracks.length || catalog.albums.length || catalog.artists.length)) || remote.archive.length > 0 || remote.loading || remote.catalogError || remote.archiveError);
+      (remote.cloudLoading || remote.cloudError !== null || cloudResult !== null);
+    const hasCatalog = Boolean(
+      catalog &&
+        ((showCatalogSongs && catalog.tracks.length > 0) ||
+          (showCatalogAlbums && catalog.albums.length > 0) ||
+          (showCatalogArtists && catalog.artists.length > 0))
+    );
+    const anyRemoteLoading = remote.cloudLoading || remote.catalogLoading || remote.archiveLoading;
+    const hasAnything = Boolean(showCloudSection || hasCatalog || (catalog && (catalog.tracks.length || catalog.albums.length || catalog.artists.length)) || remote.archive.length > 0 || anyRemoteLoading || remote.catalogError || remote.archiveError);
     if (!hasAnything) return null;
     return (
       <div className="remote-results">
         {showCloudSection ? (
           <section className="home-section" aria-label={t('search.fromCloud')}>
             <SectionHeader title={t('search.fromCloud')} />
-            {remote.loading && !cloudResult ? (
+            {remote.cloudLoading && !cloudResult ? (
               <div className="source-loading" role="status">
                 <span className="spinner" aria-hidden="true" /> {t('search.searchingCloud')}
               </div>
             ) : remote.cloudError ? (
-              <p className="settings-note settings-note--warn">{remote.cloudError}</p>
+              <div className="remote-row">
+                <p className="settings-note settings-note--warn">{remote.cloudError}</p>
+                <button
+                  type="button"
+                  className="btn btn--outline btn--sm"
+                  onClick={() => setRemoteRetryKey((value) => value + 1)}
+                >
+                  {t('common.retry')}
+                </button>
+              </div>
             ) : cloudResult ? (
               <div className="remote-list">
                 {showCloudSongs && cloudResult.tracks.length > 0 ? (
@@ -729,10 +779,10 @@ export function SearchScreen() {
             ) : null}
           </section>
         ) : null}
-        {(remote.loading || remote.catalogError || (catalog && (showCatalogSongs || showCatalogAlbums || showCatalogArtists))) ? (
+        {(remote.catalogLoading || remote.catalogError || (catalog && (showCatalogSongs || showCatalogAlbums || showCatalogArtists))) ? (
           <section className="home-section" aria-label={t('search.fromCatalogue')}>
             <SectionHeader title={t('search.fromCatalogue')} />
-            {remote.loading && !catalog ? (
+            {remote.catalogLoading && !catalog ? (
               <div className="source-loading" role="status">
                 <span className="spinner" aria-hidden="true" /> {t('search.searchingCatalogues')}
               </div>
@@ -840,7 +890,7 @@ export function SearchScreen() {
               actionLabel={t('search.viewAll')}
               onAction={() => navigate({ name: 'archiveSearch', query })}
             />
-            {remote.loading && remote.archive.length === 0 && !remote.archiveError ? (
+            {remote.archiveLoading && remote.archive.length === 0 && !remote.archiveError ? (
               <div className="source-loading" role="status">
                 <span className="spinner" aria-hidden="true" /> {t('search.searchingArchive')}
               </div>

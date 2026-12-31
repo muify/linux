@@ -1551,10 +1551,13 @@ describe('CloudService', () => {
       durationMs: 330000
     });
   });
-  it('searches the cloud archive only while connected', async () => {
+  it('searches the cloud archive even before full sync is connected', async () => {
     const h = createHarness();
     await Promise.all([h.libraryStore.load(), h.playlistStore.load(), h.cloudStore.load()]);
-    expect(await h.cloudService.searchCatalog('cloud')).toBeNull();
+    const anonResult = await h.cloudService.searchCatalog('cloud');
+    expect(anonResult).toMatchObject({ query: 'cloud' });
+    expect(anonResult?.artists[0]?.name).toBe('Cloud Artist');
+    expect(h.calls.find((entry) => entry.url.includes('/v1/search'))?.headers.Authorization).toBeUndefined();
     await h.cloudService.configure({ baseUrl: 'https://muify.example.test', token: TOKEN });
     expect(await h.cloudService.searchCatalog('   ')).toEqual({ query: '', artists: [], albums: [], tracks: [] });
     const result = await h.cloudService.searchCatalog('  cloud  ');
@@ -1575,8 +1578,8 @@ describe('CloudService', () => {
       title: 'Cloud Song A',
       albumTitle: 'Cloud Album'
     });
-    const call = h.calls.find((entry) => entry.url.includes('/v1/search'));
-    expect(call?.headers.Authorization).toBe(`Bearer ${TOKEN}`);
+    const authedCalls = h.calls.filter((entry) => entry.url.includes('/v1/search'));
+    expect(authedCalls[authedCalls.length - 1]?.headers.Authorization).toBe(`Bearer ${TOKEN}`);
   });
 
   it('imports a cloud artist on demand with pinned metadata-only tracks', async () => {
@@ -1640,9 +1643,12 @@ describe('CloudService', () => {
     await expect(h.cloudService.importCloudTrack(IMPORT_ARTIST_ID, 'tr-missing')).rejects.toThrow(/no longer/);
   });
 
-  it('refuses cloud imports while disconnected', async () => {
+  it('imports public cloud artist metadata even before full sync is connected', async () => {
     const h = createHarness();
     await Promise.all([h.libraryStore.load(), h.playlistStore.load(), h.cloudStore.load()]);
-    await expect(h.cloudService.importCloudArtist(IMPORT_ARTIST_ID)).rejects.toThrow(/Connect your cloud archive first/);
+    const artistId = await h.cloudService.importCloudArtist(IMPORT_ARTIST_ID);
+    expect(artistId).toBe(artistIdFor('Cloud Artist'));
+    const call = h.calls.find((entry) => entry.url.includes(`/v1/artists/${IMPORT_ARTIST_ID}`));
+    expect(call?.headers.Authorization).toBeUndefined();
   });
 });

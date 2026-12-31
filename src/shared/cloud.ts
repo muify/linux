@@ -124,6 +124,7 @@ export interface CloudSearchTrack {
   title: string;
   artists: string[];
   durationMs: number;
+  audioAvailable?: boolean;
 }
 
 export interface CloudSearchResult {

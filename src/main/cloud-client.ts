@@ -198,12 +198,14 @@ export class CloudClient {
   }
 
   private authHeaders(extra: Record<string, string> = {}): Record<string, string> {
-    return {
+    const headers: Record<string, string> = {
       Accept: 'application/json',
-      Authorization: `Bearer ${this.token}`,
       'User-Agent': USER_AGENT,
       ...extra
     };
+    const token = this.token.trim();
+    if (token.length > 0) headers.Authorization = `Bearer ${token}`;
+    return headers;
   }
 
   private httpError(status: number, body: unknown): CloudClientError {
@@ -222,6 +224,9 @@ export class CloudClient {
     }
     if (status === 404) {
       return new CloudClientError('The cloud archive could not find that item or API endpoint.', status, code ?? 'not_found');
+    }
+    if (status === 429) {
+      return new CloudClientError('Too many requests right now. Try again shortly.', status, code ?? 'rate_limited');
     }
     if (status >= 500) {
       return new CloudClientError(`The cloud archive had a server error (${status}). Try again later.`, status, code ?? 'server_error');
@@ -363,7 +368,7 @@ export class CloudClient {
   }
 
   async search(query: string, limit = 10): Promise<CloudSearchResult> {
-    const trimmed = query.trim().slice(0, 80);
+    const trimmed = query.replace(/\s+/g, ' ').trim().slice(0, 80);
     if (!trimmed) return { query: '', artists: [], albums: [], tracks: [] };
     const bounded = Math.max(1, Math.min(25, Number.isFinite(limit) ? Math.trunc(limit) : 10));
     const params = new URLSearchParams({ q: trimmed, type: 'all', limit: String(bounded) });
@@ -409,6 +414,8 @@ export class CloudClient {
       const id = cloudEntityId(item.id ?? item._id);
       const title = cloudSearchText(item.title, 300);
       if (!id || !title) continue;
+      const audio = isRecord(item.audio) ? item.audio : null;
+      const audioAvailable = Boolean(audio && (audio.available === true || audio.status === 'available'));
       tracks.push({
         id,
         artistId: cloudEntityId(item.artistId),
@@ -416,7 +423,8 @@ export class CloudClient {
         albumTitle: cloudSearchText(item.albumTitle, 300),
         title,
         artists: cloudSearchList(item.artists, 12, 200),
-        durationMs: nonNegativeInt(item.durationMs)
+        durationMs: nonNegativeInt(item.durationMs),
+        audioAvailable
       });
     }
     return {

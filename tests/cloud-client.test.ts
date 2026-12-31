@@ -642,12 +642,25 @@ describe('CloudClient cloud search and artist import', () => {
         albumTitle: '1989',
         title: 'Blank Space',
         artists: ['Taylor Swift'],
-        durationMs: 231000
+        durationMs: 231000,
+        audioAvailable: false
       }
     ]);
     expect(results.tracks[0].artistId).toBe('ar-57a1b6092b97905d');
     expect(calls[0].url).toBe(`${BASE}/v1/search?q=taylor+swift&type=all&limit=5`);
     expect(calls[0].headers.Authorization).toBe(`Bearer ${TOKEN}`);
+  });
+
+  it('omits Authorization header on anonymous public search', async () => {
+    const calls: Array<{ url: string; headers: Record<string, string> }> = [];
+    const fakeFetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(url), headers: (init?.headers ?? {}) as Record<string, string> });
+      return new Response(JSON.stringify({ query: 'pink', artists: [], albums: [], tracks: [] }), { status: 200 });
+    }) as typeof fetch;
+    const client = new CloudClient(BASE, '', fakeFetch);
+    await client.search('  pink   floyd  ');
+    expect(calls[0].url).toBe(`${BASE}/v1/search?q=pink+floyd&type=all&limit=10`);
+    expect(calls[0].headers.Authorization).toBeUndefined();
   });
 
   it('fetches artist details and paginates artist tracks', async () => {

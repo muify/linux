@@ -4,6 +4,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import {
   CLOUD_CATALOG_REVISION,
+  DEFAULT_CLOUD_BASE_URL,
   MAX_PENDING_CLOUD_IDS,
   cleanCloudToken,
   cloudStatusFromState,
@@ -1196,33 +1197,44 @@ export class CloudService {
     }
   }
 
-  /** Live search against the cloud archive's public `/v1/search` endpoint. */
+  private publicClient(state: CloudState = this.getState(), tokenOverride?: string): CloudClient {
+    const baseUrl = normalizeCloudBaseUrl(state.baseUrl) ?? DEFAULT_CLOUD_BASE_URL;
+    const token = tokenOverride !== undefined ? tokenOverride : this.activeToken(state);
+    return new CloudClient(baseUrl, token, this.fetchImpl);
+  }
+
+  /** Live search against the cloud archive's public `/v1/search` endpoint.
+   * Always available to members even if initial `/v1/stats` sync configuration failed.
+   */
   async searchCatalog(query: string): Promise<CloudSearchResult | null> {
     const state = this.getState();
-    if (!state.enabled || !this.hasActiveToken(state)) return null;
-    const trimmed = String(query ?? '').trim();
+    const trimmed = String(query ?? '').replace(/\s+/g, ' ').trim();
     if (trimmed.length < 2) return { query: '', artists: [], albums: [], tracks: [] };
     try {
-      return await this.client(state).search(trimmed, 10);
+      return await this.publicClient(state).search(trimmed, 10);
     } catch (error) {
-      if (error instanceof CloudClientError && error.status === 401) await this.handleUnauthorized();
+      // Search is public metadata: if a stale bearer token ever triggers 401, retry
+      // anonymously instead of blocking search or signing the member out.
+      if (error instanceof CloudClientError && error.status === 401 && this.activeToken(state)) {
+        return await this.publicClient(state, '').search(trimmed, 10);
+      }
       throw error;
     }
   }
 
   private async cloudImportClient(): Promise<CloudClient> {
-    const state = this.getState();
-    if (!state.enabled || !this.hasActiveToken(state)) {
-      throw new CloudServiceError('Connect your cloud archive first.');
-    }
-    return this.client(state);
+    // Artist/album/track metadata detail endpoints are public so any member can browse
+    // and open search results even before a full sync completes.
+    return this.publicClient(this.getState());
   }
 
   private async withCloudImportErrors<T>(operation: () => Promise<T>): Promise<T> {
     try {
       return await operation();
     } catch (error) {
-      if (error instanceof CloudClientError && error.status === 401) await this.handleUnauthorized();
+      if (error instanceof CloudClientError && error.status === 401 && this.activeToken()) {
+        await this.handleUnauthorized();
+      }
       throw error;
     }
   }
