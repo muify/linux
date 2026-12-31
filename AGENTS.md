@@ -11,6 +11,10 @@
   for explicit permission before tagging or pushing a release.
 - Pushing ordinary commits still follows the user's separate push rule: never push anything
   to a remote without explicit permission for that specific push.
+- Any future client release (`linux`, `android`, or `webplayer`) must also update `muify.ir`
+  (`muify/webpage`: download links, version badges in both Persian and English,
+  `deploy/mirror/install.sh`, mirrored assets in `/srv/muify-site/downloads/`, and redeploy to
+  `muify.ir`) as well as `muify/muify.github.io` (`website`) download links.
 
 ## Branching and `main` hygiene
 
