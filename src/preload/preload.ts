@@ -70,6 +70,7 @@ const CHANNELS = {
   cloudStreamCacheStatus: 'cloud:stream-cache-status',
   cloudClearStreamCache: 'cloud:stream-cache-clear',
   cloudSearch: 'cloud:search',
+  cloudQueueMetadata: 'cloud:queue-metadata',
   cloudImportArtist: 'cloud:import-artist',
   cloudImportAlbum: 'cloud:import-album',
   cloudImportTrack: 'cloud:import-track',
@@ -209,6 +210,7 @@ const api: MuifyApi = {
   cloudStreamCacheStatus: (): Promise<StreamCacheStatus> => ipcRenderer.invoke(CHANNELS.cloudStreamCacheStatus),
   cloudClearStreamCache: (): Promise<boolean> => ipcRenderer.invoke(CHANNELS.cloudClearStreamCache),
   cloudSearch: (query: string): Promise<CloudSearchResult | null> => ipcRenderer.invoke(CHANNELS.cloudSearch, query),
+  cloudQueueMetadata: (names: string[]): Promise<boolean> => ipcRenderer.invoke(CHANNELS.cloudQueueMetadata, names),
   cloudImportArtist: (artistId: string): Promise<string> => ipcRenderer.invoke(CHANNELS.cloudImportArtist, artistId),
   cloudImportAlbum: (artistId: string, albumId: string): Promise<string> =>
     ipcRenderer.invoke(CHANNELS.cloudImportAlbum, artistId, albumId),

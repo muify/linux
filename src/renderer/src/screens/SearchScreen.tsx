@@ -1,18 +1,24 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { compareText, formatDuration, resolveTracks } from '../../../shared/library';
 import { searchLibrary } from '../../../shared/search';
+import { buildUnifiedSearchView } from '../../../shared/unified-search';
+import type {
+  UnifiedAlbumItem,
+  UnifiedArtistItem,
+  UnifiedTrackItem
+} from '../../../shared/unified-search';
 import type { Album, Artist, Playlist, Track } from '../../../shared/types';
 import type { ArchiveSearchItem } from '../../../shared/archive';
 import type { CatalogAlbum, CatalogArtist, CatalogSearchResult, CatalogTrackHit } from '../../../shared/catalog';
 import type { CloudSearchAlbum, CloudSearchArtist, CloudSearchResult, CloudSearchTrack } from '../../../shared/cloud';
-import { SectionHeader } from '../components/Cards';
+import { MediaCard, SectionHeader } from '../components/Cards';
 import { CoverArt } from '../components/CoverArt';
 import { EmptyState } from '../components/EmptyState';
 import {
   AlbumIcon,
   CloseIcon,
+  CloudIcon,
   DownloadIcon,
-  ExternalLinkIcon,
   FolderPlusIcon,
   HeartIcon,
   LibraryIcon,
@@ -35,9 +41,8 @@ import { useNavigation, useSearch } from '../state/navigation';
 import { usePlayer } from '../state/player';
 import { performTrackActivation } from '../state/player-logic';
 import { useToast } from '../state/toast';
-import { useUI } from '../state/ui';
-import { cleanErrorMessage, cx, safeWebLink } from '../utils';
-import { useI18n, useT } from '../i18n';
+import { cleanErrorMessage, cx } from '../utils';
+import { useI18n } from '../i18n';
 import type { TFunction } from '../i18n';
 import { albumCountLabel, artistCountLabel, formatNumber, playlistCountLabel, songCountLabel } from '../i18n/format';
 import { localizeBackendMessage } from '../i18n/backend';
@@ -87,8 +92,8 @@ interface RemoteState {
   catalog: CatalogSearchResult | null;
   cloud: CloudSearchResult | null;
   archive: ArchiveSearchItem[];
-  catalogError: string | null;
   cloudError: string | null;
+  catalogError: string | null;
   archiveError: string | null;
 }
 
@@ -99,10 +104,78 @@ const EMPTY_REMOTE: RemoteState = {
   catalog: null,
   cloud: null,
   archive: [],
-  catalogError: null,
   cloudError: null,
+  catalogError: null,
   archiveError: null
 };
+
+function externalCatalogArtist(artist: CloudSearchArtist): CatalogArtist {
+  const ext = artist.externalIds ?? {};
+  const providerId = ext.deezer ? 'deezer' : ext.itunes ? 'itunes' : ext.musicbrainz ? 'musicbrainz' : 'deezer';
+  const providerItemId = ext.deezer ?? ext.itunes ?? ext.musicbrainz ?? null;
+  return {
+    providerId,
+    providerItemId,
+    name: artist.name,
+    imageUrl: artist.imageUrl,
+    genres: [],
+    sourceUrl: null,
+    mbid: ext.musicbrainz ?? null,
+    disambiguation: null
+  };
+}
+
+function externalCatalogAlbum(album: CloudSearchAlbum): CatalogAlbum {
+  const ext = album.externalIds ?? {};
+  const providerId = ext.deezer ? 'deezer' : ext.itunes ? 'itunes' : ext.musicbrainz ? 'musicbrainz' : 'deezer';
+  const providerItemId = ext.deezer ?? ext.itunes ?? ext.musicbrainz ?? null;
+  return {
+    providerId,
+    providerItemId,
+    title: album.title,
+    artistName: album.artistName,
+    year: album.year,
+    releaseDate: album.year ? `${album.year}-01-01` : null,
+    albumType: album.albumType ?? 'album',
+    coverUrl: album.coverUrl,
+    trackCount: album.trackCount || null,
+    label: null,
+    genres: album.genres,
+    tags: [],
+    mbid: ext.musicbrainz ?? null,
+    sourceUrl: null,
+    externalIds: ext,
+    tracks: [],
+    sources: [providerId]
+  };
+}
+
+function externalCatalogTrack(track: CloudSearchTrack): CatalogTrackHit {
+  const ext = track.externalIds ?? {};
+  const providerId = ext.deezer ? 'deezer' : ext.itunes ? 'itunes' : ext.musicbrainz ? 'musicbrainz' : 'deezer';
+  const providerItemId = ext.deezer ?? ext.itunes ?? ext.musicbrainz ?? null;
+  return {
+    track: {
+      title: track.title,
+      artists: track.artists,
+      durationMs: track.durationMs,
+      trackNumber: 0,
+      discNumber: 1,
+      explicit: false,
+      isrc: null,
+      mbid: ext.musicbrainz ?? null,
+      providerId: providerItemId
+    },
+    albumTitle: track.albumTitle,
+    albumArtist: track.artists[0] ?? '',
+    albumProviderId: null,
+    albumCoverUrl: track.coverUrl ?? null,
+    year: null,
+    releaseDate: null,
+    albumType: null,
+    providerId
+  };
+}
 
 export function SearchScreen() {
   const { t, language } = useI18n();
@@ -137,7 +210,6 @@ export function SearchScreen() {
   } = useLibrary();
   const { state, currentTrack, playTrack, playContext, togglePlay } = usePlayer();
   const { downloadTaskFor, smartStateFor } = useActivity();
-  const { openContextMenuAtElement } = useUI();
   const { toast } = useToast();
   const trackMenu = useTrackMenu();
   const albumMenu = useAlbumMenu();
@@ -146,19 +218,27 @@ export function SearchScreen() {
   const [browse, setBrowse] = useState<BrowseState | null>(null);
   const [filter, setFilter] = useState<ResultFilter>('all');
   const [remote, setRemote] = useState<RemoteState>(EMPTY_REMOTE);
-  const [busyRemoteKey, setBusyRemoteKey] = useState<string | null>(null);
-  const [busyCloudKey, setBusyCloudKey] = useState<string | null>(null);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
   const [remoteRetryKey, setRemoteRetryKey] = useState(0);
   const remoteSeq = useRef(0);
-  // Cloud Archive metadata search is public and must stay available to every member even
-  // when full cloud sync has not been configured yet.
-  const cloudSearchActive = true;
+  const queuedArtistsRef = useRef<Set<string>>(new Set());
 
   const query = searchQuery.trim();
   const deferredQuery = useDeferredValue(searchQuery);
   const results = useMemo(
     () => searchLibrary(library, playlistsData, deferredQuery, { limitPerSection: 50, albums, artists }),
     [library, playlistsData, deferredQuery, albums, artists]
+  );
+  const unified = useMemo(
+    () =>
+      buildUnifiedSearchView({
+        query: deferredQuery,
+        local: results,
+        cloud: remote.cloud,
+        catalog: remote.catalog,
+        archive: remote.archive
+      }),
+    [deferredQuery, results, remote.cloud, remote.catalog, remote.archive]
   );
   const recent = state.recentlyPlayed[0] ?? null;
 
@@ -177,16 +257,31 @@ export function SearchScreen() {
     }
     setRemote((current) => ({
       ...current,
-      cloudLoading: cloudSearchActive,
+      cloudLoading: true,
       catalogLoading: true,
       archiveLoading: true,
-      catalogError: null,
       cloudError: null,
+      catalogError: null,
       archiveError: null
     }));
     const timer = window.setTimeout(() => {
-      // Fire each source independently so slow open-catalog or archive.org lookups never
-      // delay Cloud Archive search results.
+      // Fire all sources in parallel and merge silently into one unified view.
+      void window.muify
+        .cloudSearch(q)
+        .then((value) => {
+          if (seq !== remoteSeq.current) return;
+          setRemote((current) => ({ ...current, cloudLoading: false, cloud: value, cloudError: null }));
+        })
+        .catch((reason) => {
+          if (seq !== remoteSeq.current) return;
+          setRemote((current) => ({
+            ...current,
+            cloudLoading: false,
+            cloud: null,
+            cloudError: localizeBackendMessage(t, language, cleanErrorMessage(reason, t('search.loadError')))
+          }));
+        });
+
       void window.muify
         .searchCatalog(q)
         .then((value) => {
@@ -199,30 +294,12 @@ export function SearchScreen() {
             ...current,
             catalogLoading: false,
             catalog: null,
-            catalogError: localizeBackendMessage(t, language, cleanErrorMessage(reason, t('search.catalogueError')))
+            catalogError: localizeBackendMessage(t, language, cleanErrorMessage(reason, t('search.loadError')))
           }));
         });
 
-      if (cloudSearchActive) {
-        void window.muify
-          .cloudSearch(q)
-          .then((value) => {
-            if (seq !== remoteSeq.current) return;
-            setRemote((current) => ({ ...current, cloudLoading: false, cloud: value, cloudError: null }));
-          })
-          .catch((reason) => {
-            if (seq !== remoteSeq.current) return;
-            setRemote((current) => ({
-              ...current,
-              cloudLoading: false,
-              cloud: null,
-              cloudError: localizeBackendMessage(t, language, cleanErrorMessage(reason, t('search.cloudSearchError')))
-            }));
-          });
-      }
-
       void window.muify
-        .searchArchive(q, { rows: 8, page: 1 })
+        .searchArchive(q, { rows: 6, page: 1 })
         .then((value) => {
           if (seq !== remoteSeq.current) return;
           setRemote((current) => ({ ...current, archiveLoading: false, archive: value, archiveError: null }));
@@ -233,14 +310,28 @@ export function SearchScreen() {
             ...current,
             archiveLoading: false,
             archive: [],
-            archiveError: localizeBackendMessage(t, language, cleanErrorMessage(reason, t('search.archiveError')))
+            archiveError: localizeBackendMessage(t, language, cleanErrorMessage(reason, t('search.loadError')))
           }));
         });
-    }, 220);
+    }, 180);
     return () => {
       window.clearTimeout(timer);
     };
-  }, [searchQuery, t, language, cloudSearchActive, remoteRetryKey]);
+  }, [searchQuery, t, language, remoteRetryKey]);
+
+  // Queue discovered missing artists for high-priority catalogue fill (once per session).
+  useEffect(() => {
+    if (unified.missingArchiveArtists.length === 0) return;
+    const unseen = unified.missingArchiveArtists.filter((name) => {
+      const key = name.trim().toLowerCase();
+      if (!key || queuedArtistsRef.current.has(key)) return false;
+      queuedArtistsRef.current.add(key);
+      return true;
+    });
+    if (unseen.length > 0) {
+      void window.muify.cloudQueueMetadata(unseen).catch(() => undefined);
+    }
+  }, [unified.missingArchiveArtists]);
 
   const handleClear = () => {
     setSearchQuery('');
@@ -256,7 +347,8 @@ export function SearchScreen() {
     void addRecentSearch(value);
   };
 
-  if (stats.trackCount === 0) {
+  // Only show the empty-library onboarding screen when there is no active search query.
+  if (stats.trackCount === 0 && query.length === 0) {
     return (
       <div className="screen search-screen">
         <EmptyState
@@ -283,7 +375,8 @@ export function SearchScreen() {
   }
 
   const activeBrowse = query.length === 0 ? browse : null;
-  const activateTrack = (track: Track, listIds: string[]) => {
+
+  const activateLocalTrack = (track: Track, listIds: string[]) => {
     const task = downloadTaskFor(track.id);
     const smart = smartStateFor(track.id);
     performTrackActivation(
@@ -318,8 +411,106 @@ export function SearchScreen() {
     );
   };
 
+  const openUnifiedTrack = async (item: UnifiedTrackItem, autoPlay = false) => {
+    if (item.origin === 'local') {
+      activateLocalTrack(item.track, results.songs.map((track) => track.id));
+      return;
+    }
+    if (busyKey) return;
+    setBusyKey(item.key);
+    try {
+      if (item.origin === 'cloud') {
+        const track = item.track;
+        if (track.inArchive !== false && track.artistId) {
+          const localId = await window.muify.cloudImportTrack(track.artistId, track.id);
+          if (autoPlay && track.audioAvailable && localId) {
+            playTrack(localId, { listIds: [localId] });
+          } else {
+            toast(t('search.trackAdded', { title: track.title }), 'success');
+          }
+          return;
+        }
+        const hit = externalCatalogTrack(track);
+        await materializeCatalogTrack(hit);
+        toast(t('search.trackAdded', { title: track.title }), 'success');
+        return;
+      }
+      await materializeCatalogTrack(item.hit);
+      toast(t('search.trackAdded', { title: item.hit.track.title }), 'success');
+    } catch (reason) {
+      toast(localizeBackendMessage(t, language, cleanErrorMessage(reason, t('search.trackError'))), 'error');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const openUnifiedAlbum = async (item: UnifiedAlbumItem) => {
+    if (item.origin === 'local') {
+      navigate({ name: 'album', id: item.album.id });
+      return;
+    }
+    if (item.origin === 'archive') {
+      navigate({ name: 'archive', identifier: item.item.identifier });
+      return;
+    }
+    if (busyKey) return;
+    setBusyKey(item.key);
+    try {
+      if (item.origin === 'cloud') {
+        const album = item.album;
+        const iaId = album.externalIds?.archive;
+        if (iaId && album.inArchive === false && !album.externalIds?.deezer && !album.externalIds?.itunes) {
+          navigate({ name: 'archive', identifier: iaId });
+          return;
+        }
+        if (album.inArchive !== false && album.artistId) {
+          const albumId = await window.muify.cloudImportAlbum(album.artistId, album.id);
+          navigate({ name: 'album', id: albumId });
+          return;
+        }
+        const albumId = await ensureCatalogAlbum(externalCatalogAlbum(album));
+        if (albumId) navigate({ name: 'album', id: albumId });
+        return;
+      }
+      const albumId = await ensureCatalogAlbum(item.album);
+      if (albumId) navigate({ name: 'album', id: albumId });
+    } catch (reason) {
+      toast(localizeBackendMessage(t, language, cleanErrorMessage(reason, t('search.albumError'))), 'error');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const openUnifiedArtist = async (item: UnifiedArtistItem) => {
+    if (item.origin === 'local') {
+      navigate({ name: 'artist', id: item.artist.id });
+      return;
+    }
+    if (busyKey) return;
+    setBusyKey(item.key);
+    try {
+      if (item.origin === 'cloud') {
+        const artist = item.artist;
+        if (artist.inArchive !== false) {
+          const artistId = await window.muify.cloudImportArtist(artist.id);
+          navigate({ name: 'artist', id: artistId });
+          return;
+        }
+        const artistId = await ensureCatalogArtist(externalCatalogArtist(artist));
+        if (artistId) navigate({ name: 'artist', id: artistId });
+        return;
+      }
+      const artistId = await ensureCatalogArtist(item.artist);
+      if (artistId) navigate({ name: 'artist', id: artistId });
+    } catch (reason) {
+      toast(localizeBackendMessage(t, language, cleanErrorMessage(reason, t('search.artistError'))), 'error');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
   const renderTopResult = () => {
-    const top = results.top;
+    const top = unified.top;
     if (!top) return null;
     let title = '';
     let subtitle = '';
@@ -330,63 +521,119 @@ export function SearchScreen() {
     let onMore: ((button: HTMLElement) => void) | null = null;
     let onContextMenu: ((event: React.MouseEvent) => void) | null = null;
     let menuLabel = '';
+    let round = false;
 
-    if (top.type === 'track') {
-      const track: Track = top.track;
-      const listIds = results.songs.map((item) => item.id);
-      const isThis = currentTrack?.id === track.id;
-      title = track.title;
-      subtitle = t('search.songMeta', { artist: track.artist });
-      cover = <CoverArt kind="track" coverId={track.coverId} coverUrl={track.coverUrl} seed={track.album} alt={t('common.coverAlt', { name: track.title })} />;
-      onOpen = () => activateTrack(track, listIds);
-      onPlay = () => activateTrack(track, listIds);
-      playing = isThis && state.isPlaying;
-      onMore = (button) => trackMenu.openTrackMenuFromButton(button, track, { listIds });
-      onContextMenu = (event) => trackMenu.openTrackMenuAt(event, track, { listIds });
-      menuLabel = t('common.moreOptionsFor', { name: track.title });
-    } else if (top.type === 'album') {
-      const album: Album = top.album;
-      const active = recent?.type === 'album' && recent.id === album.id && Boolean(currentTrack && album.trackIds.includes(currentTrack.id));
-      title = album.title;
-      subtitle = t('search.albumMeta', { artist: album.artist });
-      const albumCover = albumCoverRef(album, findAlbumProfile(enrichment, album));
-      cover = <CoverArt kind="album" coverId={albumCover.coverId} coverUrl={albumCover.coverUrl} seed={album.id} alt={t('common.coverAlt', { name: album.title })} />;
-      onOpen = () => navigate({ name: 'album', id: album.id });
-      onPlay = () => {
-        const playable = album.trackIds.filter((id) => tracksById[id] && isTrackPlayable(tracksById[id]));
-        if (playable.length === 0) {
-          const missing = album.trackIds.filter((id) => tracksById[id] && !isTrackPlayable(tracksById[id]));
-          if (missing.length > 0) navigate({ name: 'album', id: album.id });
-          return;
-        }
-        if (active) togglePlay();
-        else playContext(playable, { recent: { type: 'album', id: album.id } });
-      };
-      playing = active && state.isPlaying;
-      onMore = (button) => albumMenu.openFromButton(button, album);
-      onContextMenu = (event) => albumMenu.openAt(event, album);
-      menuLabel = t('common.moreOptionsFor', { name: album.title });
-    } else if (top.type === 'artist') {
-      const artist: Artist = top.artist;
-      const active = recent?.type === 'artist' && recent.id === artist.id && Boolean(currentTrack && artist.trackIds.includes(currentTrack.id));
-      title = artist.name;
-      subtitle = t('common.artist');
-      const artistCover = artistCoverRef(artist, findArtistProfile(enrichment, artist));
-      cover = <CoverArt kind="artist" coverId={artistCover.coverId} coverUrl={artistCover.coverUrl} seed={artist.id} alt={`${artist.name}`} />;
-      onOpen = () => navigate({ name: 'artist', id: artist.id });
-      onPlay = () => {
-        const playable = artist.trackIds.filter((id) => tracksById[id] && isTrackPlayable(tracksById[id]));
-        if (playable.length === 0) {
-          navigate({ name: 'artist', id: artist.id });
-          return;
-        }
-        if (active) togglePlay();
-        else playContext(playable, { recent: { type: 'artist', id: artist.id } });
-      };
-      playing = active && state.isPlaying;
-      onMore = (button) => artistMenu.openFromButton(button, artist);
-      onContextMenu = (event) => artistMenu.openAt(event, artist);
-      menuLabel = t('common.moreOptionsFor', { name: artist.name });
+    if (top.kind === 'track') {
+      const item = top.item;
+      if (item.origin === 'local') {
+        const track = item.track;
+        const listIds = results.songs.map((entry) => entry.id);
+        const isThis = currentTrack?.id === track.id;
+        title = track.title;
+        subtitle = t('search.songMeta', { artist: track.artist });
+        cover = (
+          <CoverArt
+            kind="track"
+            coverId={track.coverId}
+            coverUrl={item.coverUrl ?? track.coverUrl}
+            seed={track.album}
+            alt={t('common.coverAlt', { name: track.title })}
+            eager
+          />
+        );
+        onOpen = () => activateLocalTrack(track, listIds);
+        onPlay = () => activateLocalTrack(track, listIds);
+        playing = isThis && state.isPlaying;
+        onMore = (button) => trackMenu.openTrackMenuFromButton(button, track, { listIds });
+        onContextMenu = (event) => trackMenu.openTrackMenuAt(event, track, { listIds });
+        menuLabel = t('common.moreOptionsFor', { name: track.title });
+      } else if (item.origin === 'cloud') {
+        title = item.track.title;
+        subtitle = t('search.songMeta', { artist: item.track.artists.join(', ') });
+        cover = <CoverArt kind="track" coverUrl={item.coverUrl} seed={item.track.albumTitle || item.track.title} alt={t('common.coverAlt', { name: title })} eager />;
+        onOpen = () => void openUnifiedTrack(item, true);
+        onPlay = () => void openUnifiedTrack(item, true);
+      } else {
+        const artistLine = item.hit.track.artists.join(', ') || item.hit.albumArtist;
+        title = item.hit.track.title;
+        subtitle = t('search.songMeta', { artist: artistLine });
+        cover = <CoverArt kind="track" coverUrl={item.coverUrl} seed={item.hit.albumTitle || title} alt={t('common.coverAlt', { name: title })} eager />;
+        onOpen = () => void openUnifiedTrack(item, true);
+        onPlay = () => void openUnifiedTrack(item, true);
+      }
+    } else if (top.kind === 'album') {
+      const item = top.item;
+      if (item.origin === 'local') {
+        const album = item.album;
+        const active = recent?.type === 'album' && recent.id === album.id && Boolean(currentTrack && album.trackIds.includes(currentTrack.id));
+        const albumCover = albumCoverRef(album, findAlbumProfile(enrichment, album));
+        title = album.title;
+        subtitle = t('search.albumMeta', { artist: album.artist });
+        cover = <CoverArt kind="album" coverId={albumCover.coverId} coverUrl={albumCover.coverUrl ?? item.coverUrl} seed={album.id} alt={t('common.coverAlt', { name: album.title })} eager />;
+        onOpen = () => navigate({ name: 'album', id: album.id });
+        onPlay = () => {
+          const playable = album.trackIds.filter((id) => tracksById[id] && isTrackPlayable(tracksById[id]));
+          if (playable.length === 0) {
+            navigate({ name: 'album', id: album.id });
+            return;
+          }
+          if (active) togglePlay();
+          else playContext(playable, { recent: { type: 'album', id: album.id } });
+        };
+        playing = active && state.isPlaying;
+        onMore = (button) => albumMenu.openFromButton(button, album);
+        onContextMenu = (event) => albumMenu.openAt(event, album);
+        menuLabel = t('common.moreOptionsFor', { name: album.title });
+      } else if (item.origin === 'cloud') {
+        title = item.album.title;
+        subtitle = t('search.albumMeta', { artist: item.album.artistName });
+        cover = <CoverArt kind="album" coverUrl={item.coverUrl} seed={item.album.id} alt={t('common.coverAlt', { name: title })} eager />;
+        onOpen = () => void openUnifiedAlbum(item);
+        onPlay = () => void openUnifiedAlbum(item);
+      } else if (item.origin === 'catalog') {
+        title = item.album.title;
+        subtitle = t('search.albumMeta', { artist: item.album.artistName });
+        cover = <CoverArt kind="album" coverUrl={item.coverUrl} seed={item.album.title} alt={t('common.coverAlt', { name: title })} eager />;
+        onOpen = () => void openUnifiedAlbum(item);
+        onPlay = () => void openUnifiedAlbum(item);
+      } else {
+        title = item.item.title;
+        subtitle = t('search.albumMeta', { artist: item.item.creator || t('common.unknownCreator') });
+        cover = <CoverArt kind="album" coverUrl={item.coverUrl} seed={item.item.identifier} alt={t('common.coverAlt', { name: title })} eager />;
+        onOpen = () => void openUnifiedAlbum(item);
+        onPlay = () => void openUnifiedAlbum(item);
+      }
+    } else if (top.kind === 'artist') {
+      round = true;
+      const item = top.item;
+      if (item.origin === 'local') {
+        const artist = item.artist;
+        const active = recent?.type === 'artist' && recent.id === artist.id && Boolean(currentTrack && artist.trackIds.includes(currentTrack.id));
+        const artistCover = artistCoverRef(artist, findArtistProfile(enrichment, artist));
+        title = artist.name;
+        subtitle = t('common.artist');
+        cover = <CoverArt kind="artist" coverId={artistCover.coverId} coverUrl={artistCover.coverUrl ?? item.imageUrl} seed={artist.id} alt={artist.name} eager />;
+        onOpen = () => navigate({ name: 'artist', id: artist.id });
+        onPlay = () => {
+          const playable = artist.trackIds.filter((id) => tracksById[id] && isTrackPlayable(tracksById[id]));
+          if (playable.length === 0) {
+            navigate({ name: 'artist', id: artist.id });
+            return;
+          }
+          if (active) togglePlay();
+          else playContext(playable, { recent: { type: 'artist', id: artist.id } });
+        };
+        playing = active && state.isPlaying;
+        onMore = (button) => artistMenu.openFromButton(button, artist);
+        onContextMenu = (event) => artistMenu.openAt(event, artist);
+        menuLabel = t('common.moreOptionsFor', { name: artist.name });
+      } else {
+        title = item.origin === 'cloud' ? item.artist.name : item.artist.name;
+        subtitle = t('common.artist');
+        cover = <CoverArt kind="artist" coverUrl={item.imageUrl} seed={title} alt={title} eager />;
+        onOpen = () => void openUnifiedArtist(item);
+        onPlay = () => void openUnifiedArtist(item);
+      }
     } else {
       const playlist: Playlist = top.playlist;
       const ids = resolveTracks(playlist.trackIds, tracksById).map((track) => track.id);
@@ -400,7 +647,8 @@ export function SearchScreen() {
           kind="playlist"
           coverIds={coverIdsForPlaylist(playlist)}
           seed={playlist.id}
-          alt={t('common.coverAlt', { name: localizePlaylist(playlist, t).name })}
+          alt={t('common.coverAlt', { name: display.name })}
+          eager
         />
       );
       onOpen = () => navigate({ name: 'playlist', id: playlist.id });
@@ -415,28 +663,18 @@ export function SearchScreen() {
       playing = active && state.isPlaying;
       onMore = (button) => playlistMenu.openFromButton(button, playlist.id);
       onContextMenu = (event) => playlistMenu.openAt(event, playlist);
-      menuLabel = t('common.moreOptionsFor', { name: localizePlaylist(playlist, t).name });
+      menuLabel = t('common.moreOptionsFor', { name: display.name });
     }
 
     return (
-      <div className="top-card" onContextMenu={onContextMenu ?? undefined}>
+      <div className={cx('top-card', round && 'top-card--round')} onContextMenu={onContextMenu ?? undefined}>
         <div className="top-card__art-wrap">
           <button
             type="button"
-            className="top-card__art-btn"
+            className={cx('top-card__art-btn', round && 'top-card__art-btn--round')}
             onClick={onOpen}
             tabIndex={-1}
-            aria-label={
-              top.type === 'track'
-                ? (() => {
-                    const topTrack = (top as { track: Track }).track;
-                    const playable =
-                      isTrackPlayable(topTrack) ||
-                      Boolean(cloud.enabled && cloud.hasToken && topTrack.cloud?.trackId);
-                    return playable ? t('common.playNamed', { name: title }) : t('common.openNamed', { name: title });
-                  })()
-                : t('common.openNamed', { name: title })
-            }
+            aria-label={t('common.openNamed', { name: title })}
           >
             {cover}
           </button>
@@ -470,6 +708,170 @@ export function SearchScreen() {
           </button>
         ) : null}
       </div>
+    );
+  };
+
+  const renderUnifiedSongRow = (item: UnifiedTrackItem, index: number, eager: boolean) => {
+    if (item.origin === 'local') {
+      const track = item.track;
+      const isCurrent = currentTrack?.id === track.id;
+      const isPlaying = isCurrent && state.isPlaying;
+      const cloudReady = Boolean(cloud.enabled && cloud.hasToken && track.cloud?.audioAvailable && !hasLocalFile(track));
+      return (
+        <li
+          key={item.key}
+          className={cx('unified-song-row', isCurrent && 'is-current', isPlaying && 'is-playing')}
+          onContextMenu={(event) => trackMenu.openTrackMenuAt(event, track, { listIds: results.songs.map((s) => s.id) })}
+        >
+          <button
+            type="button"
+            className="unified-song-row__index"
+            onClick={() => void openUnifiedTrack(item, true)}
+            aria-label={isPlaying ? t('common.pauseNamed', { name: track.title }) : t('common.playNamed', { name: track.title })}
+          >
+            <span className="unified-song-row__num">{index + 1}</span>
+            <span className="unified-song-row__play">{isPlaying ? <PauseIcon size={14} /> : <PlayIcon size={14} />}</span>
+          </button>
+          <CoverArt
+            kind="track"
+            coverId={track.coverId}
+            coverUrl={item.coverUrl ?? track.coverUrl}
+            seed={track.album || track.title}
+            className="unified-song-row__art"
+            alt=""
+            eager={eager}
+          />
+          <button type="button" className="unified-song-row__meta" onClick={() => void openUnifiedTrack(item, true)}>
+            <span className="unified-song-row__title">{track.title}</span>
+            <span className="unified-song-row__sub">
+              <span>{track.artist}</span>
+              {cloudReady ? (
+                <span className="track-cloud-pill">
+                  <CloudIcon size={12} />
+                  {t('trackList.streamsFromCloud')}
+                </span>
+              ) : null}
+            </span>
+          </button>
+          <span className="unified-song-row__dur">{track.durationMs > 0 ? formatDuration(track.durationMs) : ''}</span>
+          <button
+            type="button"
+            className="icon-btn unified-song-row__action"
+            onClick={(event) => trackMenu.openTrackMenuFromButton(event.currentTarget, track, { listIds: results.songs.map((s) => s.id) })}
+            aria-label={t('common.moreOptionsFor', { name: track.title })}
+            title={t('common.moreOptions')}
+          >
+            <MoreIcon size={18} />
+          </button>
+        </li>
+      );
+    }
+
+    const title = item.origin === 'cloud' ? item.track.title : item.hit.track.title;
+    const artistLine =
+      item.origin === 'cloud'
+        ? item.track.artists.join(', ')
+        : item.hit.track.artists.join(', ') || item.hit.albumArtist;
+    const durationMs = item.origin === 'cloud' ? item.track.durationMs : item.hit.track.durationMs;
+    const cloudStreamable = item.origin === 'cloud' && Boolean(item.track.audioAvailable);
+    const isBusy = busyKey === item.key;
+
+    return (
+      <li key={item.key} className="unified-song-row">
+        <button
+          type="button"
+          className="unified-song-row__index"
+          disabled={busyKey !== null}
+          onClick={() => void openUnifiedTrack(item, true)}
+          aria-label={t('common.playNamed', { name: title })}
+        >
+          <span className="unified-song-row__num">{index + 1}</span>
+          <span className="unified-song-row__play"><PlayIcon size={14} /></span>
+        </button>
+        <CoverArt
+          kind="track"
+          coverUrl={item.coverUrl}
+          seed={`${artistLine}-${title}`}
+          className="unified-song-row__art"
+          alt=""
+          eager={eager}
+        />
+        <button
+          type="button"
+          className="unified-song-row__meta"
+          disabled={busyKey !== null}
+          onClick={() => void openUnifiedTrack(item, true)}
+        >
+          <span className="unified-song-row__title">{title}</span>
+          <span className="unified-song-row__sub">
+            <span>{artistLine}</span>
+            {cloudStreamable ? (
+              <span className="track-cloud-pill">
+                <CloudIcon size={12} />
+                {t('trackList.streamsFromCloud')}
+              </span>
+            ) : null}
+          </span>
+        </button>
+        <span className="unified-song-row__dur">{durationMs > 0 ? formatDuration(durationMs) : ''}</span>
+        <button
+          type="button"
+          className="icon-btn unified-song-row__action"
+          disabled={busyKey !== null}
+          onClick={() => void openUnifiedTrack(item, false)}
+          aria-label={t('search.add')}
+          title={t('search.add')}
+        >
+          {isBusy ? <span className="spinner spinner--sm" aria-hidden="true" /> : <DownloadIcon size={16} />}
+        </button>
+      </li>
+    );
+  };
+
+  const renderUnifiedArtistCard = (item: UnifiedArtistItem) => {
+    if (item.origin === 'local') {
+      return <ArtistCard key={item.key} artist={item.artist} />;
+    }
+    const name = item.origin === 'cloud' ? item.artist.name : item.artist.name;
+    return (
+      <MediaCard
+        key={item.key}
+        title={name}
+        subtitle={t('common.artist')}
+        round
+        cover={<CoverArt kind="artist" coverUrl={item.imageUrl} seed={name} alt={name} />}
+        onOpen={() => void openUnifiedArtist(item)}
+        onPlay={() => void openUnifiedArtist(item)}
+      />
+    );
+  };
+
+  const renderUnifiedAlbumCard = (item: UnifiedAlbumItem) => {
+    if (item.origin === 'local') {
+      return <AlbumCard key={item.key} album={item.album} />;
+    }
+    const title =
+      item.origin === 'cloud'
+        ? item.album.title
+        : item.origin === 'catalog'
+          ? item.album.title
+          : item.item.title;
+    const artistName =
+      item.origin === 'cloud'
+        ? item.album.artistName
+        : item.origin === 'catalog'
+          ? item.album.artistName
+          : item.item.creator || t('common.unknownCreator');
+    const subtitle = item.year ? `${artistName} • ${formatNumber(language, item.year)}` : artistName;
+    return (
+      <MediaCard
+        key={item.key}
+        title={title}
+        subtitle={subtitle}
+        cover={<CoverArt kind="album" coverUrl={item.coverUrl} seed={item.key} alt={t('common.coverAlt', { name: title })} />}
+        onOpen={() => void openUnifiedAlbum(item)}
+        onPlay={() => void openUnifiedAlbum(item)}
+      />
     );
   };
 
@@ -548,388 +950,7 @@ export function SearchScreen() {
     );
   };
 
-  const addCatalogTrack = async (hit: CatalogTrackHit, key: string) => {
-    if (busyRemoteKey) return;
-    setBusyRemoteKey(key);
-    try {
-      await materializeCatalogTrack(hit);
-      toast(t('search.addedCatalogTrack', { title: hit.track.title }), 'success');
-    } catch (reason) {
-      toast(localizeBackendMessage(t, language, cleanErrorMessage(reason, t('search.catalogueTrackError'))), 'error');
-    } finally {
-      setBusyRemoteKey(null);
-    }
-  };
-
-  const openCatalogAlbum = async (album: CatalogAlbum, key: string) => {
-    if (busyRemoteKey) return;
-    setBusyRemoteKey(key);
-    try {
-      const albumId = await ensureCatalogAlbum(album);
-      if (!albumId) return;
-      toast(t('search.openedAlbum', { title: album.title }), 'success');
-      navigate({ name: 'album', id: albumId });
-    } catch (reason) {
-      toast(localizeBackendMessage(t, language, cleanErrorMessage(reason, t('search.catalogueAlbumError'))), 'error');
-    } finally {
-      setBusyRemoteKey(null);
-    }
-  };
-
-  const openCatalogArtist = async (artist: CatalogArtist, key: string) => {
-    if (busyRemoteKey) return;
-    setBusyRemoteKey(key);
-    try {
-      const artistId = await ensureCatalogArtist(artist);
-      if (!artistId) return;
-      navigate({ name: 'artist', id: artistId });
-    } catch (reason) {
-      toast(localizeBackendMessage(t, language, cleanErrorMessage(reason, t('search.catalogueArtistError'))), 'error');
-    } finally {
-      setBusyRemoteKey(null);
-    }
-  };
-
-  const addCloudTrack = async (track: CloudSearchTrack, key: string) => {
-    if (busyCloudKey || !track.artistId) return;
-    setBusyCloudKey(key);
-    try {
-      await window.muify.cloudImportTrack(track.artistId, track.id);
-      toast(t('search.cloudTrackAdded', { title: track.title }), 'success');
-    } catch (reason) {
-      toast(localizeBackendMessage(t, language, cleanErrorMessage(reason, t('search.cloudTrackError'))), 'error');
-    } finally {
-      setBusyCloudKey(null);
-    }
-  };
-
-  const openCloudAlbum = async (album: CloudSearchAlbum, key: string) => {
-    if (busyCloudKey || !album.artistId) return;
-    setBusyCloudKey(key);
-    try {
-      const albumId = await window.muify.cloudImportAlbum(album.artistId, album.id);
-      toast(t('search.cloudAlbumOpened', { title: album.title }), 'success');
-      navigate({ name: 'album', id: albumId });
-    } catch (reason) {
-      toast(localizeBackendMessage(t, language, cleanErrorMessage(reason, t('search.cloudAlbumError'))), 'error');
-    } finally {
-      setBusyCloudKey(null);
-    }
-  };
-
-  const openCloudArtist = async (artist: CloudSearchArtist, key: string) => {
-    if (busyCloudKey) return;
-    setBusyCloudKey(key);
-    try {
-      const artistId = await window.muify.cloudImportArtist(artist.id);
-      toast(t('search.cloudArtistOpened', { name: artist.name }), 'success');
-      navigate({ name: 'artist', id: artistId });
-    } catch (reason) {
-      toast(localizeBackendMessage(t, language, cleanErrorMessage(reason, t('search.cloudArtistError'))), 'error');
-    } finally {
-      setBusyCloudKey(null);
-    }
-  };
-
-  const renderRemote = () => {
-    if (query.length < 2) return null;
-    const catalog = remote.catalog;
-    const cloudResult = cloudSearchActive ? remote.cloud : null;
-    const showCatalogSongs = filter === 'all' || filter === 'songs';
-    const showCatalogAlbums = filter === 'all' || filter === 'albums';
-    const showCatalogArtists = filter === 'all' || filter === 'artists';
-    const showArchive = filter === 'all' || filter === 'songs' || filter === 'albums';
-    const showCloudSongs = filter === 'all' || filter === 'songs';
-    const showCloudAlbums = filter === 'all' || filter === 'albums';
-    const showCloudArtists = filter === 'all' || filter === 'artists';
-    const showCloudSection =
-      cloudSearchActive &&
-      filter !== 'playlists' &&
-      (remote.cloudLoading || remote.cloudError !== null || cloudResult !== null);
-    const hasCatalog = Boolean(
-      catalog &&
-        ((showCatalogSongs && catalog.tracks.length > 0) ||
-          (showCatalogAlbums && catalog.albums.length > 0) ||
-          (showCatalogArtists && catalog.artists.length > 0))
-    );
-    const anyRemoteLoading = remote.cloudLoading || remote.catalogLoading || remote.archiveLoading;
-    const hasAnything = Boolean(showCloudSection || hasCatalog || (catalog && (catalog.tracks.length || catalog.albums.length || catalog.artists.length)) || remote.archive.length > 0 || anyRemoteLoading || remote.catalogError || remote.archiveError);
-    if (!hasAnything) return null;
-    return (
-      <div className="remote-results">
-        {showCloudSection ? (
-          <section className="home-section" aria-label={t('search.fromCloud')}>
-            <SectionHeader title={t('search.fromCloud')} />
-            {remote.cloudLoading && !cloudResult ? (
-              <div className="source-loading" role="status">
-                <span className="spinner" aria-hidden="true" /> {t('search.searchingCloud')}
-              </div>
-            ) : remote.cloudError ? (
-              <div className="remote-row">
-                <p className="settings-note settings-note--warn">{remote.cloudError}</p>
-                <button
-                  type="button"
-                  className="btn btn--outline btn--sm"
-                  onClick={() => setRemoteRetryKey((value) => value + 1)}
-                >
-                  {t('common.retry')}
-                </button>
-              </div>
-            ) : cloudResult ? (
-              <div className="remote-list">
-                {showCloudSongs && cloudResult.tracks.length > 0 ? (
-                  <ul className="remote-rows" aria-label={t('search.songs')}>
-                    {cloudResult.tracks.slice(0, filter === 'songs' ? 15 : 5).map((hit, index) => {
-                      const key = `cloud-track-${hit.id}-${index}`;
-                      return (
-                        <li key={key} className="remote-row">
-                          <span className="remote-row__icon" aria-hidden="true">
-                            <MusicNoteIcon size={18} />
-                          </span>
-                          <span className="remote-row__text">
-                            <strong>{hit.title}</strong>
-                            <span>
-                              {hit.artists.join(', ')}
-                              {hit.albumTitle ? `${hit.artists.length > 0 ? ' · ' : ''}${hit.albumTitle}` : ''}
-                              {hit.durationMs > 0 ? ` · ${formatDuration(hit.durationMs)}` : ''}
-                            </span>
-                          </span>
-                          <button
-                            type="button"
-                            className="btn btn--outline btn--sm"
-                            disabled={busyCloudKey !== null || !hit.artistId}
-                            onClick={() => void addCloudTrack(hit, key)}
-                          >
-                            <DownloadIcon size={14} />
-                            {busyCloudKey === key ? t('common.adding') : t('search.add')}
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                ) : null}
-                {showCloudAlbums && cloudResult.albums.length > 0 ? (
-                  <ul className="remote-rows" aria-label={t('search.albums')}>
-                    {cloudResult.albums.slice(0, filter === 'albums' ? 12 : 4).map((album, index) => {
-                      const key = `cloud-album-${album.id}-${index}`;
-                      return (
-                        <li key={key} className="remote-row">
-                          <CoverArt kind="album" coverUrl={album.coverUrl} seed={album.title} className="remote-row__art" alt="" />
-                          <span className="remote-row__text">
-                            <strong>{album.title}</strong>
-                            <span>
-                              {t('common.album')} · {album.artistName}
-                              {album.year ? ` · ${album.year}` : ''}
-                              {album.trackCount ? ` · ${t('search.albumTracks', { count: formatNumber(language, album.trackCount) })}` : ''}
-                            </span>
-                          </span>
-                          <button
-                            type="button"
-                            className="btn btn--outline btn--sm"
-                            disabled={busyCloudKey !== null || !album.artistId}
-                            onClick={() => void openCloudAlbum(album, key)}
-                          >
-                            <AlbumIcon size={14} />
-                            {busyCloudKey === key ? t('common.loading') : t('common.open')}
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                ) : null}
-                {showCloudArtists && cloudResult.artists.length > 0 ? (
-                  <ul className="remote-rows" aria-label={t('search.artists')}>
-                    {cloudResult.artists.slice(0, filter === 'artists' ? 12 : 4).map((artist, index) => {
-                      const key = `cloud-artist-${artist.id}-${index}`;
-                      return (
-                        <li key={key} className="remote-row">
-                          <CoverArt
-                            kind="artist"
-                            coverUrl={artist.imageUrl}
-                            seed={artist.name}
-                            className="remote-row__art remote-row__art--round"
-                            alt=""
-                          />
-                          <span className="remote-row__text">
-                            <strong>{artist.name}</strong>
-                            <span>
-                              {t('common.artist')}
-                              {artist.albumCount > 0 ? ` · ${albumCountLabel(t, language, artist.albumCount)}` : ''}
-                              {artist.trackCount > 0 ? ` · ${songCountLabel(t, language, artist.trackCount)}` : ''}
-                            </span>
-                          </span>
-                          <button
-                            type="button"
-                            className="btn btn--outline btn--sm"
-                            disabled={busyCloudKey !== null}
-                            onClick={() => void openCloudArtist(artist, key)}
-                          >
-                            <MicIcon size={14} />
-                            {busyCloudKey === key ? t('common.loading') : t('common.open')}
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                ) : null}
-                {cloudResult.tracks.length === 0 && cloudResult.albums.length === 0 && cloudResult.artists.length === 0 ? (
-                  <p className="browse-empty">{t('search.noCloudMatches', { query })}</p>
-                ) : null}
-              </div>
-            ) : null}
-          </section>
-        ) : null}
-        {(remote.catalogLoading || remote.catalogError || (catalog && (showCatalogSongs || showCatalogAlbums || showCatalogArtists))) ? (
-          <section className="home-section" aria-label={t('search.fromCatalogue')}>
-            <SectionHeader title={t('search.fromCatalogue')} />
-            {remote.catalogLoading && !catalog ? (
-              <div className="source-loading" role="status">
-                <span className="spinner" aria-hidden="true" /> {t('search.searchingCatalogues')}
-              </div>
-            ) : remote.catalogError ? (
-              <p className="settings-note settings-note--warn">{remote.catalogError}</p>
-            ) : catalog ? (
-              <div className="remote-list">
-                {showCatalogSongs && catalog.tracks.length > 0 ? (
-                  <ul className="remote-rows" aria-label={t('search.catalogueSongs')}>
-                    {catalog.tracks.slice(0, filter === 'songs' ? 15 : 5).map((hit, index) => {
-                      const key = `cat-track-${hit.providerId}-${index}`;
-                      return (
-                        <li key={key} className="remote-row">
-                          <span className="remote-row__icon" aria-hidden="true">
-                            <MusicNoteIcon size={18} />
-                          </span>
-                          <span className="remote-row__text">
-                            <strong>{hit.track.title}</strong>
-                            <span>
-                              {hit.track.artists.join(', ') || hit.albumArtist}
-                              {hit.albumTitle ? ` · ${hit.albumTitle}` : ''}
-                              {hit.track.durationMs > 0 ? ` · ${formatDuration(hit.track.durationMs)}` : ''} · {hit.providerId}
-                            </span>
-                          </span>
-                          <button
-                            type="button"
-                            className="btn btn--outline btn--sm"
-                            disabled={busyRemoteKey !== null}
-                            onClick={() => void addCatalogTrack(hit, key)}
-                          >
-                            <DownloadIcon size={14} />
-                            {busyRemoteKey === key ? t('common.adding') : t('search.add')}
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                ) : null}
-                {showCatalogAlbums && catalog.albums.length > 0 ? (
-                  <ul className="remote-rows" aria-label={t('search.catalogueAlbums')}>
-                    {catalog.albums.slice(0, filter === 'albums' ? 12 : 4).map((album, index) => {
-                      const key = `cat-album-${album.providerId}-${index}`;
-                      return (
-                        <li key={key} className="remote-row">
-                          <CoverArt kind="album" coverUrl={album.coverUrl ?? null} seed={album.title} className="remote-row__art" alt="" />
-                          <span className="remote-row__text">
-                            <strong>{album.title}</strong>
-                            <span>
-                              {t('common.album')} · {album.artistName}
-                              {album.year ? ` · ${album.year}` : ''}
-                              {album.trackCount ? ` · ${t('search.albumTracks', { count: formatNumber(language, album.trackCount) })}` : ''}
-                            </span>
-                          </span>
-                          <button
-                            type="button"
-                            className="btn btn--outline btn--sm"
-                            disabled={busyRemoteKey !== null}
-                            onClick={() => void openCatalogAlbum(album, key)}
-                          >
-                            <AlbumIcon size={14} />
-                            {busyRemoteKey === key ? t('common.loading') : t('common.open')}
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                ) : null}
-                {showCatalogArtists && catalog.artists.length > 0 ? (
-                  <ul className="remote-rows" aria-label={t('search.catalogueArtists')}>
-                    {catalog.artists.slice(0, filter === 'artists' ? 12 : 4).map((artist, index) => {
-                      const key = `cat-artist-${artist.providerId}-${index}`;
-                      return (
-                        <li key={key} className="remote-row">
-                          <CoverArt kind="artist" coverUrl={artist.imageUrl ?? null} seed={artist.name} className="remote-row__art remote-row__art--round" alt="" />
-                          <span className="remote-row__text">
-                            <strong>{artist.name}</strong>
-                            <span>{t('common.artist')}{artist.genres.length > 0 ? ` · ${artist.genres.slice(0, 3).join(', ')}` : ''}</span>
-                          </span>
-                          <button
-                            type="button"
-                            className="btn btn--outline btn--sm"
-                            disabled={busyRemoteKey !== null}
-                            onClick={() => void openCatalogArtist(artist, key)}
-                          >
-                            <MicIcon size={14} />
-                            {t('common.open')}
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                ) : null}
-                {catalog.tracks.length === 0 && catalog.albums.length === 0 && catalog.artists.length === 0 ? (
-                  <p className="browse-empty">{t('search.noCatalogueMatches', { query })}</p>
-                ) : null}
-              </div>
-            ) : null}
-          </section>
-        ) : null}
-
-        {showArchive ? (
-          <section className="home-section" aria-label={t('search.fromArchive')}>
-            <SectionHeader
-              title={t('search.fromArchive')}
-              actionLabel={t('search.viewAll')}
-              onAction={() => navigate({ name: 'archiveSearch', query })}
-            />
-            {remote.archiveLoading && remote.archive.length === 0 && !remote.archiveError ? (
-              <div className="source-loading" role="status">
-                <span className="spinner" aria-hidden="true" /> {t('search.searchingArchive')}
-              </div>
-            ) : remote.archiveError ? (
-              <p className="settings-note settings-note--warn">{remote.archiveError}</p>
-            ) : remote.archive.length > 0 ? (
-              <ul className="remote-rows" aria-label={t('search.archiveReleases')}>
-                {remote.archive.map((item) => (
-                  <li key={item.identifier} className="remote-row">
-                    <CoverArt kind="album" coverUrl={item.coverUrl} seed={item.identifier} className="remote-row__art" alt="" />
-                    <span className="remote-row__text">
-                      <strong>{item.title}</strong>
-                      <span>
-                        {item.creator || t('common.unknownCreator')}
-                        {item.year ? ` · ${item.year}` : ''} · {item.licenseLabel}
-                      </span>
-                    </span>
-                    <button
-                      type="button"
-                      className="btn btn--outline btn--sm"
-                      onClick={() => navigate({ name: 'archive', identifier: item.identifier })}
-                    >
-                      <ExternalLinkIcon size={14} />
-                      {t('search.viewRelease')}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="browse-empty">{t('search.noArchiveMatches', { query })}</p>
-            )}
-          </section>
-        ) : null}
-      </div>
-    );
-  };
-
   if (query.length === 0) {
-    // Genres available as search shortcuts, plus the core browse categories.
     const categoryTiles: Array<{ key: string; label: string; icon: React.ReactNode; colorIndex: number; onClick: () => void }> = [];
     let tileColor = 0;
     if (likedCount > 0) {
@@ -1040,15 +1061,17 @@ export function SearchScreen() {
     );
   }
 
-  const hasNoLocal =
-    results.songs.length === 0 &&
-    results.albums.length === 0 &&
-    results.artists.length === 0 &&
-    results.playlists.length === 0;
-  const localSongs = filter === 'songs' ? results.songs : results.songs.slice(0, 5);
-  const localArtists = filter === 'artists' ? results.artists : results.artists.slice(0, 6);
-  const localAlbums = filter === 'albums' ? results.albums : results.albums.slice(0, 6);
-  const localPlaylists = filter === 'playlists' ? results.playlists : results.playlists.slice(0, 6);
+  const anyRemoteLoading = remote.cloudLoading || remote.catalogLoading || remote.archiveLoading;
+  const allRemoteFailed =
+    !anyRemoteLoading &&
+    remote.cloudError !== null &&
+    remote.catalogError !== null &&
+    remote.archiveError !== null;
+  const hasAnyResults =
+    unified.songs.length > 0 ||
+    unified.artists.length > 0 ||
+    unified.albums.length > 0 ||
+    unified.playlists.length > 0;
 
   return (
     <div className="screen search-screen">
@@ -1065,55 +1088,58 @@ export function SearchScreen() {
             {entry.label}
           </button>
         ))}
+        {anyRemoteLoading ? (
+          <span className="search-filters__loading" role="status" aria-label={t('search.searching')}>
+            <span className="spinner spinner--sm" aria-hidden="true" />
+          </span>
+        ) : null}
         <button type="button" className="btn btn--ghost btn--sm search-filters__clear" onClick={handleClear}>
           {t('search.clear')}
         </button>
       </div>
 
-      {filter === 'all' && !hasNoLocal ? (
+      {filter === 'all' && hasAnyResults ? (
         <div className="search-results">
-          <div className={cx('search-results__top', results.songs.length === 0 && 'search-results__top--single')}>
+          <div className={cx('search-results__top', unified.songs.length === 0 && 'search-results__top--single')}>
             <section aria-label={t('search.topResultAria')}>
               <h2 className="block-title">{t('search.topResult')}</h2>
               {renderTopResult()}
             </section>
-            {results.songs.length > 0 ? (
+            {unified.songs.length > 0 ? (
               <section className="search-results__songs" aria-label={t('search.songsAria')}>
                 <h2 className="block-title">{t('search.songs')}</h2>
                 <div className="search-songs-panel">
-                  <TrackListSlice songs={results.songs} />
+                  <ul className="unified-song-list" aria-label={t('search.songResults')}>
+                    {unified.songs.slice(0, 5).map((item, idx) => renderUnifiedSongRow(item, idx, true))}
+                  </ul>
                 </div>
               </section>
             ) : null}
           </div>
 
-          {results.artists.length > 0 ? (
+          {unified.artists.length > 0 ? (
             <section className="home-section" aria-label={t('search.artistsAria')}>
               <SectionHeader title={t('search.artists')} />
               <div className="card-grid">
-                {localArtists.map((artist) => (
-                  <ArtistCard key={artist.id} artist={artist} />
-                ))}
+                {unified.artists.slice(0, 6).map((item) => renderUnifiedArtistCard(item))}
               </div>
             </section>
           ) : null}
 
-          {results.albums.length > 0 ? (
+          {unified.albums.length > 0 ? (
             <section className="home-section" aria-label={t('search.albumsAria')}>
               <SectionHeader title={t('search.albums')} />
               <div className="card-grid">
-                {localAlbums.map((album) => (
-                  <AlbumCard key={album.id} album={album} />
-                ))}
+                {unified.albums.slice(0, 6).map((item) => renderUnifiedAlbumCard(item))}
               </div>
             </section>
           ) : null}
 
-          {results.playlists.length > 0 ? (
+          {unified.playlists.length > 0 ? (
             <section className="home-section" aria-label={t('search.playlistsAria')}>
               <SectionHeader title={t('search.playlists')} />
               <div className="card-grid">
-                {localPlaylists.map((playlist) => (
+                {unified.playlists.slice(0, 6).map((playlist) => (
                   <PlaylistCard key={playlist.id} playlist={playlist} />
                 ))}
               </div>
@@ -1125,45 +1151,38 @@ export function SearchScreen() {
       {filter !== 'all' ? (
         <div className="search-filtered">
           {filter === 'songs' ? (
-            results.songs.length > 0 ? (
-              <TrackList
-                tracks={results.songs}
-                contextIds={results.songs.map((track) => track.id)}
-                showAlbum
-                showDateAdded
-                showCover
-                label={t('search.songSearchResults')}
-              />
-            ) : (
-              <p className="browse-empty">{t('search.noSongsMatch', { query })}</p>
-            )
+            unified.songs.length > 0 ? (
+              <div className="search-songs-panel">
+                <ul className="unified-song-list" aria-label={t('search.songSearchResults')}>
+                  {unified.songs.map((item, idx) => renderUnifiedSongRow(item, idx, idx < 8))}
+                </ul>
+              </div>
+            ) : !anyRemoteLoading ? (
+              <p className="browse-empty">{t('search.noMatches', { query })}</p>
+            ) : null
           ) : null}
           {filter === 'artists' ? (
-            results.artists.length > 0 ? (
+            unified.artists.length > 0 ? (
               <div className="card-grid">
-                {results.artists.map((artist) => (
-                  <ArtistCard key={artist.id} artist={artist} />
-                ))}
+                {unified.artists.map((item) => renderUnifiedArtistCard(item))}
               </div>
-            ) : (
-              <p className="browse-empty">{t('search.noArtistsMatch', { query })}</p>
-            )
+            ) : !anyRemoteLoading ? (
+              <p className="browse-empty">{t('search.noMatches', { query })}</p>
+            ) : null
           ) : null}
           {filter === 'albums' ? (
-            results.albums.length > 0 ? (
+            unified.albums.length > 0 ? (
               <div className="card-grid">
-                {results.albums.map((album) => (
-                  <AlbumCard key={album.id} album={album} />
-                ))}
+                {unified.albums.map((item) => renderUnifiedAlbumCard(item))}
               </div>
-            ) : (
-              <p className="browse-empty">{t('search.noAlbumsMatch', { query })}</p>
-            )
+            ) : !anyRemoteLoading ? (
+              <p className="browse-empty">{t('search.noMatches', { query })}</p>
+            ) : null
           ) : null}
           {filter === 'playlists' ? (
-            results.playlists.length > 0 ? (
+            unified.playlists.length > 0 ? (
               <div className="card-grid">
-                {results.playlists.map((playlist) => (
+                {unified.playlists.map((playlist) => (
                   <PlaylistCard key={playlist.id} playlist={playlist} />
                 ))}
               </div>
@@ -1174,32 +1193,27 @@ export function SearchScreen() {
         </div>
       ) : null}
 
-      {filter === 'all' && hasNoLocal ? (
+      {filter === 'all' && !hasAnyResults && !anyRemoteLoading ? (
         <div className="search-local-empty">
           <p>
-            <SearchIcon size={16} /> {t('search.noLocalMatches', { query })}
+            <SearchIcon size={16} />{' '}
+            {allRemoteFailed ? t('search.loadError') : t('search.noMatches', { query })}
           </p>
-          <button type="button" className="btn btn--outline btn--sm" onClick={handleClear}>
-            {t('search.clear')}
-          </button>
+          {allRemoteFailed ? (
+            <button
+              type="button"
+              className="btn btn--outline btn--sm"
+              onClick={() => setRemoteRetryKey((value) => value + 1)}
+            >
+              {t('common.retry')}
+            </button>
+          ) : (
+            <button type="button" className="btn btn--outline btn--sm" onClick={handleClear}>
+              {t('search.clear')}
+            </button>
+          )}
         </div>
       ) : null}
-
-      {renderRemote()}
     </div>
-  );
-}
-
-function TrackListSlice({ songs }: { songs: Track[] }) {
-  const t = useT();
-  const contextIds = songs.map((track) => track.id);
-  return (
-    <TrackList
-      tracks={songs.slice(0, 5)}
-      contextIds={contextIds}
-      showCover
-      showHeader={false}
-      label={t('search.songResults')}
-    />
   );
 }

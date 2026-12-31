@@ -16,6 +16,7 @@ export interface CoverArtProps {
   alt?: string;
   className?: string;
   rounded?: 'square' | 'circle';
+  eager?: boolean;
 }
 
 function coverUrl(coverId: string, remoteUrl?: string | null): string {
@@ -26,11 +27,13 @@ function coverUrl(coverId: string, remoteUrl?: string | null): string {
 function CoverImage({
   coverId,
   remoteUrl,
-  className
+  className,
+  eager = false
 }: {
   coverId: string;
   remoteUrl?: string | null;
   className?: string;
+  eager?: boolean;
 }) {
   const [failed, setFailed] = useState(false);
   if (failed) {
@@ -42,7 +45,7 @@ function CoverImage({
       src={coverUrl(coverId, remoteUrl)}
       alt=""
       draggable={false}
-      loading="lazy"
+      loading={eager ? 'eager' : 'lazy'}
       decoding="async"
       onError={() => setFailed(true)}
     />
@@ -57,7 +60,8 @@ export function CoverArt({
   seed,
   alt = '',
   className,
-  rounded = 'square'
+  rounded = 'square',
+  eager = false
 }: CoverArtProps) {
   const resolvedCoverId = coverId ?? (coverUrl ? coverIdForUrl(coverUrl) : null);
   const circular = kind === 'artist' || rounded === 'circle';
@@ -96,7 +100,7 @@ export function CoverArt({
       coverUrl && coverIdForUrl(coverUrl) === singleCover ? coverUrl : null;
     return (
       <span className={rootClass} role={alt ? 'img' : undefined} aria-label={alt || undefined} aria-hidden={alt ? undefined : true}>
-        <CoverImage key={singleCover} coverId={singleCover} remoteUrl={hintedUrl} />
+        <CoverImage key={singleCover} coverId={singleCover} remoteUrl={hintedUrl} eager={eager} />
       </span>
     );
   }

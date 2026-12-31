@@ -618,7 +618,8 @@ describe('CloudClient cloud search and artist import', () => {
         imageUrl: 'https://cdn.example/artist.jpg',
         bio: 'Singer-songwriter',
         albumCount: 110,
-        trackCount: 577
+        trackCount: 577,
+        inArchive: true
       }
     ]);
     expect(results.albums).toEqual([
@@ -631,7 +632,8 @@ describe('CloudClient cloud search and artist import', () => {
         albumType: 'album',
         coverUrl: 'https://cdn.example/cover.jpg',
         trackCount: 19,
-        genres: ['pop']
+        genres: ['pop'],
+        inArchive: true
       }
     ]);
     expect(results.tracks).toEqual([
@@ -643,7 +645,9 @@ describe('CloudClient cloud search and artist import', () => {
         title: 'Blank Space',
         artists: ['Taylor Swift'],
         durationMs: 231000,
-        audioAvailable: false
+        coverUrl: null,
+        audioAvailable: false,
+        inArchive: true
       }
     ]);
     expect(results.tracks[0].artistId).toBe('ar-57a1b6092b97905d');
@@ -710,5 +714,29 @@ describe('CloudClient cloud search and artist import', () => {
     const client = new CloudClient(BASE, TOKEN, fakeFetch);
     await expect(client.fetchArtistDetail('ar-1')).rejects.toMatchObject({ code: 'invalid_response' });
     await expect(client.fetchArtistDetail('')).rejects.toMatchObject({ code: 'invalid_request' });
+  });
+
+  it('calls POST /v1/search/discover and falls back to /v1/import/spotify on 404', async () => {
+    const calls: string[] = [];
+    const okFetch = (async (url: string | URL | Request) => {
+      calls.push(String(url));
+      return new Response(JSON.stringify({ queued: 1, artistIds: ['ar-1'] }), { status: 200 });
+    }) as typeof fetch;
+    const okClient = new CloudClient(BASE, TOKEN, okFetch);
+    expect(await okClient.discoverArtists(['Opeth'])).toBe(true);
+    expect(calls).toEqual([`${BASE}/v1/search/discover`]);
+
+    const fallbackCalls: string[] = [];
+    const oldFetch = (async (url: string | URL | Request) => {
+      const href = String(url);
+      fallbackCalls.push(href);
+      if (href.endsWith('/v1/search/discover')) {
+        return new Response(JSON.stringify({ error: { code: 'not_found', message: 'no' } }), { status: 404 });
+      }
+      return new Response(JSON.stringify({ created: 1, updated: 0, total: 1 }), { status: 200 });
+    }) as typeof fetch;
+    const oldClient = new CloudClient(BASE, TOKEN, oldFetch);
+    expect(await oldClient.discoverArtists(['Opeth'])).toBe(true);
+    expect(fallbackCalls).toEqual([`${BASE}/v1/search/discover`, `${BASE}/v1/import/spotify`]);
   });
 });

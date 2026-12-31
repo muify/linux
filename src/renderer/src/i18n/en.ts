@@ -275,6 +275,13 @@ export const en = {
   'search.cloudTrackError': 'That Cloud Archive track could not be added.',
   'search.cloudAlbumError': 'That Cloud Archive album could not be opened.',
   'search.cloudArtistError': 'That Cloud Archive artist could not be opened.',
+  'search.searching': 'Searching…',
+  'search.noMatches': 'No results found for “{query}”.',
+  'search.loadError': 'Search is temporarily unavailable. Try again.',
+  'search.trackAdded': 'Added “{title}” to your library.',
+  'search.trackError': 'That track could not be added.',
+  'search.albumError': 'That album could not be opened.',
+  'search.artistError': 'That artist could not be opened.',
 
   // -------------------------------------------------------------------------
   // Library

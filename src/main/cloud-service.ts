@@ -1189,7 +1189,7 @@ export class CloudService {
     const state = this.getState();
     if (!state.enabled || !this.hasActiveToken(state)) return false;
     try {
-      await this.client(state).importArtists(cleaned);
+      await this.client(state).discoverArtists(cleaned);
       return true;
     } catch (error) {
       if (error instanceof CloudClientError && error.status === 401) await this.handleUnauthorized();

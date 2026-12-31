@@ -159,6 +159,17 @@ function positiveYear(value: unknown): number | null {
     : null;
 }
 
+function cloudExternalIds(value: unknown): Record<string, string> | undefined {
+  if (!isRecord(value)) return undefined;
+  const out: Record<string, string> = {};
+  for (const [key, raw] of Object.entries(value)) {
+    const k = cloudSearchText(key, 40);
+    const v = cloudSearchText(raw, 160);
+    if (k && v) out[k] = v;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 export class CloudClient {
   constructor(
     private readonly baseUrl: string,
@@ -389,7 +400,9 @@ export class CloudClient {
         imageUrl: cloudSearchUrl(item.imageUrl),
         bio: cloudSearchText(item.bio, 600) || null,
         albumCount: nonNegativeInt(item.albumCount),
-        trackCount: nonNegativeInt(item.trackCount)
+        trackCount: nonNegativeInt(item.trackCount),
+        inArchive: item.inArchive !== false,
+        ...(cloudExternalIds(item.externalIds) ? { externalIds: cloudExternalIds(item.externalIds) } : {})
       });
     }
     const albums: CloudSearchAlbum[] = [];
@@ -406,7 +419,9 @@ export class CloudClient {
         albumType: cloudSearchText(item.albumType, 40) || null,
         coverUrl: cloudSearchUrl(item.coverUrl),
         trackCount: nonNegativeInt(item.trackCount),
-        genres: cloudSearchList(item.genres, 6, 60)
+        genres: cloudSearchList(item.genres, 6, 60),
+        inArchive: item.inArchive !== false,
+        ...(cloudExternalIds(item.externalIds) ? { externalIds: cloudExternalIds(item.externalIds) } : {})
       });
     }
     const tracks: CloudSearchTrack[] = [];
@@ -424,7 +439,10 @@ export class CloudClient {
         title,
         artists: cloudSearchList(item.artists, 12, 200),
         durationMs: nonNegativeInt(item.durationMs),
-        audioAvailable
+        coverUrl: cloudSearchUrl(item.coverUrl),
+        audioAvailable,
+        inArchive: item.inArchive !== false,
+        ...(cloudExternalIds(item.externalIds) ? { externalIds: cloudExternalIds(item.externalIds) } : {})
       });
     }
     return {
@@ -596,5 +614,27 @@ export class CloudClient {
       updated: nonNegativeInt(raw.updated) ?? 0,
       total: nonNegativeInt(raw.total) ?? 0
     };
+  }
+
+  /**
+   * `POST /v1/search/discover` — queues search-discovered missing artists with
+   * highest priority. Falls back to `importArtists` on older servers (404/405).
+   */
+  async discoverArtists(names: string[]): Promise<boolean> {
+    const cleaned = names.map((n) => n.trim()).filter(Boolean).slice(0, 5);
+    if (cleaned.length === 0) return false;
+    try {
+      await this.requestJson<unknown>('/v1/search/discover', {
+        method: 'POST',
+        body: { artists: cleaned }
+      });
+      return true;
+    } catch (error) {
+      if (error instanceof CloudClientError && (error.status === 404 || error.status === 405)) {
+        await this.importArtists(cleaned);
+        return true;
+      }
+      throw error;
+    }
   }
 }

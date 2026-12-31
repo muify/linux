@@ -134,6 +134,7 @@ const CHANNELS = {
   cloudStreamCacheStatus: 'cloud:stream-cache-status',
   cloudClearStreamCache: 'cloud:stream-cache-clear',
   cloudSearch: 'cloud:search',
+  cloudQueueMetadata: 'cloud:queue-metadata',
   cloudImportArtist: 'cloud:import-artist',
   cloudImportAlbum: 'cloud:import-album',
   cloudImportTrack: 'cloud:import-track',
@@ -483,6 +484,34 @@ function validCoverHint(rawUrl: string | null, coverId: string): string | null {
   return coverIdForUrl(rawUrl) === coverId ? rawUrl : null;
 }
 
+const REMOTE_COVER_TIMEOUT_MS = 8_000;
+const inflightRemoteCovers = new Map<string, Promise<boolean>>();
+
+async function fetchRemoteCoverToCache(remoteUrl: string, coverPath: string): Promise<boolean> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REMOTE_COVER_TIMEOUT_MS);
+  try {
+    // ui-craft-detect-ignore-next-line
+    const response = await fetch(remoteUrl, {
+      headers: { Accept: 'image/*', 'User-Agent': 'Muify/1.0 (Linux; local music client)' },
+      signal: controller.signal
+    });
+    if (!response.ok) return false;
+    const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
+    if (contentType && !contentType.startsWith('image/')) return false;
+    const declared = Number(response.headers.get('content-length') ?? '0');
+    if (Number.isFinite(declared) && declared > MAX_COVER_BYTES) return false;
+    const data = Buffer.from(await response.arrayBuffer());
+    if (data.length === 0 || data.length > MAX_COVER_BYTES) return false;
+    await writeCoverFile(coverPath, data);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function serveRemoteCover(
   request: Request,
   coverId: string,
@@ -494,22 +523,15 @@ async function serveRemoteCover(
   } catch {
     const remoteUrl = remoteCoverUrlFor(coverId) ?? validCoverHint(hintedUrl, coverId);
     if (!remoteUrl) return notFound();
-    try {
-      // ui-craft-detect-ignore-next-line
-      const response = await fetch(remoteUrl, {
-        headers: { Accept: 'image/*', 'User-Agent': 'Muify/1.0 (Linux; local music client)' }
+    let pending = inflightRemoteCovers.get(coverId);
+    if (!pending) {
+      pending = fetchRemoteCoverToCache(remoteUrl, coverPath).finally(() => {
+        inflightRemoteCovers.delete(coverId);
       });
-      if (!response.ok) return notFound();
-      const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
-      if (contentType && !contentType.startsWith('image/')) return notFound();
-      const declared = Number(response.headers.get('content-length') ?? '0');
-      if (Number.isFinite(declared) && declared > MAX_COVER_BYTES) return notFound();
-      const data = Buffer.from(await response.arrayBuffer());
-      if (data.length === 0 || data.length > MAX_COVER_BYTES) return notFound();
-      await writeCoverFile(coverPath, data);
-    } catch {
-      return notFound();
+      inflightRemoteCovers.set(coverId, pending);
     }
+    const ok = await pending;
+    if (!ok) return notFound();
   }
   return await serveFile(request, coverPath, mimeForCover(coverId), true);
 }
@@ -1278,6 +1300,17 @@ function registerIpc(): void {
       throw new ValidationError('Invalid cloud search query.');
     }
     return await cloudService.searchCatalog(rawQuery);
+  });
+
+  ipcMain.handle(CHANNELS.cloudQueueMetadata, async (_event, rawNames: unknown) => {
+    if (!Array.isArray(rawNames)) return false;
+    const names = rawNames
+      .filter((entry): entry is string => typeof entry === 'string')
+      .map((entry) => entry.trim())
+      .filter((entry) => entry.length > 0 && entry.length <= 200)
+      .slice(0, 5);
+    if (names.length === 0) return false;
+    return await cloudService.queueArtistsForMetadata(names);
   });
 
   const cloudEntityIdArg = (raw: unknown, label: string): string => {

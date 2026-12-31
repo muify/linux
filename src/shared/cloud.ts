@@ -102,6 +102,8 @@ export interface CloudSearchArtist {
   bio: string | null;
   albumCount: number;
   trackCount: number;
+  inArchive?: boolean;
+  externalIds?: Record<string, string>;
 }
 
 export interface CloudSearchAlbum {
@@ -114,6 +116,8 @@ export interface CloudSearchAlbum {
   coverUrl: string | null;
   trackCount: number;
   genres: string[];
+  inArchive?: boolean;
+  externalIds?: Record<string, string>;
 }
 
 export interface CloudSearchTrack {
@@ -124,7 +128,10 @@ export interface CloudSearchTrack {
   title: string;
   artists: string[];
   durationMs: number;
+  coverUrl?: string | null;
   audioAvailable?: boolean;
+  inArchive?: boolean;
+  externalIds?: Record<string, string>;
 }
 
 export interface CloudSearchResult {
