@@ -1081,11 +1081,9 @@ export const fa: Record<TranslationKey, string> = {
   'settings.library.verifyTitle': 'بررسی وجود و خوانا بودن فایل‌های صوتی محلی',
   'settings.library.noSongs': 'هنوز آهنگی فهرست نشده',
   'settings.library.watchTitle': 'پایش پوشه‌های موسیقی برای تغییرات',
-  'settings.library.watchDescription':
-    'فایل‌های تغییریافته، افزوده‌شده یا حذف‌شده را خودکار دوباره اسکن می‌کند (با بررسی دوره‌ای پشتیبان هر ۱۵ دقیقه).',
+  'settings.library.watchDescription': 'اسکن خودکار پوشه‌ها هنگام تغییر فایل‌ها.',
   'settings.library.autoEnrichTitle': 'تکمیل خودکار پس از وارد کردن یا دانلود',
-  'settings.library.autoEnrichDescription':
-    'سال، سبک، ناشر و کاور ناموجود را برای حداکثر ۲۵ قطعهٔ تازه‌واردشده با منابع متادیتای آزاد پر می‌کند.',
+  'settings.library.autoEnrichDescription': 'تکمیل خودکار برچسب‌ها و کاور برای قطعه‌های جدید.',
   'settings.library.scan.discovering': 'یافتن فایل‌های صوتی',
   'settings.library.scan.reading': 'خواندن برچسب‌ها و کاور',
   'settings.library.scan.saving': 'ذخیرهٔ کتابخانه',
@@ -1112,8 +1110,7 @@ export const fa: Record<TranslationKey, string> = {
   'settings.updates.check': 'بررسی به‌روزرسانی‌ها',
   'settings.updates.checking': 'در حال بررسی…',
   'settings.updates.autoTitle': 'بررسی خودکار هر ساعت یک‌بار',
-  'settings.updates.autoDescription':
-    'وقتی Muify اجرا می‌شود و هر ساعت تا وقتی باز است، اگر یک ساعت از آخرین بررسی گذشته باشد، بی‌صدا آخرین انتشار را از GitHub می‌پرسد.',
+  'settings.updates.autoDescription': 'بررسی بی‌صدا و ساعتی انتشارهای GitHub.',
   'settings.updates.lastChecked': 'آخرین بررسی: {value}',
   'settings.updates.lastCheckedValue': '{relative} ({date})',
   'settings.updates.updateModeAppImage': 'حالت به‌روزرسانی: جایگزینی خودکار AppImage',
@@ -1196,6 +1193,8 @@ export const fa: Record<TranslationKey, string> = {
   'settings.about.releases': 'انتشارها',
   'settings.about.report': 'گزارش مشکل',
   'settings.about.mitLicense': 'مجوز MIT',
+  'settings.advanced': 'پیشرفته',
+  'settings.about.systemInfo': 'اطلاعات سیستم',
   'settings.about.credits':
     'این برنامه یک پروژهٔ مستقل است و به هیچ سرویس استریم وابسته نیست. آهنگ‌های نمونهٔ مخزن از Kai Engel و Jason Shaw (Audionautix) هستند که تحت Creative Commons Attribution 3.0 استفاده شده‌اند — به samples/ATTRIBUTION.md نگاه کنید.',
 
@@ -1206,11 +1205,9 @@ export const fa: Record<TranslationKey, string> = {
   'extras.playback.description':
     'بلندی صدا و کیفیت منبع را تنظیم کنید. آهنگ‌های هم‌قالب در هر دو حالت بدون وقفه می‌مانند، هم‌خوان با پخش‌کنندهٔ اندروید.',
   'extras.lossless.title': 'کیفیت صدای بی‌اتلاف',
-  'extras.lossless.description':
-    'وقتی روشن باشد، صف‌های هم‌قالب نرخ نمونه‌برداری، کانال‌ها و عمق بیت اصلی FLAC/PCM را نگه می‌دارند و آهنگ‌های هم‌نرخ پیوسته می‌مانند. صف‌های ترکیبی یا با نرخ‌های مختلف به‌طور خودکار زنجیرهٔ بی‌درز نرمال‌شدهٔ ۴۸ کیلوهرتز / ۱۶ بیت استریو را به کار می‌برند. وقتی خاموش باشد، همهٔ صف‌ها از آن زنجیرهٔ نرمال‌شده استفاده می‌کنند.',
+  'extras.lossless.description': 'حفظ نرخ نمونه‌برداری و عمق بیت اصلی برای صف‌های هم‌قالب.',
   'extras.normalize.title': 'نرمال‌سازی بلندی صدا',
-  'extras.normalize.description':
-    'تفاوت‌های بلندی صدا میان قطعه‌ها را با فشرده‌سازی پویای ملایم هنگام شنیدن هموار کنید.',
+  'extras.normalize.description': 'یکسان‌سازی تفاوت بلندی صدا بین قطعه‌ها.',
   'extras.equalizer': 'اکولایزر',
   'extras.eq.flat': 'تخت',
   'extras.eq.bass': 'تقویت بم',
@@ -1225,8 +1222,7 @@ export const fa: Record<TranslationKey, string> = {
   'extras.quality.veryHigh': 'خیلی بالا — بهترین کیفیت',
   'extras.quality.hint': 'وقتی منبع چند رمزگذاری ارائه می‌دهد استفاده می‌شود.',
   'extras.cache.title': 'کش استریم',
-  'extras.cache.description':
-    'قطعه‌های ابری که استریم می‌کنید روی دیسک بافر می‌شوند تا پخش دوباره و آهنگ بعدی در صف فوری شروع شوند. پاک‌کردن آن فقط داده‌های کش‌شدهٔ استریم را حذف می‌کند — فایل‌های دانلودشده هرگز دست نمی‌خورند.',
+  'extras.cache.description': 'بافر موقت قطعه‌های استریم‌شده. دانلودها دست نمی‌خورند.',
   'extras.cache.clear': 'پاک‌کردن کش استریم',
   'extras.cache.clearing': 'در حال پاک‌کردن…',
   'extras.cache.checking': 'در حال بررسی…',
@@ -1248,8 +1244,7 @@ export const fa: Record<TranslationKey, string> = {
   'extras.archive.description':
     'انتشارهای نت‌لیبل و مالکیت عمومی را از archive.org کشف کنید یا پیوند صوتی‌ای اضافه کنید که حق دانلودش را دارید. صفحه‌های انتشار پیش از دانلود، اعتبار و مجوز را نشان می‌دهند.',
   'extras.archive.includeTitle': 'شامل‌کردن موارد بدون مجوز مشخص CC/PD',
-  'extras.archive.includeDescription':
-    'به‌طور پیش‌فرض خاموش است. وقتی خاموش باشد، جستجو و دانلود فقط موارد دارای نشانی مجوز شناخته‌شدهٔ Creative Commons یا مالکیت عمومی را شامل می‌شوند. فعال‌کردن آن ممکن است صدایی را نشان دهد که نمی‌توانید قانونی بازتوزیع یا دانلود کنید — حقوق هر مورد را خودتان بررسی کنید.',
+  'extras.archive.includeDescription': 'نمایش موارد بدون مجوز شناخته‌شدهٔ Creative Commons یا مالکیت عمومی.',
   'extras.archive.includeAria': 'شامل‌کردن موارد بدون مجوز مشخص',
   'extras.archive.includeOnToast':
     'موارد محدود آرشیو اکنون شامل می‌شوند — پیش از دانلود مجوزها را بررسی کنید.',
@@ -1304,8 +1299,7 @@ export const fa: Record<TranslationKey, string> = {
   'sources.cloud.streamingNote':
     'پخش قطعهٔ پیوندخورده به ابر مستقیماً از آرشیو استریم می‌شود — مگر اینکه بخواهید، چیزی روی این رایانه کپی نمی‌شود. دانلود و دانلود نسخهٔ آفلاین ذخیره می‌کنند؛ قطعه‌هایی که صدایشان هنوز در حال آماده‌سازی است در آرشیو ابری صف می‌شوند و پس از آماده شدن خودکار دانلود می‌شوند.',
   'sources.cloud.includeTitle': 'شامل‌کردن قطعه‌های ناموجود آرشیو',
-  'sources.cloud.includeDescription':
-    'به‌طور پیش‌فرض خاموش است تا کتابخانه سریع بماند: فقط قطعه‌های آرشیو دارای صدا پیوند می‌خورند. این را فقط اگر به کل کاتالوگ متادیتا نیاز دارید روشن کنید — می‌تواند ده‌ها هزار قطعهٔ جایگزین غیرقابل‌پخش اضافه کند و نیازمند همگام‌سازی کامل دوباره است.',
+  'sources.cloud.includeDescription': 'نمایش قطعه‌های فقط متادیتا و بدون صدا.',
   'sources.cloud.syncProgressTitle': 'همگام‌سازی آرشیو ابری',
   'sources.cloud.syncProgressDetail': 'در حال دریافت به‌روزرسانی‌های آرشیو…',
   'sources.cloud.progress.artists': 'هنرمندان',
@@ -1327,6 +1321,7 @@ export const fa: Record<TranslationKey, string> = {
   'sources.cloud.stats.failedJobs': 'کارهای ناموفق',
   'sources.cloud.stats.verified': 'تأییدشده / خودکار',
   'sources.cloud.stats.done': '{done} انجام‌شده',
+  'sources.cloud.stats.toggle': 'آمار آرشیو',
   'sources.cloud.stats.aria': 'آمار آرشیو ابری',
   'sources.cloud.usagePending': 'جزئیات استفاده پس از پاسخ سرور ابری نمایش داده می‌شود.',
   'sources.cloud.usageAria': 'استفادهٔ امروز از حساب ابری',

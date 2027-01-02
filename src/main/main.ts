@@ -1184,6 +1184,7 @@ function registerIpc(): void {
       logError('cloud token migration failed:', error instanceof Error ? error.message : error);
     }
     cloudPoller?.update({ resetSchedule: true });
+    void cloudService.syncNow().catch((error) => logError('automatic cloud sync failed:', error instanceof Error ? error.message : error));
     return status;
   });
 
@@ -2122,6 +2123,7 @@ async function initServices(): Promise<void> {
       try {
         await cloudService.configure({ baseUrl });
         cloudPoller?.update({ resetSchedule: true });
+        void cloudService.syncNow().catch((error) => logError('automatic cloud sync failed:', error instanceof Error ? error.message : error));
       } catch (error) {
         logError('cloud configure after sign-in failed:', error instanceof Error ? error.message : error);
       }

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { formatBytes } from '../../../shared/library';
 import { useI18n } from '../i18n';
-import { formatLocalRelative, formatNumber, songCountLabel } from '../i18n/format';
+import { formatNumber, songCountLabel } from '../i18n/format';
 import { localizeAccountError, localizeAccountPlan } from '../i18n/helpers';
 import {
   localizeBackendMessage,
@@ -111,8 +111,6 @@ export function CloudArchiveCard() {
     account,
     configureCloud,
     setCloudIncludeUnavailableTracks,
-    syncCloud,
-    cancelCloudSync,
     disconnectCloud,
     getAccountCaptcha,
     registerAccount,
@@ -248,11 +246,6 @@ export function CloudArchiveCard() {
     } else if (result.error?.code === 'captcha_required' || result.error?.code === 'captcha_invalid') {
       await refreshCaptcha();
     }
-  };
-
-  const handleSync = () => {
-    if (cloud.syncing) return;
-    void syncCloud();
   };
 
   const handleDisconnect = async () => {
@@ -569,7 +562,6 @@ export function CloudArchiveCard() {
         </span>
         <div>
           <h2 id="settings-cloud-title">{t('sources.cloud.title')}</h2>
-          <p>{t('sources.cloud.description')}</p>
         </div>
       </header>
       <div className="settings-card__body">
@@ -607,27 +599,6 @@ export function CloudArchiveCard() {
                   <CheckCircleIcon size={18} />
                   {connectingCloud ? t('common.connecting') : t('sources.cloud.connectCloud')}
                 </button>
-              ) : (
-                <button
-                  type="button"
-                  className="btn btn--outline"
-                  onClick={handleSync}
-                  disabled={busy}
-                  title={t('sources.cloud.syncTitle')}
-                >
-                  <RefreshIcon size={18} className={cloud.syncing ? 'spin' : undefined} />
-                  {cloud.syncing ? t('common.syncing') : t('sources.cloud.syncNow')}
-                </button>
-              )}
-              {cloud.syncing ? (
-                <button
-                  type="button"
-                  className="btn btn--ghost"
-                  onClick={() => void cancelCloudSync()}
-                  title={t('sources.cloud.stopSyncTitle')}
-                >
-                  {t('sources.cloud.stopSync')}
-                </button>
               ) : null}
               <button
                 type="button"
@@ -660,8 +631,6 @@ export function CloudArchiveCard() {
         ) : (
           renderAuthPanel()
         )}
-
-        <div className="settings-callout settings-callout--inline">{t('sources.cloud.streamingNote')}</div>
 
         <label className="switch-row">
           <span className="switch-row__text">
@@ -703,17 +672,14 @@ export function CloudArchiveCard() {
           </div>
         ) : null}
 
-        {cloud.stats ? <StatGrid stats={cloud.stats} /> : null}
-
-        <p className="settings-footnote settings-footnote--row">
-          <span>
-            {t('sources.cloud.lastSync', {
-              value: cloud.lastSyncAt ? formatLocalRelative(t, language, cloud.lastSyncAt) : t('common.never')
-            })}
-            {cloud.lastSummary ? ` — ${localizeBackendMessage(t, language, cloud.lastSummary)}` : ''}
-          </span>
-          <span>{t('sources.cloud.linkedTracks', { count: formatNumber(language, cloud.linkedTrackCount) })}</span>
-        </p>
+        {cloud.stats ? (
+          <details className="settings-disclosure">
+            <summary>{t('sources.cloud.stats.toggle')}</summary>
+            <div className="settings-disclosure__body">
+              <StatGrid stats={cloud.stats} />
+            </div>
+          </details>
+        ) : null}
       </div>
     </section>
   );
@@ -811,7 +777,6 @@ export function TelegramCard() {
         </span>
         <div>
           <h2 id="settings-telegram-title">{t('sources.telegram.title')}</h2>
-          <p>{t('sources.telegram.description')}</p>
         </div>
       </header>
       <div className="settings-card__body">
@@ -837,81 +802,105 @@ export function TelegramCard() {
         </div>
 
         <form className="source-form" onSubmit={(event) => void handleConnect(event)} noValidate>
-          <div className="source-form__grid">
-            <label className="field">
-              <span className="field__label">{t('sources.telegram.botToken')}</span>
-              <input
-                className="input"
-                type="password"
-                value={token}
-                onChange={(event) => {
-                  setToken(event.target.value);
-                  if (tokenError) setTokenError(null);
-                }}
-                placeholder={connected ? t('sources.telegram.tokenPlaceholderSaved') : '123456789:AA…'}
-                autoComplete="off"
-                spellCheck={false}
-                disabled={busy}
-                aria-invalid={Boolean(tokenError)}
-              />
-              <span className="field__hint field__hint--left">{t('sources.telegram.tokenHint')}</span>
-            </label>
-            <label className="field">
-              <span className="field__label">
-                {t('sources.telegram.serverUrl')} <span className="field__optional">{t('sources.telegram.optional')}</span>
-              </span>
-              <input
-                className="input"
-                type="url"
-                value={serverUrl}
-                onChange={(event) => {
-                  setServerUrl(event.target.value);
-                  if (serverError) setServerError(null);
-                }}
-                placeholder={t('sources.telegram.serverPlaceholder')}
-                autoComplete="off"
-                spellCheck={false}
-                disabled={busy}
-                aria-invalid={Boolean(serverError)}
-              />
-              <span className="field__hint field__hint--left">{t('sources.telegram.serverHint')}</span>
-            </label>
-            <label className="field">
-              <span className="field__label">
-                {t('sources.telegram.proxyUrl')} <span className="field__optional">{t('sources.telegram.proxyOptional')}</span>
-              </span>
-              <input
-                className="input"
-                type="text"
-                value={proxyUrl}
-                onChange={(event) => {
-                  setProxyUrl(event.target.value);
-                  if (proxyError) setProxyError(null);
-                }}
-                placeholder="http://127.0.0.1:10808"
-                autoComplete="off"
-                spellCheck={false}
-                disabled={connecting || savingServer || disconnecting || savingProxy}
-                aria-invalid={Boolean(proxyError)}
-              />
-              <span className="field__hint field__hint--left">{t('sources.telegram.proxyHint')}</span>
-            </label>
-          </div>
+          <label className="field">
+            <span className="field__label">{t('sources.telegram.botToken')}</span>
+            <input
+              className="input"
+              type="password"
+              value={token}
+              onChange={(event) => {
+                setToken(event.target.value);
+                if (tokenError) setTokenError(null);
+              }}
+              placeholder={connected ? t('sources.telegram.tokenPlaceholderSaved') : '123456789:AA…'}
+              autoComplete="off"
+              spellCheck={false}
+              disabled={busy}
+              aria-invalid={Boolean(tokenError)}
+            />
+          </label>
           {tokenError ? (
             <p className="form-error" role="alert">
               {tokenError}
             </p>
           ) : null}
-          {serverError ? (
-            <p className="form-error" role="alert">
-              {serverError}
-            </p>
-          ) : null}
-          {proxyError ? (
-            <p className="form-error" role="alert">
-              {proxyError}
-            </p>
-          ) : null}
+          <details className="settings-disclosure" open={Boolean(telegram.apiBaseUrl || telegram.proxyUrl || serverError || proxyError)}>
+            <summary>{t('settings.advanced')}</summary>
+            <div className="settings-disclosure__body">
+              <div className="source-form__grid">
+                <label className="field">
+                  <span className="field__label">
+                    {t('sources.telegram.serverUrl')} <span className="field__optional">{t('sources.telegram.optional')}</span>
+                  </span>
+                  <input
+                    className="input"
+                    type="url"
+                    value={serverUrl}
+                    onChange={(event) => {
+                      setServerUrl(event.target.value);
+                      if (serverError) setServerError(null);
+                    }}
+                    placeholder={t('sources.telegram.serverPlaceholder')}
+                    autoComplete="off"
+                    spellCheck={false}
+                    disabled={busy}
+                    aria-invalid={Boolean(serverError)}
+                  />
+                </label>
+                <label className="field">
+                  <span className="field__label">
+                    {t('sources.telegram.proxyUrl')} <span className="field__optional">{t('sources.telegram.proxyOptional')}</span>
+                  </span>
+                  <input
+                    className="input"
+                    type="text"
+                    value={proxyUrl}
+                    onChange={(event) => {
+                      setProxyUrl(event.target.value);
+                      if (proxyError) setProxyError(null);
+                    }}
+                    placeholder="http://127.0.0.1:10808"
+                    autoComplete="off"
+                    spellCheck={false}
+                    disabled={connecting || savingServer || disconnecting || savingProxy}
+                    aria-invalid={Boolean(proxyError)}
+                  />
+                </label>
+              </div>
+              {serverError ? (
+                <p className="form-error" role="alert">
+                  {serverError}
+                </p>
+              ) : null}
+              {proxyError ? (
+                <p className="form-error" role="alert">
+                  {proxyError}
+                </p>
+              ) : null}
+              <div className="source-actions">
+                {serverDirty || telegram.apiBaseUrl ? (
+                  <button
+                    type="button"
+                    className="btn btn--outline"
+                    onClick={() => void handleSaveServer()}
+                    disabled={busy || !serverDirty}
+                  >
+                    {savingServer ? t('common.saving') : t('sources.telegram.saveServer')}
+                  </button>
+                ) : null}
+                {proxyDirty || telegram.proxyUrl ? (
+                  <button
+                    type="button"
+                    className="btn btn--outline"
+                    onClick={() => void handleSaveProxy()}
+                    disabled={busy || !proxyDirty}
+                  >
+                    {savingProxy ? t('common.saving') : telegram.proxyUrl && proxyUrl.trim().length === 0 ? t('sources.telegram.clearProxy') : t('sources.telegram.saveProxy')}
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          </details>
           <div className="source-actions">
             <button
               type="submit"
@@ -921,26 +910,6 @@ export function TelegramCard() {
               <CheckCircleIcon size={18} />
               {connecting ? t('common.connecting') : connected ? t('sources.telegram.saveNewToken') : t('sources.telegram.connect')}
             </button>
-            {serverDirty || telegram.apiBaseUrl ? (
-              <button
-                type="button"
-                className="btn btn--outline"
-                onClick={() => void handleSaveServer()}
-                disabled={busy || !serverDirty}
-              >
-                {savingServer ? t('common.saving') : t('sources.telegram.saveServer')}
-              </button>
-            ) : null}
-            {proxyDirty || telegram.proxyUrl ? (
-              <button
-                type="button"
-                className="btn btn--outline"
-                onClick={() => void handleSaveProxy()}
-                disabled={busy || !proxyDirty}
-              >
-                {savingProxy ? t('common.saving') : telegram.proxyUrl && proxyUrl.trim().length === 0 ? t('sources.telegram.clearProxy') : t('sources.telegram.saveProxy')}
-              </button>
-            ) : null}
             {connected ? (
               <>
                 <button
@@ -1002,16 +971,6 @@ export function TelegramCard() {
             })}
           </p>
         ) : null}
-
-        <p className="settings-footnote settings-footnote--row">
-          <span>
-            {t('sources.telegram.lastSync', {
-              value: telegram.lastSyncAt ? formatLocalRelative(t, language, telegram.lastSyncAt) : t('common.never')
-            })}
-            {telegram.lastSummary ? ` — ${localizeBackendMessage(t, language, telegram.lastSummary)}` : ''}
-          </span>
-          <span>{t('sources.telegram.autoSync')}</span>
-        </p>
       </div>
     </section>
   );

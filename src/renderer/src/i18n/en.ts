@@ -1082,11 +1082,9 @@ export const en = {
   'settings.library.verifyTitle': 'Check that local audio files are present and readable',
   'settings.library.noSongs': 'No songs indexed yet',
   'settings.library.watchTitle': 'Watch music folders for changes',
-  'settings.library.watchDescription':
-    'Automatically rescan changed, added or removed files (with a periodic fallback check every 15 minutes).',
+  'settings.library.watchDescription': 'Rescan folders automatically when files change.',
   'settings.library.autoEnrichTitle': 'Auto-enrich after import or download',
-  'settings.library.autoEnrichDescription':
-    'Fill missing years, genres, labels and artwork for up to 25 newly imported tracks using open metadata providers.',
+  'settings.library.autoEnrichDescription': 'Fill missing tags and cover art for new tracks.',
   'settings.library.scan.discovering': 'Finding audio files',
   'settings.library.scan.reading': 'Reading tags and cover art',
   'settings.library.scan.saving': 'Saving your library',
@@ -1113,8 +1111,7 @@ export const en = {
   'settings.updates.check': 'Check for updates',
   'settings.updates.checking': 'Checking…',
   'settings.updates.autoTitle': 'Check automatically once an hour',
-  'settings.updates.autoDescription':
-    'When Muify starts and hourly while it stays open, it quietly asks GitHub for the latest release if an hour has passed since the last check.',
+  'settings.updates.autoDescription': 'Silently check GitHub Releases hourly.',
   'settings.updates.lastChecked': 'Last checked: {value}',
   'settings.updates.lastCheckedValue': '{relative} ({date})',
   'settings.updates.updateModeAppImage': 'Update mode: AppImage self-replace',
@@ -1197,6 +1194,8 @@ export const en = {
   'settings.about.releases': 'Releases',
   'settings.about.report': 'Report an issue',
   'settings.about.mitLicense': 'MIT License',
+  'settings.advanced': 'Advanced',
+  'settings.about.systemInfo': 'System info',
   'settings.about.credits':
     'This app is an independent project and is not affiliated with any streaming service. The demo tracks in the repository are by Kai Engel and Jason Shaw (Audionautix), used under Creative Commons Attribution 3.0 — see samples/ATTRIBUTION.md.',
 
@@ -1207,11 +1206,9 @@ export const en = {
   'extras.playback.description':
     'Tune loudness and source quality. Same-format songs stay gapless in both modes, matching the Android player.',
   'extras.lossless.title': 'Lossless audio quality',
-  'extras.lossless.description':
-    'When on, same-format queues keep FLAC/PCM native sample rate, channels and bit depth, and same-rate songs stay sample-continuous. Mixed-format or mixed-rate queues automatically use the normalized 48 kHz / 16-bit stereo seamless medley chain. When off, every queue uses that normalized chain.',
+  'extras.lossless.description': 'Keep native sample rate and bit depth for same-format queues.',
   'extras.normalize.title': 'Normalize volume',
-  'extras.normalize.description':
-    'Smooth out loudness differences between tracks using gentle dynamic compression while you listen.',
+  'extras.normalize.description': 'Balance loudness differences between tracks.',
   'extras.equalizer': 'Equalizer',
   'extras.eq.flat': 'Flat',
   'extras.eq.bass': 'Bass boost',
@@ -1226,8 +1223,7 @@ export const en = {
   'extras.quality.veryHigh': 'Very high — best quality',
   'extras.quality.hint': 'Used when a source offers several encodings.',
   'extras.cache.title': 'Stream cache',
-  'extras.cache.description':
-    'Cloud tracks you stream are buffered on disk so replays and the next queued song start instantly. Clearing it only removes cached stream data — downloaded files are never touched.',
+  'extras.cache.description': 'Temporary buffer for streamed cloud tracks. Downloads are kept.',
   'extras.cache.clear': 'Clear stream cache',
   'extras.cache.clearing': 'Clearing…',
   'extras.cache.checking': 'Checking…',
@@ -1249,8 +1245,7 @@ export const en = {
   'extras.archive.description':
     'Discover netlabel and public-domain releases from archive.org, or add an audio link you have the right to download. Release pages show attribution and licence before downloading.',
   'extras.archive.includeTitle': 'Include items without a clear CC/PD licence',
-  'extras.archive.includeDescription':
-    'Off by default. When off, search and downloads only include items with a recognized Creative Commons or public domain licence URL. Enabling this may surface audio you cannot legally redistribute or download — check each item’s rights yourself.',
+  'extras.archive.includeDescription': 'Show items without a recognized Creative Commons or public-domain licence.',
   'extras.archive.includeAria': 'Include items without a clear licence',
   'extras.archive.includeOnToast':
     'Restricted archive items are now included — verify licences before downloading.',
@@ -1302,8 +1297,7 @@ export const en = {
   'sources.cloud.streamingNote':
     'Playing a cloud-linked track streams it straight from the archive — nothing is copied to this computer unless you ask. Download and Download missing save offline copies; tracks whose audio is still being acquired are queued in the Cloud archive and download automatically once ready.',
   'sources.cloud.includeTitle': 'Include unavailable archive tracks',
-  'sources.cloud.includeDescription':
-    'Off by default so your library stays fast: only archive tracks with audio are linked. Turn this on only if you need the full metadata catalog — it can add tens of thousands of non-playable placeholder tracks and requires a full resync.',
+  'sources.cloud.includeDescription': 'Also list metadata-only tracks without audio.',
   'sources.cloud.syncProgressTitle': 'Syncing cloud archive',
   'sources.cloud.syncProgressDetail': 'Fetching archive updates…',
   'sources.cloud.progress.artists': 'Artists',
@@ -1325,6 +1319,7 @@ export const en = {
   'sources.cloud.stats.failedJobs': 'Failed jobs',
   'sources.cloud.stats.verified': 'Verified / auto',
   'sources.cloud.stats.done': '{done} done',
+  'sources.cloud.stats.toggle': 'Archive statistics',
   'sources.cloud.stats.aria': 'Cloud archive statistics',
   'sources.cloud.usagePending': 'Usage details will appear after the Cloud server responds.',
   'sources.cloud.usageAria': 'Cloud account usage today',

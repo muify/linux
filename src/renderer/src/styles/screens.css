@@ -1028,6 +1028,52 @@
   border-top: 1px solid var(--border);
 }
 
+.settings-disclosure {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.settings-disclosure > summary {
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+  user-select: none;
+}
+
+.settings-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+
+.settings-disclosure > summary::after {
+  content: '▾';
+  font-size: 12px;
+  color: var(--text-3);
+  transition: transform 0.15s ease;
+}
+
+.settings-disclosure[open] > summary::after {
+  transform: rotate(180deg);
+}
+
+.settings-disclosure > summary:hover {
+  color: var(--text-1);
+}
+
+.settings-disclosure__body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 0 14px 14px;
+}
+
 /* Updates */
 
 .update-current {

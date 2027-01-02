@@ -91,7 +91,6 @@ export function PlaybackDownloadsSettings() {
         </span>
         <div>
           <h2 id="settings-downloads-title">{t('extras.playback.title')}</h2>
-          <p>{t('extras.playback.description')}</p>
         </div>
       </header>
       <div className="settings-card__body">
@@ -167,7 +166,6 @@ export function PlaybackDownloadsSettings() {
                 </option>
               ))}
             </select>
-            <span className="field__hint field__hint--left">{t('extras.quality.hint')}</span>
           </label>
         </div>
 
@@ -290,7 +288,6 @@ export function ArchiveDiscoverySettings() {
         </span>
         <div>
           <h2 id="settings-archive-title">{t('extras.archive.title')}</h2>
-          <p>{t('extras.archive.description')}</p>
         </div>
       </header>
       <div className="settings-card__body">
@@ -364,7 +361,6 @@ export function TorrentSettingsCard() {
         </span>
         <div>
           <h2 id="settings-torrents-title">{t('extras.torrents.title')}</h2>
-          <p>{t('extras.torrents.description')}</p>
         </div>
       </header>
       <div className="settings-card__body">
@@ -443,7 +439,6 @@ export function TorrentSettingsCard() {
             </div>
           </>
         )}
-        <p className="settings-note">{t('extras.torrents.note')}</p>
       </div>
     </section>
   );

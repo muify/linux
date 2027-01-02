@@ -717,11 +717,6 @@ export function ManageImportsCard() {
           </span>
           <div>
             <h2 id="settings-spotify-import-title">{t('sources.spotify.title')}</h2>
-            <p>
-              {t('sources.spotify.descriptionIntro')}{' '}
-              <strong>{t('sources.spotify.accountData')}</strong> {t('sources.spotify.accountFiles')}{' '}
-              <strong>{t('sources.spotify.extended')}</strong> {t('sources.spotify.extendedFiles')}
-            </p>
           </div>
         </header>
         <div className="settings-card__body">
@@ -743,7 +738,6 @@ export function ManageImportsCard() {
             >
               {busyImport === 'folder' ? t('sources.spotify.importing') : t('sources.spotify.importFolder')}
             </button>
-            <span className="settings-summary">{t('sources.spotify.hint')}</span>
           </div>
 
           {importError ? (

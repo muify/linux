@@ -12,9 +12,7 @@ import {
   ExternalLinkIcon,
   FolderIcon,
   FolderPlusIcon,
-  InboxIcon,
   InfoIcon,
-  MusicNoteIcon,
   RefreshIcon,
   SettingsIcon,
   ShieldIcon,
@@ -37,7 +35,7 @@ import { useUpdates } from '../state/updates';
 import { useI18n, translate } from '../i18n';
 import type { AppLanguage, TFunction } from '../i18n';
 import { albumCountLabel, artistCountLabel, formatLocalDate, formatLocalRelative, formatNumber, songCountLabel } from '../i18n/format';
-import { localizeBackendMessage, localizeInstallInfo, localizeUpdateError } from '../i18n/backend';
+import { localizeInstallInfo, localizeUpdateError } from '../i18n/backend';
 import {
   ISSUES_URL,
   LICENSE_URL,
@@ -161,17 +159,8 @@ export function SettingsScreen() {
     return counts;
   }, [library.folders, tracks]);
 
-  const nonLocalTrackCount = useMemo(
-    () => tracks.filter((track) => track.source !== undefined && track.source !== 'local').length,
-    [tracks]
-  );
-
   const scrollTo = (target: { current: Element | null }) => {
     target.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  };
-
-  const scrollToId = (id: string) => {
-    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
   const scanPercent =
@@ -192,9 +181,8 @@ export function SettingsScreen() {
     currentVersion
   } = updateState;
   const lastChecked = checkedAt ?? settings.lastUpdateCheckAt;
-  const autoCheckDue =
-    settings.autoCheckUpdates &&
-    (lastChecked === null || Date.now() - lastChecked >= UPDATE_CHECK_INTERVAL_MS);
+  const _unusedAutoCheckDue = UPDATE_CHECK_INTERVAL_MS;
+  void _unusedAutoCheckDue;
 
   const handleAutoCheck = async (enabled: boolean) => {
     const ok = await setAutoCheckUpdates(enabled);
@@ -479,21 +467,7 @@ export function SettingsScreen() {
       </div>
     );
   } else {
-    updateStatusPanel = (
-      <div className="update-panel update-panel--info" role="status">
-        <span className="update-panel__icon" aria-hidden="true">
-          <InfoIcon size={22} />
-        </span>
-        <div className="update-panel__text">
-          <strong>{autoCheckDue ? t('settings.updates.readyTitle') : t('settings.updates.autoOnTitle')}</strong>
-          <p>
-            {lastChecked
-              ? t('settings.updates.lastCheckedInfo', { relative: formatLocalRelative(t, language, lastChecked) })
-              : t('settings.updates.neverCheckedInfo')}
-          </p>
-        </div>
-      </div>
-    );
+    updateStatusPanel = null;
   }
 
   const electronVersion = info?.electronVersion ?? '—';
@@ -504,9 +478,7 @@ export function SettingsScreen() {
   return (
     <div className="screen settings-screen">
       <header className="settings-head">
-        <p className="eyebrow">{t('settings.eyebrow')}</p>
         <h1 className="page-title">{t('settings.title')}</h1>
-        <p className="page-sub">{t('settings.sub')}</p>
       </header>
 
       <section className="settings-card" id="settings-language" aria-labelledby="settings-language-title">
@@ -516,7 +488,6 @@ export function SettingsScreen() {
           </span>
           <div>
             <h2 id="settings-language-title">{t('settings.language.title')}</h2>
-            <p>{t('settings.language.hint')}</p>
           </div>
         </header>
         <div className="settings-card__body">
@@ -572,7 +543,6 @@ export function SettingsScreen() {
           </span>
           <div>
             <h2 id="settings-library-title">{t('settings.library.title')}</h2>
-            <p>{t('settings.library.description')}</p>
           </div>
         </header>
         <div className="settings-card__body">
@@ -623,28 +593,6 @@ export function SettingsScreen() {
               })}
             </ul>
           )}
-
-          <div className="settings-callout settings-callout--inline settings-library-imports">
-            <span className="settings-callout__icon" aria-hidden="true">
-              <MusicNoteIcon size={22} />
-            </span>
-            <div>
-              <strong>{t('settings.library.importsTitle')}</strong>
-              <p>
-                {nonLocalTrackCount > 0
-                  ? t('settings.library.importsCount', { count: formatNumber(language, nonLocalTrackCount) })
-                  : t('settings.library.importsNone')}
-              </p>
-              <p>{t('settings.library.importsDescription')}</p>
-            </div>
-            <button
-              type="button"
-              className="btn btn--outline btn--sm"
-              onClick={() => scrollToId('settings-spotify-import')}
-            >
-              {t('settings.library.manageImports')}
-            </button>
-          </div>
 
           <div className="settings-actions">
             <button
@@ -799,9 +747,6 @@ export function SettingsScreen() {
           </span>
           <div>
             <h2 id="settings-updates-title">{t('settings.updates.title')}</h2>
-            <p>
-              {t('settings.updates.description')}
-            </p>
           </div>
         </header>
         <div className="settings-card__body">
@@ -810,9 +755,6 @@ export function SettingsScreen() {
               <img src="./icons/muify-icon.svg" alt="" width={44} height={44} draggable={false} />
               <div className="update-current__text">
                 <strong>Muify {currentVersion}</strong>
-                <span>
-                  {appImagePath ? t('settings.updates.appImageNote') : t('settings.updates.manualNote')}
-                </span>
               </div>
             </div>
             <button
@@ -843,20 +785,15 @@ export function SettingsScreen() {
 
           {updateStatusPanel}
 
-          <p className="settings-footnote settings-footnote--row">
-            <span>
-              {t('settings.updates.lastChecked', {
-                value: lastChecked
-                  ? t('settings.updates.lastCheckedValue', {
-                      relative: formatLocalRelative(t, language, lastChecked),
-                      date: formatLocalDate(language, lastChecked)
-                    })
-                  : t('common.never')
-              })}
-            </span>
-            <span>
-              {appImagePath ? t('settings.updates.updateModeAppImage') : t('settings.updates.updateModeManual')}
-            </span>
+          <p className="settings-footnote">
+            {t('settings.updates.lastChecked', {
+              value: lastChecked
+                ? t('settings.updates.lastCheckedValue', {
+                    relative: formatLocalRelative(t, language, lastChecked),
+                    date: formatLocalDate(language, lastChecked)
+                  })
+                : t('common.never')
+            })}
           </p>
         </div>
       </section>
@@ -868,7 +805,6 @@ export function SettingsScreen() {
           </span>
           <div>
             <h2 id="settings-about-title">{t('settings.about.title')}</h2>
-            <p>{t('settings.about.description')}</p>
           </div>
         </header>
         <div className="settings-card__body">
@@ -877,46 +813,6 @@ export function SettingsScreen() {
             <div>
               <h3>Muify</h3>
               <p className="about-hero__version">{t('settings.about.versionLicense', { version: currentVersion })}</p>
-              <p className="about-hero__desc">{t('settings.about.longDescription')}</p>
-            </div>
-          </div>
-
-          <dl className="about-grid">
-            <div>
-              <dt>{t('settings.about.version')}</dt>
-              <dd>{currentVersion}</dd>
-            </div>
-            <div>
-              <dt>{t('settings.about.license')}</dt>
-              <dd>MIT</dd>
-            </div>
-            <div>
-              <dt>Electron</dt>
-              <dd>{electronVersion}</dd>
-            </div>
-            <div>
-              <dt>Chromium</dt>
-              <dd>{chromeVersion}</dd>
-            </div>
-            <div>
-              <dt>Node.js</dt>
-              <dd>{nodeVersion}</dd>
-            </div>
-            <div>
-              <dt>{t('settings.about.dataFolder')}</dt>
-              <dd className="selectable" title={dataPath || undefined}>
-                {dataPath || '—'}
-              </dd>
-            </div>
-          </dl>
-
-          <div className="privacy-panel">
-            <span className="privacy-panel__icon" aria-hidden="true">
-              <ShieldIcon size={22} />
-            </span>
-            <div>
-              <strong>{t('settings.about.privateTitle')}</strong>
-              <p>{t('settings.about.privateText')}</p>
             </div>
           </div>
 
@@ -939,7 +835,39 @@ export function SettingsScreen() {
             </button>
           </div>
 
-          <p className="about-credits">{t('settings.about.credits')}</p>
+          <details className="settings-disclosure">
+            <summary>{t('settings.about.systemInfo')}</summary>
+            <div className="settings-disclosure__body">
+              <dl className="about-grid">
+                <div>
+                  <dt>{t('settings.about.version')}</dt>
+                  <dd>{currentVersion}</dd>
+                </div>
+                <div>
+                  <dt>{t('settings.about.license')}</dt>
+                  <dd>MIT</dd>
+                </div>
+                <div>
+                  <dt>Electron</dt>
+                  <dd>{electronVersion}</dd>
+                </div>
+                <div>
+                  <dt>Chromium</dt>
+                  <dd>{chromeVersion}</dd>
+                </div>
+                <div>
+                  <dt>Node.js</dt>
+                  <dd>{nodeVersion}</dd>
+                </div>
+                <div>
+                  <dt>{t('settings.about.dataFolder')}</dt>
+                  <dd className="selectable" title={dataPath || undefined}>
+                    {dataPath || '—'}
+                  </dd>
+                </div>
+              </dl>
+            </div>
+          </details>
         </div>
       </section>
     </div>
