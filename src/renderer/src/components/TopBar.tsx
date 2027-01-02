@@ -3,7 +3,7 @@ import { useLibrary } from '../state/library';
 import { useNavigation, useSearch } from '../state/navigation';
 import { cx } from '../utils';
 import { useI18n } from '../i18n';
-import { ChevronLeftIcon, ChevronRightIcon, CloseIcon, FolderPlusIcon, SearchIcon } from './Icons';
+import { ChevronLeftIcon, ChevronRightIcon, CloseIcon, FolderPlusIcon, GearIcon, SearchIcon } from './Icons';
 
 function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -141,7 +141,7 @@ export function TopBar() {
           aria-current={route.name === 'settings' ? 'page' : undefined}
           title={t('topbar.settingsTitle')}
         >
-          <img src="./icons/muify-icon-64.png" alt="" width={34} height={34} draggable={false} />
+          <GearIcon size={20} />
         </button>
       </div>
     </header>

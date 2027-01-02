@@ -1,5 +1,6 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties, DragEvent as ReactDragEvent } from 'react';
+import { languageDirection } from '../../shared/i18n';
 import type { Route } from '../../shared/types';
 import { ContextMenu } from './components/ContextMenu';
 import { FolderPlusIcon } from './components/Icons';
@@ -7,10 +8,26 @@ import { ModalHost } from './components/Modals';
 import { NowPlayingPanel } from './components/NowPlayingPanel';
 import type { NowPlayingTab } from './components/NowPlayingPanel';
 import { PlaybackBar } from './components/PlaybackBar';
+import { PaneResizer } from './components/PaneResizer';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
 import { UpdatePrompt } from './components/UpdatePrompt';
 import { HomeScreen } from './screens/HomeScreen';
+import {
+  NOW_PLAYING_BASE_BOUNDS,
+  NOW_PLAYING_DEFAULT_WIDTH,
+  NOW_PLAYING_WIDTH_STORAGE_KEY,
+  SIDEBAR_BASE_BOUNDS,
+  SIDEBAR_DEFAULT_WIDTH,
+  SIDEBAR_WIDTH_STORAGE_KEY,
+  clampPaneWidth,
+  loadPaneWidth,
+  nowPlayingWidthBounds,
+  resolvePaneLayout,
+  savePaneWidth,
+  sidebarWidthBounds
+} from './pane-resize';
+import { formatNumber } from './i18n/format';
 
 const AlbumScreen = lazy(() => import('./screens/AlbumScreen').then((module) => ({ default: module.AlbumScreen })));
 const ArchiveScreen = lazy(() => import('./screens/ArchiveScreen').then((module) => ({ default: module.ArchiveScreen })));
@@ -125,30 +142,108 @@ function isActivatableTarget(target: EventTarget | null): boolean {
 
 const NOW_PLAYING_STORAGE_KEY = 'muify.nowPlayingOpen';
 
+function appStorage(): Storage | null {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+function initialNowPlayingOpen(): boolean {
+  try {
+    const saved = window.localStorage.getItem(NOW_PLAYING_STORAGE_KEY);
+    if (saved === '1') return true;
+    if (saved === '0') return false;
+  } catch {
+    // localStorage may be unavailable; fall through to the viewport default
+  }
+  return window.innerWidth >= 1240;
+}
+
 export function AppShell() {
   const { route, scrollToTopSignal } = useNavigation();
   const { addFolders } = useLibrary();
   const { togglePlay } = usePlayer();
   const { contextMenu, closeContextMenu } = useUI();
   const { toast } = useToast();
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const scrollRef = useRef<HTMLDivElement>(null);
+  const appRef = useRef<HTMLDivElement>(null);
 
-  const [nowOpen, setNowOpen] = useState<boolean>(() => {
-    try {
-      const saved = window.localStorage.getItem(NOW_PLAYING_STORAGE_KEY);
-      if (saved === '1') return true;
-      if (saved === '0') return false;
-    } catch {
-      // localStorage may be unavailable; fall through to the viewport default
-    }
-    return window.innerWidth >= 1240;
-  });
+  const [nowOpen, setNowOpen] = useState<boolean>(initialNowPlayingOpen);
+  const [viewportWidth, setViewportWidth] = useState<number>(() => window.innerWidth);
+  const [preferredSidebarWidth, setPreferredSidebarWidth] = useState<number>(() =>
+    loadPaneWidth(appStorage(), SIDEBAR_WIDTH_STORAGE_KEY, SIDEBAR_DEFAULT_WIDTH, SIDEBAR_BASE_BOUNDS)
+  );
+  const [preferredNowPlayingWidth, setPreferredNowPlayingWidth] = useState<number>(() =>
+    loadPaneWidth(
+      appStorage(),
+      NOW_PLAYING_WIDTH_STORAGE_KEY,
+      NOW_PLAYING_DEFAULT_WIDTH,
+      NOW_PLAYING_BASE_BOUNDS
+    )
+  );
   const [nowTab, setNowTab] = useState<NowPlayingTab>('queue');
+  const paneLayout = resolvePaneLayout(
+    viewportWidth,
+    nowOpen,
+    preferredSidebarWidth,
+    preferredNowPlayingWidth
+  );
+  const { sidebarWidth, nowPlayingWidth, sidebarBounds, nowPlayingBounds } = paneLayout;
+  const rtl = languageDirection(language) === 'rtl';
+  const sidebarValueText = (value: number) =>
+    t('sidebar.resizeValue', { width: formatNumber(language, value) });
+  const nowPlayingValueText = (value: number) =>
+    t('now.resizeValue', { width: formatNumber(language, value) });
+
+  const commitSidebarWidth = useCallback(
+    (next: number) => {
+      const bounds = sidebarWidthBounds(window.innerWidth, nowOpen, nowPlayingWidth);
+      const clamped = clampPaneWidth(next, bounds, SIDEBAR_DEFAULT_WIDTH);
+      setPreferredSidebarWidth(clamped);
+      savePaneWidth(appStorage(), SIDEBAR_WIDTH_STORAGE_KEY, clamped);
+    },
+    [nowOpen, nowPlayingWidth]
+  );
+
+  const commitNowPlayingWidth = useCallback(
+    (next: number) => {
+      const bounds = nowPlayingWidthBounds(window.innerWidth, nowOpen, sidebarWidth);
+      const clamped = clampPaneWidth(next, bounds, NOW_PLAYING_DEFAULT_WIDTH);
+      setPreferredNowPlayingWidth(clamped);
+      savePaneWidth(appStorage(), NOW_PLAYING_WIDTH_STORAGE_KEY, clamped);
+    },
+    [nowOpen, sidebarWidth]
+  );
+
+  useLayoutEffect(() => {
+    const app = appRef.current;
+    if (!app) return;
+    app.style.setProperty('--sidebar-w', `${sidebarWidth}px`);
+    app.style.setProperty('--now-w', `${nowPlayingWidth}px`);
+  }, [sidebarWidth, nowPlayingWidth]);
+
+  useEffect(() => {
+    let frame = 0;
+    const handleResize = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        setViewportWidth(window.innerWidth);
+      });
+    };
+    window.addEventListener('resize', handleResize);
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      window.removeEventListener('resize', handleResize);
+    };
+  }, []);
 
   useEffect(() => {
     try {
-      window.localStorage.setItem(NOW_PLAYING_STORAGE_KEY, nowOpen ? '1' : '0');
+      appStorage()?.setItem(NOW_PLAYING_STORAGE_KEY, nowOpen ? '1' : '0');
     } catch {
       // ignore
     }
@@ -233,6 +328,7 @@ export function AppShell() {
 
   return (
     <div
+      ref={appRef}
       className={cx('app', nowOpen && 'has-now-playing')}
       style={{ '--hero-top': heroColorForRoute(route) } as CSSProperties}
       onDragEnter={handleDragEnter}
@@ -241,7 +337,21 @@ export function AppShell() {
       onDrop={handleDrop}
     >
       <div className="app-body">
-        <Sidebar />
+        <div className="sidebar-column">
+          <Sidebar />
+          <PaneResizer
+            width={sidebarWidth}
+            bounds={sidebarBounds}
+            rtl={rtl}
+            edge="inline-end"
+            cssVariable="--sidebar-w"
+            placement="sidebar"
+            label={t('sidebar.resizeLabel')}
+            controlsId="app-sidebar"
+            valueText={sidebarValueText}
+            onCommit={commitSidebarWidth}
+          />
+        </div>
         <main className="main-panel panel" id="main-content">
           <TopBar />
           <div className="main-scroll" ref={scrollRef} id="main-scroll">
@@ -258,7 +368,21 @@ export function AppShell() {
           </div>
         </main>
         {nowOpen ? (
-          <NowPlayingPanel tab={nowTab} onTabChange={setNowTab} onClose={() => setNowOpen(false)} />
+          <>
+            <NowPlayingPanel tab={nowTab} onTabChange={setNowTab} onClose={() => setNowOpen(false)} />
+            <PaneResizer
+              width={nowPlayingWidth}
+              bounds={nowPlayingBounds}
+              rtl={rtl}
+              edge="inline-start"
+              cssVariable="--now-w"
+              placement="now-playing"
+              label={t('now.resizeLabel')}
+              controlsId="now-playing-panel"
+              valueText={nowPlayingValueText}
+              onCommit={commitNowPlayingWidth}
+            />
+          </>
         ) : null}
       </div>
       <PlaybackBar

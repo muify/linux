@@ -70,7 +70,7 @@ export function Sidebar() {
   };
 
   return (
-    <aside className="sidebar panel" aria-label={t('nav.sidebarLabel')}>
+    <aside id="app-sidebar" className="sidebar panel" aria-label={t('nav.sidebarLabel')}>
       <button type="button" className="brand" onClick={() => navigate({ name: 'home' })} aria-label={t('nav.brandHome')}>
         <img className="brand__icon" src="./icons/muify-icon.svg" alt="" width={30} height={30} draggable={false} />
         <span className="brand__word">Muify</span>
@@ -173,8 +173,8 @@ export function Sidebar() {
             >
               <CoverArt kind="liked" className="side-item__art" />
               <span className="side-item__text side-label">
-                <span className="side-item__title">{t('nav.likedSongs')}</span>
-                <span className="side-item__sub">
+                <span className="side-item__title" dir="auto">{t('nav.likedSongs')}</span>
+                <span className="side-item__sub" dir="auto">
                   {t('common.playlist')} • {songCountLabel(t, language, likedCount)}
                 </span>
               </span>
@@ -203,11 +203,11 @@ export function Sidebar() {
                     className="side-item__art"
                   />
                   <span className="side-item__text side-label">
-                    <span className="side-item__title">
+                    <span className="side-item__title" dir="auto">
                       {display.name}
                       {playlist.pinned ? <PinIcon size={12} className="side-item__pin" /> : null}
                     </span>
-                    <span className="side-item__sub">
+                    <span className="side-item__sub" dir="auto">
                       {playlist.system ? t('common.automatic') : t('common.playlist')} • {songCountLabel(t, language, count)}
                     </span>
                   </span>
