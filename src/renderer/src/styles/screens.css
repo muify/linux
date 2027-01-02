@@ -820,6 +820,16 @@
   color: var(--green);
 }
 
+.settings-card__icon--cloud {
+  background: rgba(90, 167, 255, 0.14);
+  color: #5aa7ff;
+}
+
+.settings-card__icon--telegram {
+  background: rgba(51, 216, 245, 0.14);
+  color: #33d8f5;
+}
+
 .settings-card__head h2 {
   margin: 2px 0 0;
   font-size: 19px;

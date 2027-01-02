@@ -312,6 +312,62 @@
   filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.28));
 }
 
+.cover-art__source {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.cover-art__source::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.cover-art__source--cloud {
+  background: linear-gradient(135deg, #1e4e9c 0%, #0b1a3a 100%);
+}
+
+.cover-art__source--cloud::before {
+  background: radial-gradient(circle at 50% 44%, rgba(90, 167, 255, 0.34) 0%, rgba(90, 167, 255, 0) 64%);
+}
+
+.cover-art__source--telegram {
+  background: linear-gradient(135deg, #0f6e7f 0%, #072733 100%);
+}
+
+.cover-art__source--telegram::before {
+  background: radial-gradient(circle at 50% 44%, rgba(51, 216, 245, 0.32) 0%, rgba(51, 216, 245, 0) 64%);
+}
+
+.cover-art__source--local {
+  background: linear-gradient(135deg, #176b42 0%, #072416 100%);
+}
+
+.cover-art__source--local::before {
+  background: radial-gradient(circle at 50% 44%, rgba(30, 215, 96, 0.3) 0%, rgba(30, 215, 96, 0) 64%);
+}
+
+.cover-art__source--recent {
+  background: linear-gradient(135deg, #7a2e3a 0%, #290f16 100%);
+}
+
+.cover-art__source--recent::before {
+  background: radial-gradient(circle at 50% 44%, rgba(255, 167, 66, 0.3) 0%, rgba(255, 167, 66, 0) 64%);
+}
+
+.cover-art__source-svg {
+  position: relative;
+  z-index: 1;
+  width: 60%;
+  height: 60%;
+  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.28));
+}
+
 /* --------------------------------------------------------------------------
    Cards + quick tiles + section headers
    -------------------------------------------------------------------------- */

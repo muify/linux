@@ -18,7 +18,7 @@ import type { AccountCaptcha } from '../../../shared/account';
 import { useLibrary } from '../state/library';
 import { useToast } from '../state/toast';
 import { cx } from '../utils';
-import { AlertIcon, CheckCircleIcon, DownloadIcon, InboxIcon, RefreshIcon } from './Icons';
+import { AlertIcon, CheckCircleIcon, CloudArchiveIcon, RefreshIcon, TelegramIcon } from './Icons';
 
 function hostLabel(url: string): string {
   try {
@@ -564,8 +564,8 @@ export function CloudArchiveCard() {
   return (
     <section className="settings-card" id="settings-cloud" aria-labelledby="settings-cloud-title">
       <header className="settings-card__head">
-        <span className="settings-card__icon" aria-hidden="true">
-          <DownloadIcon size={22} />
+        <span className="settings-card__icon settings-card__icon--cloud" aria-hidden="true">
+          <CloudArchiveIcon size={22} />
         </span>
         <div>
           <h2 id="settings-cloud-title">{t('sources.cloud.title')}</h2>
@@ -806,8 +806,8 @@ export function TelegramCard() {
   return (
     <section className="settings-card" id="settings-telegram" aria-labelledby="settings-telegram-title">
       <header className="settings-card__head">
-        <span className="settings-card__icon" aria-hidden="true">
-          <InboxIcon size={22} />
+        <span className="settings-card__icon settings-card__icon--telegram" aria-hidden="true">
+          <TelegramIcon size={22} />
         </span>
         <div>
           <h2 id="settings-telegram-title">{t('sources.telegram.title')}</h2>

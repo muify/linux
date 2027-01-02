@@ -561,6 +561,25 @@ export function CloudCheckIcon(props: IconProps) {
   );
 }
 
+export function CloudArchiveIcon(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <path d="M7 18.2a4.1 4.1 0 0 1-.5-8.2 5.9 5.9 0 0 1 11.4-.7 4.4 4.4 0 0 1-.4 8.9" />
+      <path d="M12 12v7" />
+      <path d="m9.2 16.2 2.8 2.8 2.8-2.8" />
+    </StrokeIcon>
+  );
+}
+
+export function TelegramIcon(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <path d="M21 4.2 3.2 10.6l6.7 3 1.9 6.6 3.5-3.6 4.7 3.4L21 4.2Z" />
+      <path d="M21 4.2 9.9 13.6" />
+    </StrokeIcon>
+  );
+}
+
 export function FilterIcon(props: IconProps) {
   return (
     <StrokeIcon {...props}>
