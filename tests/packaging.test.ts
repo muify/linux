@@ -11,13 +11,13 @@ const readmeSource = readFileSync(path.join(root, 'README.md'), 'utf8');
 const lock = JSON.parse(readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
 
 describe('Linux desktop integration', () => {
-  it('keeps the release and app version in sync for 1.3.11', () => {
-    expect(pkg.version).toBe('1.3.11');
-    expect(lock.version).toBe('1.3.11');
-    expect(lock.packages[''].version).toBe('1.3.11');
-    expect(typesSource).toContain("APP_VERSION = '1.3.11'");
-    expect(installerSource).toContain('MUIFY_VERSION=v1.3.11');
-    expect(readmeSource).toContain('Version **1.3.11**');
+  it('keeps the release and app version in sync for 1.3.12', () => {
+    expect(pkg.version).toBe('1.3.12');
+    expect(lock.version).toBe('1.3.12');
+    expect(lock.packages[''].version).toBe('1.3.12');
+    expect(typesSource).toContain("APP_VERSION = '1.3.12'");
+    expect(installerSource).toContain('MUIFY_VERSION=v1.3.12');
+    expect(readmeSource).toContain('Version **1.3.12**');
   });
 
   it('uses one reverse-DNS identity for the Electron app ID, WM_CLASS and desktop file', () => {
