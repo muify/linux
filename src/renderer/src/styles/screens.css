@@ -408,7 +408,8 @@
 }
 
 .search-songs-panel .track-row {
-  height: 52px;
+  min-height: 52px;
+  height: auto;
 }
 
 .search-filters__loading {

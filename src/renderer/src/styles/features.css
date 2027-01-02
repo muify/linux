@@ -126,7 +126,8 @@
   flex: 0 0 auto;
   align-items: center;
   gap: 4px;
-  max-width: 260px;
+  min-width: 0;
+  max-width: min(260px, calc(100% - 6px));
   padding: 1px 6px;
   border-radius: 999px;
   font-size: 10.5px;
@@ -137,6 +138,7 @@
 }
 
 .track-row__status-text {
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -428,7 +430,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin: 0 0 20px;
+  margin: 20px 0;
 }
 
 .discover-card {
