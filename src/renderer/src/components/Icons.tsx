@@ -337,6 +337,15 @@ export function DownloadIcon(props: IconProps) {
   );
 }
 
+export function DownloadArrowIcon(props: IconProps) {
+  return (
+    <StrokeIcon {...props} strokeWidth={2}>
+      <path d="M12 5.5v12.2" />
+      <path d="m7.5 13.2 4.5 4.5 4.5-4.5" />
+    </StrokeIcon>
+  );
+}
+
 export function RefreshIcon(props: IconProps) {
   return (
     <StrokeIcon {...props}>
@@ -529,6 +538,25 @@ export function CloudIcon(props: IconProps) {
   return (
     <StrokeIcon {...props}>
       <path d="M7 18.5a4.2 4.2 0 0 1-.6-8.4A6 6 0 0 1 18 9.4a4.6 4.6 0 0 1-.5 9.1H7Z" />
+    </StrokeIcon>
+  );
+}
+
+export function CloudUploadIcon(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <path d="M7 18.2a4.1 4.1 0 0 1-.5-8.2 5.9 5.9 0 0 1 11.4-.7 4.4 4.4 0 0 1-.4 8.9" />
+      <path d="M12 20v-7.2" />
+      <path d="m9.2 15.6 2.8-2.8 2.8 2.8" />
+    </StrokeIcon>
+  );
+}
+
+export function CloudCheckIcon(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <path d="M7 18.2a4.1 4.1 0 0 1-.5-8.2 5.9 5.9 0 0 1 11.4-.7 4.4 4.4 0 0 1-.4 8.9H7Z" />
+      <path d="m9.1 13.8 2 2 4-4" strokeWidth={2.1} />
     </StrokeIcon>
   );
 }

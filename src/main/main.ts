@@ -2155,6 +2155,7 @@ async function initServices(): Promise<void> {
     log: (message) => log(message)
   });
   await accountService.init({ refresh: false });
+  void cloudService.refreshStaleTrackStatuses().catch(() => undefined);
   void accountService
     .refreshMe()
     .catch((error) => logError('account refresh failed:', error instanceof Error ? error.message : error));

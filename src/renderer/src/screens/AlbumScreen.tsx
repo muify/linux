@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { artistIdFor, normalizeText, resolveTracks } from '../../../shared/library';
 import { DetailActions } from '../components/DetailActions';
+import { useCollectionActions } from '../components/useCollectionActions';
 import { albumCoverRef } from '../../../shared/cover-selection';
 import { findAlbumProfile } from '../../../shared/enrichment';
 import { CoverArt } from '../components/CoverArt';
 import { AlbumCard } from '../components/LibraryCards';
 import { useAlbumMenu } from '../components/menus';
-import { DownloadIcon, RefreshIcon } from '../components/Icons';
+import { RefreshIcon } from '../components/Icons';
 import { NotFound } from '../components/NotFound';
 import { SectionHeader } from '../components/Cards';
 import { TrackList } from '../components/TrackList';
@@ -28,9 +29,7 @@ export function AlbumScreen({ albumId }: { albumId: string }) {
     enrichment,
     isTrackPlayable,
     hasLocalFile,
-    ensureAlbumTracklist,
-    downloadMissingTracks,
-    cloud
+    ensureAlbumTracklist
   } = useLibrary();
   const { enrichmentProgress } = useActivity();
   const { state, currentTrack, playContext, togglePlay, shufflePlay } = usePlayer();
@@ -122,6 +121,11 @@ export function AlbumScreen({ albumId }: { albumId: string }) {
     return deduped;
   }, [album, allAlbums]);
 
+  const { download, cloudAction, missingLocalIds } = useCollectionActions({
+    tracks,
+    albumId: album?.id
+  });
+
   if (!album) {
     return (
       <NotFound title={t('album.notFoundTitle')} message={t('album.notFoundMessage')} />
@@ -130,7 +134,6 @@ export function AlbumScreen({ albumId }: { albumId: string }) {
 
   const ids = tracks.map((track) => track.id);
   const playableIds = tracks.filter((track) => isTrackPlayable(track)).map((track) => track.id);
-  const missingIds = tracks.filter((track) => !hasLocalFile(track)).map((track) => track.id);
   const recentInput = { type: 'album' as const, id: album.id };
   const recent = state.recentlyPlayed[0] ?? null;
   const active = Boolean(recent && recent.type === 'album' && recent.id === album.id && currentTrack && playableIds.includes(currentTrack.id));
@@ -209,10 +212,10 @@ export function AlbumScreen({ albumId }: { albumId: string }) {
                 <span>{formatLocalLongDuration(t, language, durationMs)}</span>
               </>
             ) : null}
-            {missingIds.length > 0 ? (
+            {missingLocalIds.length > 0 ? (
               <>
                 <span className="dot" aria-hidden="true">•</span>
-                <span className="album-missing-note">{t('playlist.notDownloaded', { count: missingIds.length })}</span>
+                <span className="album-missing-note">{t('playlist.notDownloaded', { count: missingLocalIds.length })}</span>
               </>
             ) : null}
           </p>
@@ -244,19 +247,11 @@ export function AlbumScreen({ albumId }: { albumId: string }) {
         canPlay={playableIds.length > 0}
         onPlay={handlePlay}
         onShuffle={handleShuffle}
+        download={download}
+        cloud={cloudAction}
         onMore={(button) => albumMenu.openFromButton(button, album)}
         moreLabel={t('common.moreOptionsFor', { name: album.title })}
       >
-        {missingIds.length > 0 ? (
-          <button
-            type="button"
-            className="btn btn--outline detail-actions__add"
-            onClick={() => void downloadMissingTracks(missingIds)}
-          >
-            <DownloadIcon size={18} />
-            {t('playlist.downloadMissing', { count: missingIds.length })}
-          </button>
-        ) : null}
         <button type="button" className="btn btn--ghost detail-actions__add" onClick={() => void handleRefresh()} disabled={refreshing || completing}>
           <RefreshIcon size={18} className={refreshing || completing ? 'spin' : undefined} />
           {refreshing ? t('common.loading') : t('album.refreshMetadata')}

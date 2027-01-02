@@ -14,6 +14,7 @@ import { localizePlaylist } from '../i18n/helpers';
 import type { MenuItem } from '../state/ui';
 import {
   AlbumIcon,
+  CloudUploadIcon,
   CopyIcon,
   DownloadIcon,
   EditIcon,
@@ -282,10 +283,20 @@ function useQueueInsertActions() {
 
 export function usePlaylistMenu() {
   const { t } = useI18n();
-  const { playlists, tracksById, isTrackPlayable, hasLocalFile, pinPlaylist, downloadMissingTracks } = useLibrary();
+  const {
+    playlists,
+    tracksById,
+    cloud,
+    isTrackPlayable,
+    hasLocalFile,
+    pinPlaylist,
+    downloadMissingTracks,
+    syncTracksToCloud
+  } = useLibrary();
   const { playContext } = usePlayer();
   const { openContextMenu, openContextMenuAtElement, openModal } = useUI();
   const { toast } = useToast();
+  const { navigate } = useNavigation();
   const { insertNext, queueAll } = useQueueInsertActions();
 
   const buildItems = useCallback(
@@ -297,6 +308,10 @@ export function usePlaylistMenu() {
       const missing = playlist.trackIds.filter((id) => {
         const track = tracksById[id];
         return Boolean(track && !hasLocalFile(track));
+      });
+      const missingCloud = playlist.trackIds.filter((id) => {
+        const track = tracksById[id];
+        return Boolean(track && !track.cloud?.audioAvailable);
       });
       const display = localizePlaylist(playlist, t);
       const label = `“${display.name}”`;
@@ -321,11 +336,29 @@ export function usePlaylistMenu() {
         },
         separator(),
         {
-          label: missing.length > 0 ? t('menu.downloadMissingCount', { count: missing.length }) : t('menu.downloadMissing'),
+          label: missing.length > 0 ? t('menu.downloadCount', { count: missing.length }) : t('menu.download'),
           icon: <DownloadIcon size={18} />,
           disabled: missing.length === 0,
           onSelect: () => {
             void downloadMissingTracks(missing);
+          }
+        },
+        {
+          label:
+            cloud.enabled && cloud.hasToken
+              ? missingCloud.length > 0
+                ? t('menu.syncCloudCount', { count: missingCloud.length })
+                : t('menu.syncCloudDone')
+              : t('menu.syncCloud'),
+          icon: <CloudUploadIcon size={18} />,
+          disabled: playlist.trackIds.length === 0 || (cloud.enabled && cloud.hasToken && missingCloud.length === 0),
+          onSelect: () => {
+            if (!cloud.enabled || !cloud.hasToken) {
+              toast(t('detail.cloudSignInHint'), 'info');
+              navigate({ name: 'settings' });
+              return;
+            }
+            void syncTracksToCloud(missingCloud);
           }
         },
         {
@@ -365,7 +398,7 @@ export function usePlaylistMenu() {
       }
       return items;
     },
-    [downloadMissingTracks, hasLocalFile, insertNext, isTrackPlayable, openModal, pinPlaylist, playContext, queueAll, t, toast, tracksById]
+    [cloud.enabled, cloud.hasToken, downloadMissingTracks, hasLocalFile, insertNext, isTrackPlayable, navigate, openModal, pinPlaylist, playContext, queueAll, syncTracksToCloud, t, toast, tracksById]
   );
 
   const openAt = useCallback(
@@ -439,7 +472,7 @@ export function useAlbumMenu() {
         },
         separator(),
         {
-          label: missing.length > 0 ? t('menu.downloadMissingCount', { count: missing.length }) : t('menu.downloadMissing'),
+          label: missing.length > 0 ? t('menu.downloadCount', { count: missing.length }) : t('menu.download'),
           icon: <DownloadIcon size={18} />,
           disabled: missing.length === 0,
           onSelect: () => {
@@ -477,7 +510,7 @@ export function useAlbumMenu() {
       if (cloud.enabled && cloud.hasToken) {
         items.push(separator(), {
           label: t('menu.requestAlbum'),
-          icon: <DownloadIcon size={18} />,
+          icon: <CloudUploadIcon size={18} />,
           onSelect: () => {
             void requestCloudAlbum(album.id);
           }
@@ -594,7 +627,7 @@ export function useArtistMenu() {
       if (cloud.enabled && cloud.hasToken) {
         items.push(separator(), {
           label: t('menu.requestArtist'),
-          icon: <DownloadIcon size={18} />,
+          icon: <CloudUploadIcon size={18} />,
           onSelect: () => {
             void requestCloudArtist(artist.id);
           }

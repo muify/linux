@@ -152,6 +152,7 @@ interface LibraryContextValue {
   requestCloudTrack: (trackId: string) => Promise<boolean>;
   requestCloudAlbum: (albumId: string) => Promise<boolean>;
   requestCloudArtist: (artistId: string) => Promise<boolean>;
+  syncTracksToCloud: (trackIds: string[]) => Promise<boolean>;
   streamCacheStatus: () => Promise<StreamCacheStatus | null>;
   clearStreamCache: () => Promise<boolean>;
   connectTelegram: (token: string) => Promise<FormActionResult>;
@@ -701,7 +702,7 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
     } catch (error) {
       return { ok: false, error: localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.cloudConnectError'))) };
     }
-  }, [, t, language ]);
+  }, [t, language]);
 
   const setCloudIncludeUnavailableTracks = useCallback(
     async (value: boolean): Promise<boolean> => {
@@ -726,7 +727,7 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
     } catch {
       return null;
     }
-  }, [, t, language ]);
+  }, [t, language]);
 
   const syncCloud = useCallback(async (): Promise<boolean> => {
     try {
@@ -776,7 +777,7 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
         error: { code: 'network', message: localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.captchaError'))) }
       };
     }
-  }, [, t, language ]);
+  }, [t, language]);
 
   const registerAccount = useCallback(async (input: AccountRegisterInput): Promise<AccountAuthResult> => {
     try {
@@ -790,7 +791,7 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
         error: { code: 'network', message: localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.createAccountError'))) }
       };
     }
-  }, [, t, language ]);
+  }, [t, language]);
 
   const loginAccount = useCallback(async (input: AccountLoginInput): Promise<AccountAuthResult> => {
     try {
@@ -804,7 +805,7 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
         error: { code: 'network', message: localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.signInError'))) }
       };
     }
-  }, [, t, language ]);
+  }, [t, language]);
 
   const startAccountDeviceFlow = useCallback(async (): Promise<AccountDeviceStartResult> => {
     try {
@@ -818,7 +819,7 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
         error: { code: 'network', message: localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.startSignInError'))) }
       };
     }
-  }, [, t, language ]);
+  }, [t, language]);
 
   const cancelAccountDeviceFlow = useCallback(async (): Promise<boolean> => {
     try {
@@ -888,13 +889,14 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
       }
       if (plan.smartTrackIds.length > 0) {
         const count = plan.smartTrackIds.length;
+        const batch = plan.smartTrackIds.slice(0, 500);
         toast(
           t(count === 1 ? 'state.lookingSources.one' : 'state.lookingSources.other', {
             count: formatNumber(language, count)
           }),
           'info'
         );
-        void window.muify.smartDownloadTracks(plan.smartTrackIds, 25).catch((error: unknown) => {
+        void window.muify.smartDownloadTracks(batch, 25).catch((error: unknown) => {
           toast(localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.tracksDownloadError'))), 'error');
         });
       }
@@ -906,7 +908,7 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
         }
       }
     },
-    [cloud, library.tracks, toast, t, language ]
+    [cloud, library.tracks, toast, t, language]
   );
 
   const requestCloudTrack = useCallback(
@@ -919,7 +921,7 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
         return false;
       }
     },
-    [toast, t, language ]
+    [toast, t, language]
   );
 
   const requestCloudAlbum = useCallback(
@@ -936,7 +938,7 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
         return false;
       }
     },
-    [toast, t, language ]
+    [toast, t, language]
   );
 
   const requestCloudArtist = useCallback(
@@ -953,7 +955,58 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
         return false;
       }
     },
-    [toast, t, language ]
+    [toast, t, language]
+  );
+
+  const syncTracksToCloud = useCallback(
+    async (trackIds: string[]): Promise<boolean> => {
+      const uniqueIds = Array.from(new Set(trackIds)).filter((id) => {
+        const track = library.tracks[id];
+        return Boolean(track && !track.cloud?.audioAvailable);
+      });
+      if (uniqueIds.length === 0) {
+        toast(t('state.cloudAlreadySynced'), 'info');
+        return true;
+      }
+      let queued = 0;
+      let already = 0;
+      let failed = 0;
+      let stoppedEarly = false;
+      for (const trackId of uniqueIds) {
+        try {
+          const result = await window.muify.cloudRequestTrack(trackId);
+          if (result.queued > 0 || result.alreadyQueued > 0) queued += 1;
+          else already += 1;
+        } catch (error) {
+          failed += 1;
+          const rawMessage = cleanErrorMessage(error, t('state.requestError'));
+          toast(localizeBackendMessage(t, language, rawMessage), 'error');
+          if (/limit|quota|premium|sign in|connect|token|unauthorized|401|429/i.test(rawMessage)) {
+            stoppedEarly = true;
+            break;
+          }
+          if (failed >= 3) {
+            stoppedEarly = true;
+            break;
+          }
+        }
+      }
+      if (queued > 0) {
+        toast(
+          t(queued === 1 ? 'state.cloudSyncQueued.one' : 'state.cloudSyncQueued.other', {
+            count: formatNumber(language, queued)
+          }),
+          'success'
+        );
+        return true;
+      }
+      if (!stoppedEarly && already > 0 && failed === 0) {
+        toast(t('state.cloudAlreadySynced'), 'info');
+        return true;
+      }
+      return queued > 0;
+    },
+    [library.tracks, toast, t, language]
   );
 
   const streamCacheStatus = useCallback(async (): Promise<StreamCacheStatus | null> => {
@@ -988,7 +1041,7 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
     } catch (error) {
       return { ok: false, error: localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.telegramConnectError'))) };
     }
-  }, [, t, language ]);
+  }, [t, language]);
 
   const setTelegramServerUrl = useCallback(async (url: string): Promise<FormActionResult> => {
     try {
@@ -998,7 +1051,7 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
     } catch (error) {
       return { ok: false, error: localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.telegramServerError'))) };
     }
-  }, [, t, language ]);
+  }, [t, language]);
 
   const setTelegramProxyUrl = useCallback(async (url: string): Promise<FormActionResult> => {
     try {
@@ -1008,7 +1061,7 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
     } catch (error) {
       return { ok: false, error: localizeBackendMessage(t, language, cleanErrorMessage(error, t('state.telegramProxyError'))) };
     }
-  }, [, t, language ]);
+  }, [t, language]);
 
   const syncTelegram = useCallback(async (): Promise<boolean> => {
     try {
@@ -1180,6 +1233,7 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
       requestCloudTrack,
       requestCloudAlbum,
       requestCloudArtist,
+      syncTracksToCloud,
       streamCacheStatus,
       clearStreamCache,
       connectTelegram,
@@ -1262,6 +1316,7 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
       requestCloudTrack,
       requestCloudAlbum,
       requestCloudArtist,
+      syncTracksToCloud,
       streamCacheStatus,
       clearStreamCache,
       connectTelegram,

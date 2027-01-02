@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { compareText, normalizeText, resolveTracks } from '../../../shared/library';
 import { SectionHeader } from '../components/Cards';
 import { DetailActions } from '../components/DetailActions';
+import { useCollectionActions } from '../components/useCollectionActions';
 import { artistCoverRef } from '../../../shared/cover-selection';
 import { findArtistProfile } from '../../../shared/enrichment';
 import { CoverArt } from '../components/CoverArt';
@@ -38,7 +39,6 @@ export function ArtistScreen({ artistId }: { artistId: string }) {
     isLiked,
     isTrackPlayable,
     hasLocalFile,
-    downloadMissingTracks,
     history
   } = useLibrary();
   const { enrichmentProgress } = useActivity();
@@ -127,6 +127,11 @@ export function ArtistScreen({ artistId }: { artistId: string }) {
     };
   }, [artist, artistAlbums.length, profile?.discography?.length, tracks.length, enrichArtist]);
 
+  const { download, cloudAction } = useCollectionActions({
+    tracks,
+    artistId: artist?.id
+  });
+
   if (!artist) {
     return (
       <NotFound title={t('artist.notFoundTitle')} message={t('artist.notFoundMessage')} />
@@ -134,7 +139,6 @@ export function ArtistScreen({ artistId }: { artistId: string }) {
   }
 
   const playableIds = tracks.filter((track) => isTrackPlayable(track)).map((track) => track.id);
-  const missingIds = tracks.filter((track) => !hasLocalFile(track)).map((track) => track.id);
   const likedTracks = tracks.filter((track) => isLiked(track.id));
   const downloadedTracks = tracks.filter((track) => hasLocalFile(track));
   const recentInput = { type: 'artist' as const, id: artist.id };
@@ -261,18 +265,11 @@ export function ArtistScreen({ artistId }: { artistId: string }) {
         canPlay={playableIds.length > 0}
         onPlay={handlePlay}
         onShuffle={handleShuffle}
+        download={download}
+        cloud={cloudAction}
         onMore={(button) => artistMenu.openFromButton(button, artist)}
         moreLabel={t('common.moreOptionsFor', { name: artist.name })}
       >
-        <button
-          type="button"
-          className="btn btn--outline detail-actions__add"
-          disabled={missingIds.length === 0}
-          onClick={() => void downloadMissingTracks(missingIds.length > 0 ? missingIds : tracks.map((track) => track.id))}
-        >
-          <DownloadIcon size={18} />
-          {missingIds.length > 0 ? t('artist.downloadBestCount', { count: missingIds.length }) : t('artist.downloadBest')}
-        </button>
         <button type="button" className="btn btn--ghost detail-actions__add" onClick={() => void handleRefresh()} disabled={refreshing || enriching}>
           <RefreshIcon size={18} className={refreshing || enriching ? 'spin' : undefined} />
           {refreshing ? t('common.refreshing') : t('artist.refreshInfo')}

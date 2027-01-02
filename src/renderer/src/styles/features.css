@@ -109,13 +109,21 @@
 
 .track-row__sub {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.track-row__sub .track-row__artist {
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
 .track-row__status {
   display: inline-flex;
+  flex: 0 0 auto;
   align-items: center;
   gap: 4px;
   max-width: 260px;
@@ -151,9 +159,18 @@
   background: rgba(229, 72, 77, 0.14);
 }
 
-.track-row__status--cloud {
+.track-row__status--cloud,
+.track-cloud-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
   color: var(--blue);
   background: rgba(90, 167, 255, 0.12);
+  white-space: nowrap;
 }
 
 .track-row__explicit {

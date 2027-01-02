@@ -170,10 +170,11 @@ export function resolveCloudRowState(track: Track, cloud: CloudStatus, hasLocalF
   if (offline?.phase === 'queued') return 'offline-queued';
   if (!cloud.enabled || !cloud.hasToken) return 'unavailable';
   const link = track.cloud;
-  if (link?.audioAvailable) return 'cloud-ready';
-  if (link?.audioStatus === 'downloading') return 'cloud-acquiring';
-  if (link?.audioStatus === 'queued') return 'cloud-queued';
-  if (link?.audioStatus === 'failed' || link?.audioStatus === 'needs_source') return 'cloud-failed';
+  if (link?.audioAvailable || link?.audioStatus?.toLowerCase() === 'available') return 'cloud-ready';
+  const normalizedStatus = link?.audioStatus?.toLowerCase() ?? '';
+  if (normalizedStatus === 'downloading') return 'cloud-acquiring';
+  if (normalizedStatus === 'queued') return 'cloud-queued';
+  if (normalizedStatus === 'failed' || normalizedStatus === 'needs_source') return 'cloud-failed';
   return 'unavailable';
 }
 

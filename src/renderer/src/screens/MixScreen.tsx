@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from 'react';
 import { playlistDurationMs, resolveTracks } from '../../../shared/library';
 import { DetailActions } from '../components/DetailActions';
+import { useCollectionActions } from '../components/useCollectionActions';
 import { CoverArt } from '../components/CoverArt';
 import { NotFound } from '../components/NotFound';
 import { TrackList } from '../components/TrackList';
@@ -22,6 +23,7 @@ export function MixScreen({ mixId }: { mixId: string }) {
   }, [mix]);
 
   const tracks = useMemo(() => (mix ? resolveTracks(mix.trackIds, tracksById) : []), [mix, tracksById]);
+  const { download, cloudAction } = useCollectionActions({ tracks });
 
   if (!mix) {
     return (
@@ -80,6 +82,8 @@ export function MixScreen({ mixId }: { mixId: string }) {
         canPlay={ids.length > 0}
         onPlay={handlePlay}
         onShuffle={handleShuffle}
+        download={download}
+        cloud={cloudAction}
       />
 
       <div className="detail-body">

@@ -1,7 +1,26 @@
 import type { ReactNode } from 'react';
 import { cx } from '../utils';
 import { useI18n } from '../i18n';
-import { MoreIcon, PauseIcon, PlayIcon, ShuffleIcon } from './Icons';
+import { CloudCheckIcon, CloudUploadIcon, DownloadArrowIcon, MoreIcon, PauseIcon, PlayIcon, ShuffleIcon } from './Icons';
+
+export type HeroDownloadStatus = 'idle' | 'downloading' | 'downloaded';
+export type HeroCloudStatus = 'idle' | 'syncing' | 'synced';
+
+export interface DetailDownloadAction {
+  status: HeroDownloadStatus;
+  count?: number;
+  disabled?: boolean;
+  label?: string;
+  onClick: () => void;
+}
+
+export interface DetailCloudAction {
+  status: HeroCloudStatus;
+  count?: number;
+  disabled?: boolean;
+  label?: string;
+  onClick: () => void;
+}
 
 interface DetailActionsProps {
   active: boolean;
@@ -9,6 +28,8 @@ interface DetailActionsProps {
   canPlay: boolean;
   onPlay: () => void;
   onShuffle: () => void;
+  download?: DetailDownloadAction;
+  cloud?: DetailCloudAction;
   onMore?: (button: HTMLElement) => void;
   moreLabel?: string;
   children?: ReactNode;
@@ -20,12 +41,33 @@ export function DetailActions({
   canPlay,
   onPlay,
   onShuffle,
+  download,
+  cloud,
   onMore,
   moreLabel,
   children
 }: DetailActionsProps) {
   const { t } = useI18n();
   const showPause = active && playing;
+  const downloadLabel =
+    download?.label ??
+    (download?.status === 'downloaded'
+      ? t('detail.downloaded')
+      : download?.status === 'downloading'
+        ? t('detail.downloading')
+        : download?.count && download.count > 0
+          ? t('detail.downloadCount', { count: download.count })
+          : t('detail.download'));
+  const cloudLabel =
+    cloud?.label ??
+    (cloud?.status === 'synced'
+      ? t('detail.cloudSynced')
+      : cloud?.status === 'syncing'
+        ? t('detail.cloudSyncing')
+        : cloud?.count && cloud.count > 0
+          ? t('detail.cloudSyncCount', { count: cloud.count })
+          : t('detail.cloudSync'));
+
   return (
     <div className="detail-actions">
       <button
@@ -46,9 +88,44 @@ export function DetailActions({
         aria-label={t('common.shuffle')}
         title={t('common.shuffle')}
       >
-        <ShuffleIcon size={26} />
+        <ShuffleIcon size={24} />
       </button>
-      {children}
+      {download ? (
+        <button
+          type="button"
+          className={cx(
+            'hero-action-btn',
+            'hero-action-btn--download',
+            download.status === 'downloading' && 'is-busy',
+            download.status === 'downloaded' && 'is-complete'
+          )}
+          onClick={download.onClick}
+          disabled={download.disabled}
+          aria-label={downloadLabel}
+          aria-pressed={download.status === 'downloaded'}
+          title={downloadLabel}
+        >
+          <DownloadArrowIcon size={20} />
+        </button>
+      ) : null}
+      {cloud ? (
+        <button
+          type="button"
+          className={cx(
+            'hero-action-btn',
+            'hero-action-btn--cloud',
+            cloud.status === 'syncing' && 'is-busy',
+            cloud.status === 'synced' && 'is-complete'
+          )}
+          onClick={cloud.onClick}
+          disabled={cloud.disabled || cloud.status === 'syncing'}
+          aria-label={cloudLabel}
+          aria-pressed={cloud.status === 'synced'}
+          title={cloudLabel}
+        >
+          {cloud.status === 'synced' ? <CloudCheckIcon size={20} /> : <CloudUploadIcon size={20} />}
+        </button>
+      ) : null}
       {onMore ? (
         <button
           type="button"
@@ -60,6 +137,7 @@ export function DetailActions({
           <MoreIcon size={24} />
         </button>
       ) : null}
+      {children}
     </div>
   );
 }

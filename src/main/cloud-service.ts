@@ -387,9 +387,9 @@ export class CloudService {
     const availableCloudIds: string[] = [];
     const terminalCloudIds: string[] = [];
     for (const [id, status] of foundStatuses) {
-      const available = status.audioAvailable === true || status.audioStatus === 'available';
+      const available = status.audioAvailable === true || status.audioStatus?.toLowerCase() === 'available';
       if (available) availableCloudIds.push(id);
-      else if (TERMINAL_AUDIO_STATUSES.has(status.audioStatus)) terminalCloudIds.push(id);
+      else if (TERMINAL_AUDIO_STATUSES.has(status.audioStatus?.toLowerCase() ?? '')) terminalCloudIds.push(id);
     }
     const updatedTrackIds: string[] = [];
     if (foundStatuses.size > 0) {
@@ -400,7 +400,7 @@ export class CloudService {
           if (!existing?.trackId) continue;
           const status = foundStatuses.get(existing.trackId);
           if (!status) continue;
-          const available = status.audioAvailable === true || status.audioStatus === 'available';
+          const available = status.audioAvailable === true || status.audioStatus?.toLowerCase() === 'available';
           const streamPath = available
             ? safeCloudStreamPath(status) ?? `/v1/tracks/${encodeURIComponent(existing.trackId)}/audio`
             : null;
@@ -784,6 +784,53 @@ export class CloudService {
       this.deps.onProgress?.(this.progress);
       this.emitState();
     }
+  }
+
+  private readonly staleStatusCheckedAt = new Map<string, number>();
+
+  /** Reconciles linked tracks whose cached status still looks unavailable via `POST /v1/tracks/status`. */
+  async refreshStaleTrackStatuses(candidateCloudIds?: string[]): Promise<number> {
+    const state = this.getState();
+    if (!state.enabled || !this.hasActiveToken(state)) return 0;
+    const now = this.now();
+    const cooldownMs = 60_000;
+    const seen = new Set<string>();
+    const ids: string[] = [];
+    if (candidateCloudIds) {
+      for (const raw of candidateCloudIds) {
+        const id = raw?.trim();
+        if (!id || seen.has(id)) continue;
+        const last = this.staleStatusCheckedAt.get(id) ?? 0;
+        if (now - last < cooldownMs) continue;
+        seen.add(id);
+        ids.push(id);
+      }
+    } else {
+      for (const track of Object.values(this.deps.libraryService.getLibrary().tracks)) {
+        const cloud = track.cloud;
+        if (!cloud?.trackId || track.path) continue;
+        if (cloud.audioAvailable || cloud.audioStatus?.toLowerCase() === 'available') continue;
+        if (seen.has(cloud.trackId)) continue;
+        const last = this.staleStatusCheckedAt.get(cloud.trackId) ?? 0;
+        if (now - last < cooldownMs) continue;
+        seen.add(cloud.trackId);
+        ids.push(cloud.trackId);
+      }
+    }
+    if (ids.length === 0) return 0;
+    let updated = 0;
+    for (let i = 0; i < ids.length; i += 100) {
+      const chunk = ids.slice(i, i + 100);
+      for (const id of chunk) this.staleStatusCheckedAt.set(id, now);
+      try {
+        const statuses = await this.fetchTrackStatuses(chunk);
+        const applied = await this.applyStatusResults(statuses);
+        updated += applied.availableCloudIds.length;
+      } catch {
+        break;
+      }
+    }
+    return updated;
   }
 
   async openCloudAudio(

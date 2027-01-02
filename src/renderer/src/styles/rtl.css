@@ -74,10 +74,7 @@ html[dir='rtl'] .quick-tile__play {
   left: 10px;
 }
 
-html[dir='rtl'] .detail-actions__add {
-  margin-left: 0;
-  margin-right: 4px;
-}
+/* Detail actions use logical margin-inline-start in components.css. */
 
 /* Sidebar */
 html[dir='rtl'] .side-item__more {
@@ -162,20 +159,31 @@ html[dir='rtl'] .lyrics-line.is-active {
   transform: translateX(-2px);
 }
 
-/* Playback bar */
+/* Playback bar & media sliders keep the universal LTR layout in every language:
+   track info on the left, transport + seek bar in the center, queue/device/volume on the right. */
 html[dir='rtl'] .playbar {
-  padding: 0 12px 0 16px;
+  direction: ltr;
+  padding: 0 16px 0 12px;
 }
 
-/* Transport controls keep the universal English order (shuffle, previous, play, next, repeat)
-   and the original arrow directions in every language. */
-html[dir='rtl'] .playbar__controls {
-  direction: ltr;
+html[dir='rtl'] .playbar__title,
+html[dir='rtl'] .playbar__artist,
+html[dir='rtl'] .detail-hero__title,
+html[dir='rtl'] .detail-hero__desc,
+html[dir='rtl'] .track-row__title,
+html[dir='rtl'] .track-row__artist,
+html[dir='rtl'] .track-row__album,
+html[dir='rtl'] .side-item__title {
+  unicode-bidi: plaintext;
+}
+
+html[dir='rtl'] .playbar__error {
+  direction: rtl;
 }
 
 html[dir='rtl'] .device-popover {
-  right: auto;
-  left: -124px;
+  direction: rtl;
+  text-align: right;
 }
 
 /* Screens */
@@ -235,25 +243,9 @@ html[dir='rtl'] .progress-bar__fill--indeterminate {
   }
 }
 
-/* Range sliders (seek + volume): fill grows from the right */
-html[dir='rtl'] .range::-webkit-slider-runnable-track {
-  background: linear-gradient(
-    to left,
-    #fff 0%,
-    #fff var(--fill),
-    rgba(255, 255, 255, 0.24) var(--fill),
-    rgba(255, 255, 255, 0.24) 100%
-  );
-}
-
-html[dir='rtl'] .range:hover::-webkit-slider-runnable-track {
-  background: linear-gradient(
-    to left,
-    var(--green) 0%,
-    var(--green) var(--fill),
-    rgba(255, 255, 255, 0.24) var(--fill),
-    rgba(255, 255, 255, 0.24) 100%
-  );
+/* Range sliders (seek + volume) always fill left-to-right like standard media controls. */
+html[dir='rtl'] .range {
+  direction: ltr;
 }
 
 @media (max-width: 1120px) {
@@ -261,11 +253,6 @@ html[dir='rtl'] .range:hover::-webkit-slider-runnable-track {
     right: auto;
     left: 8px;
     box-shadow: 18px 0 48px rgba(0, 0, 0, 0.62);
-  }
-
-  html[dir='rtl'] .playbar {
-    padding-left: 12px;
-    padding-right: 16px;
   }
 }
 

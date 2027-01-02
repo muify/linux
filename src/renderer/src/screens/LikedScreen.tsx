@@ -1,9 +1,10 @@
 import { useEffect, useMemo } from 'react';
 import { playlistDurationMs, resolveTracks } from '../../../shared/library';
 import { DetailActions } from '../components/DetailActions';
+import { useCollectionActions } from '../components/useCollectionActions';
 import { CoverArt } from '../components/CoverArt';
 import { EmptyState } from '../components/EmptyState';
-import { DownloadIcon, HeartIcon, SearchIcon } from '../components/Icons';
+import { HeartIcon, SearchIcon } from '../components/Icons';
 import { TrackList } from '../components/TrackList';
 import { useLibrary } from '../state/library';
 import { useNavigation } from '../state/navigation';
@@ -15,7 +16,7 @@ const LIKED_RECENT = { type: 'liked' as const, id: 'liked' };
 
 export function LikedScreen() {
   const { t, language } = useI18n();
-  const { tracksById, playlistsData, isTrackPlayable, hasLocalFile, downloadMissingTracks } = useLibrary();
+  const { tracksById, playlistsData, isTrackPlayable } = useLibrary();
   const { state, currentTrack, playContext, togglePlay, shufflePlay } = usePlayer();
   const { navigate } = useNavigation();
 
@@ -27,9 +28,9 @@ export function LikedScreen() {
     () => resolveTracks(playlistsData.likedTrackIds, tracksById),
     [playlistsData.likedTrackIds, tracksById]
   );
+  const { download, cloudAction } = useCollectionActions({ tracks });
   const ids = tracks.map((track) => track.id);
   const playableIds = tracks.filter((track) => isTrackPlayable(track)).map((track) => track.id);
-  const missingIds = tracks.filter((track) => !hasLocalFile(track)).map((track) => track.id);
   const durationMs = playlistDurationMs(ids, tracksById);
   const recent = state.recentlyPlayed[0] ?? null;
   const active = Boolean(recent && recent.type === 'liked' && currentTrack && playableIds.includes(currentTrack.id));
@@ -73,18 +74,9 @@ export function LikedScreen() {
         canPlay={playableIds.length > 0}
         onPlay={handlePlay}
         onShuffle={handleShuffle}
-      >
-        {missingIds.length > 0 ? (
-          <button
-            type="button"
-            className="btn btn--outline detail-actions__add"
-            onClick={() => void downloadMissingTracks(missingIds)}
-          >
-            <DownloadIcon size={18} />
-            {t('playlist.downloadMissing', { count: missingIds.length })}
-          </button>
-        ) : null}
-      </DetailActions>
+        download={download}
+        cloud={cloudAction}
+      />
 
       <div className="detail-body">
         {tracks.length > 0 ? (

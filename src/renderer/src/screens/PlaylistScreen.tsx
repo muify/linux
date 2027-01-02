@@ -2,9 +2,10 @@ import { useEffect, useMemo, useState } from 'react';
 import { playlistCoverIds, playlistDurationMs, resolveTracks } from '../../../shared/library';
 import type { PlaylistSortMode } from '../../../shared/playlists';
 import { DetailActions } from '../components/DetailActions';
+import { useCollectionActions } from '../components/useCollectionActions';
 import { CoverArt } from '../components/CoverArt';
 import { EmptyState } from '../components/EmptyState';
-import { DownloadIcon, MusicNoteIcon, PinIcon, PlusIcon, SearchIcon } from '../components/Icons';
+import { MusicNoteIcon, PinIcon, PlusIcon, SearchIcon } from '../components/Icons';
 import { usePlaylistMenu } from '../components/menus';
 import { NotFound } from '../components/NotFound';
 import { TrackList } from '../components/TrackList';
@@ -33,8 +34,6 @@ export function PlaylistScreen({ playlistId }: { playlistId: string }) {
     playlists,
     tracksById,
     isTrackPlayable,
-    hasLocalFile,
-    downloadMissingTracks,
     sortPlaylist,
     movePlaylistTrack
   } = useLibrary();
@@ -55,6 +54,7 @@ export function PlaylistScreen({ playlistId }: { playlistId: string }) {
     () => (playlist ? resolveTracks(playlist.trackIds, tracksById) : []),
     [playlist, tracksById]
   );
+  const { download, cloudAction, missingLocalIds } = useCollectionActions({ tracks });
 
   if (!playlist) {
     return (
@@ -63,7 +63,6 @@ export function PlaylistScreen({ playlistId }: { playlistId: string }) {
   }
 
   const playableIds = tracks.filter((track) => isTrackPlayable(track)).map((track) => track.id);
-  const missingIds = tracks.filter((track) => !hasLocalFile(track)).map((track) => track.id);
   const durationMs = playlistDurationMs(playlist.trackIds, tracksById);
   const recent = state.recentlyPlayed[0] ?? null;
   const active = Boolean(recent && recent.type === 'playlist' && recent.id === playlist.id && currentTrack && playableIds.includes(currentTrack.id));
@@ -123,10 +122,10 @@ export function PlaylistScreen({ playlistId }: { playlistId: string }) {
                 <span>{formatLocalLongDuration(t, language, durationMs)}</span>
               </>
             ) : null}
-            {missingIds.length > 0 ? (
+            {missingLocalIds.length > 0 ? (
               <>
                 <span className="dot" aria-hidden="true">•</span>
-                <span>{t('playlist.notDownloaded', { count: missingIds.length })}</span>
+                <span>{t('playlist.notDownloaded', { count: missingLocalIds.length })}</span>
               </>
             ) : null}
           </p>
@@ -139,19 +138,11 @@ export function PlaylistScreen({ playlistId }: { playlistId: string }) {
         canPlay={playableIds.length > 0}
         onPlay={handlePlay}
         onShuffle={handleShuffle}
+        download={download}
+        cloud={cloudAction}
         onMore={(button) => playlistMenu.openFromButton(button, playlist.id)}
         moreLabel={t('common.moreOptionsFor', { name: display.name })}
       >
-        {missingIds.length > 0 ? (
-          <button
-            type="button"
-            className="btn btn--outline detail-actions__add"
-            onClick={() => void downloadMissingTracks(missingIds)}
-          >
-            <DownloadIcon size={18} />
-            {t('playlist.downloadMissing', { count: missingIds.length })}
-          </button>
-        ) : null}
         {editable ? (
           <>
             <button

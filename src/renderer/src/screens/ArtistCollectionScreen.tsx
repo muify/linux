@@ -1,8 +1,9 @@
 import { useEffect, useMemo } from 'react';
 
-import type { Track } from '../../../shared/types';
+import { DetailActions } from '../components/DetailActions';
+import { useCollectionActions } from '../components/useCollectionActions';
 import { EmptyState } from '../components/EmptyState';
-import { HeartIcon, DownloadIcon, PlayIcon, ShuffleIcon } from '../components/Icons';
+import { HeartIcon, DownloadIcon } from '../components/Icons';
 import { NotFound } from '../components/NotFound';
 import { TrackList } from '../components/TrackList';
 import { useLibrary } from '../state/library';
@@ -19,7 +20,7 @@ export function ArtistCollectionScreen({
   kind: 'liked' | 'downloaded';
 }) {
   const { t, language } = useI18n();
-  const { artists, tracksById, isLiked, hasLocalFile, downloadMissingTracks } = useLibrary();
+  const { artists, tracksById, isLiked, hasLocalFile } = useLibrary();
   const { state, currentTrack, playContext, togglePlay, shufflePlay } = usePlayer();
   const { navigate } = useNavigation();
   const artist = artists.find((item) => item.id === artistId);
@@ -28,17 +29,17 @@ export function ArtistCollectionScreen({
     if (artist) document.title = `${artist.name} — ${kind === 'liked' ? t('collection.liked') : t('collection.downloaded')} • Muify`;
   }, [artist, kind]);
 
-  const tracks = useMemo<Array<{ track: Track; index: number }>>(() => {
+  const tracks = useMemo(() => {
     if (!artist) return [];
     return artist.trackIds
       .map((id) => tracksById[id])
-      .filter((track): track is Track => {
+      .filter((track): track is NonNullable<typeof track> => {
         if (!track) return false;
         if (kind === 'liked') return isLiked(track.id);
         return hasLocalFile(track);
-      })
-      .map((track, index) => ({ track, index }));
+      });
   }, [artist, hasLocalFile, isLiked, kind, tracksById]);
+  const { download, cloudAction } = useCollectionActions({ tracks });
 
   if (!artist) {
     return (
@@ -46,9 +47,8 @@ export function ArtistCollectionScreen({
     );
   }
 
-  const resolved = tracks.map((entry) => entry.track);
+  const resolved = tracks;
   const ids = resolved.map((track) => track.id);
-  const missing = resolved.filter((track) => !hasLocalFile(track));
   const recentInput = { type: 'artist' as const, id: artist.id };
   const recent = state.recentlyPlayed[0] ?? null;
   const active = Boolean(recent && recent.type === 'artist' && recent.id === artist.id && currentTrack && ids.includes(currentTrack.id));
@@ -76,25 +76,19 @@ export function ArtistCollectionScreen({
           {songCountLabel(t, language, ids.length)}
           {resolved.length > 0 ? ` • ${formatLocalLongDuration(t, language, totalMs)}` : ''}
         </p>
-        <div className="detail-actions">
-          <button type="button" className="btn btn--primary" disabled={ids.length === 0} onClick={handlePlay}>
-            <PlayIcon size={18} />
-            {playing ? t('common.pause') : t('common.play')}
-          </button>
-          <button type="button" className="btn btn--outline" disabled={ids.length === 0} onClick={handleShuffle}>
-            <ShuffleIcon size={18} />
-            {t('collection.shuffle')}
-          </button>
-          {kind === 'liked' && missing.length > 0 ? (
-            <button type="button" className="btn btn--outline" onClick={() => void downloadMissingTracks(missing.map((track) => track.id))}>
-              <DownloadIcon size={18} />
-              {t('collection.downloadMissing', { count: missing.length })}
-            </button>
-          ) : null}
-          <button type="button" className="btn btn--ghost" onClick={() => navigate({ name: 'artist', id: artist.id })}>
+        <DetailActions
+          active={active}
+          playing={playing}
+          canPlay={ids.length > 0}
+          onPlay={handlePlay}
+          onShuffle={handleShuffle}
+          download={download}
+          cloud={cloudAction}
+        >
+          <button type="button" className="btn btn--ghost detail-actions__add" onClick={() => navigate({ name: 'artist', id: artist.id })}>
             {t('collection.backToArtist')}
           </button>
-        </div>
+        </DetailActions>
       </header>
 
       <div className="detail-body">
