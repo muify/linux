@@ -1,5 +1,7 @@
 /** Remote-cover id helpers shared by the main process and the renderer. */
 
+import { isPrivateHostname } from './network';
+
 const COVER_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif']);
 
 /**
@@ -68,30 +70,6 @@ export function sha1Hex(input: string): string {
   return [h0, h1, h2, h3, h4].map((part) => part.toString(16).padStart(8, '0')).join('');
 }
 
-function isPrivateHost(rawHostname: string): boolean {
-  const host = rawHostname.toLowerCase().replace(/^\[|\]$/g, '');
-  if (!host) return true;
-  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) {
-    return true;
-  }
-  // Literal IPv4 addresses in private, loopback, link-local, CGNAT or multicast ranges.
-  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)) {
-    const parts = host.split('.').map(Number);
-    if (parts.some((part) => part > 255)) return true;
-    const [a, b] = parts;
-    if (a === 0 || a === 10 || a === 127 || a >= 224) return true;
-    if (a === 169 && b === 254) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 100 && b >= 64 && b <= 127) return true;
-    return false;
-  }
-  if (host === '::1' || host === '::' || host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe80')) {
-    return true;
-  }
-  if (host.startsWith('::ffff:')) return true;
-  return false;
-}
 
 /** Deterministic, validation-safe cover cache id for a remote image URL. */
 export function coverIdForUrl(rawUrl: string): string | null {
@@ -106,7 +84,7 @@ export function coverIdForUrl(rawUrl: string): string | null {
   }
   if (url.protocol !== 'https:') return null;
   if (url.username || url.password) return null;
-  if (isPrivateHost(url.hostname)) return null;
+  if (isPrivateHostname(url.hostname)) return null;
   const pathname = url.pathname.toLowerCase();
   const dot = pathname.lastIndexOf('.');
   const ext = dot >= 0 ? pathname.slice(dot + 1) : '';

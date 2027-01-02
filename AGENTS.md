@@ -25,3 +25,20 @@
   do not accumulate.
 - Never leave uncommitted changes or unpushed commits stranded on an old release or feature
   branch.
+
+## Security guidelines
+
+- **Electron isolation:** Always keep `contextIsolation: true`, `nodeIntegration: false`,
+  `sandbox: true`, `webSecurity: true`, `webviewTag: false`, and strict navigation/permission
+  locks. Never expose raw `ipcRenderer` or Node APIs in preload.
+- **SSRF & redirect defense in main process:** Never call raw `fetch()` with default
+  `redirect: 'follow'` on untrusted or external URLs (covers, direct downloads, `.torrent`
+  URLs). Always use `fetchPublicHttps` (`src/main/safe-fetch.ts`) which enforces `https:`,
+  manual redirect following (max 5 hops), private/loopback/IPv6-link-local (`fe80::/10`)
+  blocking, and DNS IP resolution checks on every hop.
+- **Credential storage & transport:** Encrypt persisted tokens/secrets using Electron
+  `safeStorage` (never plaintext JSON when an OS keyring is available), write sensitive files
+  atomically with mode `0o600`, and require `https://` for all non-loopback API/Telegram URLs.
+- **IPC & file safety:** Validate IPC sender/frame identity and arguments; never pass untrusted
+  input to shell strings or `shell.openExternal` without strict `https:`/origin validation.
+  Guard against symlink escapes and Zip Slip in all file import/extraction paths.

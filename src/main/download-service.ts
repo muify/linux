@@ -20,6 +20,7 @@ import type { ArchiveItem, ArchiveSearchItem, ArchiveTrack } from '../shared/arc
 import { matchTrackCandidate } from '../shared/smart-match';
 import type { LegalSourceMatch, MatchCandidate, MatchTarget } from '../shared/smart-match';
 import { validateHttpsUrl } from '../shared/network';
+import { fetchPublicHttps } from './safe-fetch';
 import type { UrlValidationResult } from '../shared/network';
 import type { LibraryData, Track, TrackSource } from '../shared/types';
 import type { JsonStore } from './store';
@@ -397,7 +398,11 @@ export class DownloadService {
     try {
       const headers: Record<string, string> = { 'User-Agent': 'Muify/1.0 (Linux; music client)' };
       if (existingBytes > 0) headers.Range = `bytes=${existingBytes}-`;
-      const response = await this.fetchImpl(task.url, { method: 'GET', headers, signal: controller.signal });
+      const response = await fetchPublicHttps(
+        task.url,
+        { method: 'GET', headers, signal: controller.signal },
+        { fetchImpl: this.fetchImpl, validateUrl: this.validateUrl }
+      );
       if (response.status === 416 && existingBytes > 0) {
         await response.body?.cancel().catch(() => undefined);
         await fs.unlink(partPath).catch(() => undefined);

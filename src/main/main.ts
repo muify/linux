@@ -24,6 +24,7 @@ import { JsonStore } from './store';
 import { LibraryService } from './library';
 import { PlaylistService } from './playlists';
 import { UpdateManager } from './updates';
+import { fetchPublicHttps } from './safe-fetch';
 import { isAutomaticUpdateCheckDue } from '../shared/update-core';
 import { CloudService } from './cloud-service';
 import { CloudPoller } from './cloud-poller';
@@ -504,8 +505,7 @@ async function fetchRemoteCoverToCache(remoteUrl: string, coverPath: string): Pr
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REMOTE_COVER_TIMEOUT_MS);
   try {
-    // ui-craft-detect-ignore-next-line
-    const response = await fetch(remoteUrl, {
+    const response = await fetchPublicHttps(remoteUrl, {
       headers: { Accept: 'image/*', 'User-Agent': 'Muify/1.0 (Linux; local music client)' },
       signal: controller.signal
     });

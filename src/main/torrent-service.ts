@@ -23,6 +23,7 @@ import type { HistoryService } from './history-service';
 import { TorrentSearchClient } from './torrent-client';
 import type { TorrentSearchResult } from './torrent-client';
 import { validateHttpsUrl } from '../shared/network';
+import { fetchPublicHttps } from './safe-fetch';
 
 export interface TorrentFileHandle {
   path: string;
@@ -353,10 +354,14 @@ export class TorrentService {
     const timer = setTimeout(() => controller.abort(), 15000);
     let bytes: Buffer;
     try {
-      const response = await this.fetchImpl(validation.url, {
-        headers: { Accept: 'application/x-bittorrent, application/octet-stream, */*', 'User-Agent': 'Muify/1.0 (Linux; music client)' },
-        signal: controller.signal
-      });
+      const response = await fetchPublicHttps(
+        validation.url,
+        {
+          headers: { Accept: 'application/x-bittorrent, application/octet-stream, */*', 'User-Agent': 'Muify/1.0 (Linux; music client)' },
+          signal: controller.signal
+        },
+        { fetchImpl: this.fetchImpl }
+      );
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const length = Number(response.headers.get('content-length') ?? '0');
       if (Number.isFinite(length) && length > MAX_TORRENT_BYTES) throw new Error('That .torrent file is too large (max 5 MB).');

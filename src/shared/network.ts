@@ -29,8 +29,19 @@ export function isPrivateHostname(rawHost: string): boolean {
     if (a === 100 && b >= 64 && b <= 127) return true;
     return false;
   }
+  // Reject shorthand / integer / hex / octal IPv4 literals (e.g. 127.1, 2130706433, 0x7f000001).
+  if (/^(?:0x[0-9a-f]+|\d+)$/i.test(host) || /^\d+\.\d+(?:\.\d+)?$/.test(host)) return true;
   if (host === '::1' || host === '::' || host === '0:0:0:0:0:0:0:1') return true;
-  if (host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe80') || host.startsWith('::ffff:')) return true;
+  // IPv6 ULA (fc00::/7), link-local (fe80::/10 -> fe80..febf), multicast (ff00::/8), IPv4-mapped.
+  if (
+    host.startsWith('fc') ||
+    host.startsWith('fd') ||
+    /^fe[89ab][0-9a-f]/i.test(host) ||
+    host.startsWith('ff') ||
+    host.startsWith('::ffff:')
+  ) {
+    return true;
+  }
   return false;
 }
 
