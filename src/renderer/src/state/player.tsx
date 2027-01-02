@@ -14,6 +14,7 @@ import {
   planPlaybackTrack,
   queueNeedsUnifiedSeamlessEngine,
   reducePlayer,
+  selectCloudPrefetchEntries,
   shouldStopInactiveEngine
 } from './player-logic';
 import type {
@@ -395,6 +396,91 @@ export function PlayerProvider({ initial, children }: { initial: PersistedPlayba
     getSeamlessEngine,
     getStreamEngine
   ]);
+
+  const prefetchedCloudKeysRef = useRef(new Set<string>());
+  const prefetchAbortRef = useRef<AbortController | null>(null);
+
+  // Warm upcoming cloud-streamed tracks in the queue into the local StreamCache sequentially
+  // (including while paused) so transitions (D→S, S→D, S→S) read straight from disk.
+  useEffect(() => {
+    const upcoming = selectCloudPrefetchEntries(
+      state.queue,
+      state.currentIndex,
+      state.repeat,
+      tracksById,
+      cloud
+    );
+    const activeTrack =
+      state.currentIndex >= 0 ? tracksById[state.queue[state.currentIndex]?.trackId ?? ''] : undefined;
+    const activeKind = effectivePlaybackEngineKind(activeTrack, cloud, unifiedSeamlessQueue);
+    // When SeamlessAudioEngine is actively playing, its nextPlan immediately fetches upcoming[0];
+    // start the background queue warmer at upcoming[1] to avoid contending for the same proxy lock.
+    const skipFirst = state.isPlaying && activeKind === 'local';
+    const queueToWarm = skipFirst ? upcoming.slice(1) : upcoming;
+    const keyFor = (track: Track): string =>
+      `${track.id}|${track.cloud?.trackId ?? ''}|${track.cloud?.sha256 ?? ''}|${track.cloud?.updatedAt ?? 0}`;
+    const desiredKeys = new Set<string>();
+    for (const entry of upcoming) {
+      const track = tracksById[entry.trackId];
+      if (track) desiredKeys.add(keyFor(track));
+    }
+    for (const existing of Array.from(prefetchedCloudKeysRef.current)) {
+      if (!desiredKeys.has(existing)) prefetchedCloudKeysRef.current.delete(existing);
+    }
+    const pendingTracks = queueToWarm
+      .map((entry) => tracksById[entry.trackId])
+      .filter((track): track is Track => Boolean(track) && !prefetchedCloudKeysRef.current.has(keyFor(track)));
+    if (pendingTracks.length === 0) {
+      prefetchAbortRef.current?.abort();
+      prefetchAbortRef.current = null;
+      return;
+    }
+    const controller = new AbortController();
+    prefetchAbortRef.current?.abort();
+    prefetchAbortRef.current = controller;
+    void (async () => {
+      for (const track of pendingTracks) {
+        if (controller.signal.aborted) break;
+        const key = keyFor(track);
+        try {
+          const response = await fetch(`muify://audio/${encodeURIComponent(track.id)}`, {
+            signal: controller.signal
+          });
+          if (!response.ok) {
+            try {
+              await response.body?.cancel();
+            } catch {
+              // ignore
+            }
+            continue;
+          }
+          const reader = response.body?.getReader();
+          if (reader) {
+            try {
+              while (!controller.signal.aborted) {
+                const { done } = await reader.read();
+                if (done) break;
+              }
+            } finally {
+              if (controller.signal.aborted) {
+                await reader.cancel().catch(() => undefined);
+              }
+            }
+          } else {
+            await response.arrayBuffer();
+          }
+          if (!controller.signal.aborted) prefetchedCloudKeysRef.current.add(key);
+        } catch {
+          if (controller.signal.aborted) break;
+        }
+      }
+      if (prefetchAbortRef.current === controller) prefetchAbortRef.current = null;
+    })();
+    return () => {
+      controller.abort();
+      if (prefetchAbortRef.current === controller) prefetchAbortRef.current = null;
+    };
+  }, [state.queue, state.currentIndex, state.repeat, state.shuffle, state.isPlaying, tracksById, cloud, unifiedSeamlessQueue]);
 
   useEffect(() => {
     getSeamlessEngine().setVolume(state.volume, state.muted);

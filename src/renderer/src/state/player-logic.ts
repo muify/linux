@@ -54,24 +54,64 @@ export function playbackEngineKind(
 }
 
 /**
- * True when the queue contains both downloaded/local tracks and playable cloud-streamed
- * tracks. Those queues run entirely on the decoded Web Audio engine so local↔cloud medley
- * boundaries share one timeline instead of stopping/restarting between two engines.
+ * True when the queue contains at least one playable cloud-streamed track alongside at least one
+ * other playable track (covers downloaded→cloud, cloud→downloaded, and cloud→cloud transitions).
+ * Those queues run entirely on the decoded Web Audio engine so every track boundary shares one
+ * sample-continuous timeline with edge-silence trimming instead of switching engines or waiting
+ * on HTMLAudioElement `ended` events. A standalone single cloud stream stays progressive.
  */
 export function queueNeedsUnifiedSeamlessEngine(
   queue: readonly QueueEntry[],
   tracksById: Record<string, Track>,
   cloud: PlaybackCloudAvailability
 ): boolean {
-  let hasLocal = false;
+  let playableCount = 0;
   let hasStream = false;
   for (const entry of queue) {
     const kind = playbackEngineKind(tracksById[entry.trackId], cloud);
-    if (kind === 'local') hasLocal = true;
-    else if (kind === 'stream') hasStream = true;
-    if (hasLocal && hasStream) return true;
+    if (!kind) continue;
+    playableCount += 1;
+    if (kind === 'stream') hasStream = true;
+    if (hasStream && playableCount >= 2) return true;
   }
   return false;
+}
+
+export const MAX_CLOUD_PREFETCH_LOOKAHEAD = 6;
+
+/**
+ * Selects upcoming playable cloud-streamed entries in playback order to warm into the device
+ * stream cache beforehand (respecting shuffle order and repeat-all wrap, empty for repeat-one,
+ * excluding the current track, and deduplicating by trackId).
+ */
+export function selectCloudPrefetchEntries(
+  queue: readonly QueueEntry[],
+  currentIndex: number,
+  repeat: RepeatMode,
+  tracksById: Record<string, Track>,
+  cloud: PlaybackCloudAvailability,
+  maxLookahead = MAX_CLOUD_PREFETCH_LOOKAHEAD
+): QueueEntry[] {
+  if (!cloud.enabled || !cloud.hasToken) return [];
+  if (queue.length === 0 || currentIndex < 0 || currentIndex >= queue.length) return [];
+  if (repeat === 'one' || maxLookahead <= 0) return [];
+  const currentTrackId = queue[currentIndex]!.trackId;
+  const ordered: QueueEntry[] = [];
+  for (let i = currentIndex + 1; i < queue.length; i += 1) ordered.push(queue[i]!);
+  if (repeat === 'all') {
+    for (let i = 0; i < currentIndex; i += 1) ordered.push(queue[i]!);
+  }
+  const seen = new Set<string>([currentTrackId]);
+  const result: QueueEntry[] = [];
+  for (const entry of ordered) {
+    if (seen.has(entry.trackId)) continue;
+    const track = tracksById[entry.trackId];
+    if (playbackEngineKind(track, cloud) !== 'stream') continue;
+    seen.add(entry.trackId);
+    result.push(entry);
+    if (result.length >= maxLookahead) break;
+  }
+  return result;
 }
 
 /**

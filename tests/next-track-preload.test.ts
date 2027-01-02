@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { computeNext, createQueue, withShuffle } from '../src/shared/queue';
 import type { CloudTrackLink, QueueSnapshot, QueueEntry, Track } from '../src/shared/types';
 import {
+  MAX_CLOUD_PREFETCH_LOOKAHEAD,
   effectivePlaybackEngineKind,
   planNextPreload,
   planPlaybackTrack,
   queueNeedsUnifiedSeamlessEngine,
+  selectCloudPrefetchEntries,
   shouldStopInactiveEngine
 } from '../src/renderer/src/state/player-logic';
 import type { PlaybackEngineKind } from '../src/renderer/src/state/player-logic';
@@ -185,19 +187,48 @@ describe('planNextPreload', () => {
 });
 
 describe('unified local/cloud lossless medleys', () => {
-  it('detects queues that mix downloaded and playable cloud-streamed tracks', () => {
+  it('detects multi-track queues with playable cloud tracks for unified seamless playback', () => {
     const local = localTrack('t-local-mix');
     const stream = streamTrack('t-stream-mix');
+    const stream2 = streamTrack('t-stream-mix-2');
     const unavailable = streamTrack('t-unavailable-mix', 'Unavailable', {
       cloud: cloudLink({ audioAvailable: false })
     });
-    const tracks = { [local.id]: local, [stream.id]: stream, [unavailable.id]: unavailable };
+    const tracks = {
+      [local.id]: local,
+      [stream.id]: stream,
+      [stream2.id]: stream2,
+      [unavailable.id]: unavailable
+    };
 
     expect(queueNeedsUnifiedSeamlessEngine(createQueue([local.id, stream.id], 0).queue, tracks, cloudOn)).toBe(true);
+    expect(queueNeedsUnifiedSeamlessEngine(createQueue([stream.id, local.id], 0).queue, tracks, cloudOn)).toBe(true);
+    expect(queueNeedsUnifiedSeamlessEngine(createQueue([stream.id, stream2.id], 0).queue, tracks, cloudOn)).toBe(true);
     expect(queueNeedsUnifiedSeamlessEngine(createQueue([local.id], 0).queue, tracks, cloudOn)).toBe(false);
     expect(queueNeedsUnifiedSeamlessEngine(createQueue([stream.id], 0).queue, tracks, cloudOn)).toBe(false);
     expect(queueNeedsUnifiedSeamlessEngine(createQueue([local.id, stream.id], 0).queue, tracks, cloudOff)).toBe(false);
     expect(queueNeedsUnifiedSeamlessEngine(createQueue([local.id, unavailable.id], 0).queue, tracks, cloudOn)).toBe(false);
+  });
+
+  it('selects upcoming playable cloud entries in order with wrap, dedupe and lookahead cap', () => {
+    const local = localTrack('t-loc');
+    const streams = Array.from({ length: MAX_CLOUD_PREFETCH_LOOKAHEAD + 2 }, (_, i) => streamTrack(`s-${i}`));
+    const tracks: Record<string, Track> = { [local.id]: local };
+    for (const s of streams) tracks[s.id] = s;
+
+    const queue = createQueue([local.id, ...streams.map((s) => s.id), streams[0]!.id], 0).queue;
+    const selected = selectCloudPrefetchEntries(queue, 0, 'off', tracks, cloudOn);
+    expect(selected.map((e) => e.trackId)).toEqual(
+      streams.slice(0, MAX_CLOUD_PREFETCH_LOOKAHEAD).map((s) => s.id)
+    );
+    expect(selectCloudPrefetchEntries(queue, 0, 'one', tracks, cloudOn)).toEqual([]);
+    expect(selectCloudPrefetchEntries(queue, 0, 'off', tracks, cloudOff)).toEqual([]);
+
+    const wrapQueue = createQueue([streams[0]!.id, local.id, streams[1]!.id], 2).queue;
+    expect(selectCloudPrefetchEntries(wrapQueue, 2, 'all', tracks, cloudOn).map((e) => e.trackId)).toEqual([
+      streams[0]!.id
+    ]);
+    expect(selectCloudPrefetchEntries(wrapQueue, 2, 'off', tracks, cloudOn)).toEqual([]);
   });
 
   it('routes playable cloud tracks through the decoded seamless engine in a mixed queue', () => {
