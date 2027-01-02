@@ -18,7 +18,7 @@ import type { AccountCaptcha } from '../../../shared/account';
 import { useLibrary } from '../state/library';
 import { useToast } from '../state/toast';
 import { cx } from '../utils';
-import { AlertIcon, CheckCircleIcon, DownloadIcon, InboxIcon, MusicNoteIcon, RefreshIcon } from './Icons';
+import { AlertIcon, CheckCircleIcon, DownloadIcon, InboxIcon, RefreshIcon } from './Icons';
 
 function hostLabel(url: string): string {
   try {
@@ -1011,113 +1011,6 @@ export function TelegramCard() {
             {telegram.lastSummary ? ` — ${localizeBackendMessage(t, language, telegram.lastSummary)}` : ''}
           </span>
           <span>{t('sources.telegram.autoSync')}</span>
-        </p>
-      </div>
-    </section>
-  );
-}
-
-export function SpotifyImportCard() {
-  const { t, language } = useI18n();
-  const { imports, importSpotifyBackups } = useLibrary();
-  const [busy, setBusy] = useState<'files' | 'folder' | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const runImport = async (mode: 'files' | 'folder') => {
-    if (busy) return;
-    setError(null);
-    setBusy(mode);
-    const result = await importSpotifyBackups(mode);
-    setBusy(null);
-    if (!result.ok) setError(result.error ?? t('sources.spotify.importError'));
-  };
-
-  return (
-    <section className="settings-card" id="settings-spotify-import" aria-labelledby="settings-spotify-import-title">
-      <header className="settings-card__head">
-        <span className="settings-card__icon" aria-hidden="true">
-          <MusicNoteIcon size={22} />
-        </span>
-        <div>
-          <h2 id="settings-spotify-import-title">{t('sources.spotify.title')}</h2>
-          <p>
-            {t('sources.spotify.descriptionIntro')}{' '}
-            <strong>{t('sources.spotify.accountData')}</strong> {t('sources.spotify.accountFiles')}{' '}
-            <strong>{t('sources.spotify.extended')}</strong> {t('sources.spotify.extendedFiles')}
-          </p>
-        </div>
-      </header>
-      <div className="settings-card__body">
-        <div className="source-actions">
-          <button type="button" className="btn btn--primary" onClick={() => void runImport('files')} disabled={busy !== null}>
-            <MusicNoteIcon size={18} />
-            {busy === 'files' ? t('sources.spotify.importing') : t('sources.spotify.importFiles')}
-          </button>
-          <button type="button" className="btn btn--outline" onClick={() => void runImport('folder')} disabled={busy !== null}>
-            {busy === 'folder' ? t('sources.spotify.importing') : t('sources.spotify.importFolder')}
-          </button>
-          <span className="settings-summary">{t('sources.spotify.hint')}</span>
-        </div>
-
-        {error ? (
-          <p className="form-error" role="alert">
-            {error}
-          </p>
-        ) : null}
-
-        {imports.backups.length > 0 ? (
-          <ul className="source-list" aria-label={t('sources.spotify.importedAria')}>
-            {imports.backups.map((backup) => (
-              <li key={`${backup.kind}-${backup.backupName}-${backup.sourceLabel}`} className="source-list__item">
-                <div className="source-list__main">
-                  <strong>
-                    {backup.backupName}
-                    <span className="source-list__kind">{backup.kind}</span>
-                  </strong>
-                  <span className="source-list__source selectable">{backup.sourceLabel}</span>
-                </div>
-                <div className="source-list__meta">
-                  <span>
-                    {t('sources.spotify.metaTracks', { count: formatNumber(language, backup.tracksAdded) })}
-                    {backup.tracksUpdated
-                      ? t('sources.spotify.metaUpdated', { count: formatNumber(language, backup.tracksUpdated) })
-                      : ''}{' '}
-                    • {t('sources.spotify.metaPlaylists', { count: formatNumber(language, backup.playlistsCreated) })}
-                    {backup.playlistsSkipped
-                      ? t('sources.spotify.metaSkipped', { count: formatNumber(language, backup.playlistsSkipped) })
-                      : ''}
-                    {backup.likedAdded
-                      ? t('sources.spotify.metaLiked', { count: formatNumber(language, backup.likedAdded) })
-                      : ''}
-                  </span>
-                  <span>{backup.importedAt ? formatLocalRelative(t, language, backup.importedAt) : ''}</span>
-                </div>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <div className="settings-callout">
-            <span className="settings-callout__icon" aria-hidden="true">
-              <MusicNoteIcon size={22} />
-            </span>
-            <div>
-              <strong>{t('sources.spotify.emptyTitle')}</strong>
-              <p>{t('sources.spotify.emptyDescription')}</p>
-            </div>
-          </div>
-        )}
-
-        {imports.backups.some((backup) => backup.playlistsSkipped > 0) ? (
-          <p className="settings-callout settings-callout--inline">{t('sources.spotify.skippedNote')}</p>
-        ) : null}
-
-        <p className="settings-footnote settings-footnote--row">
-          <span>
-            {t('sources.spotify.lastImport', {
-              value: imports.lastImportAt ? formatLocalRelative(t, language, imports.lastImportAt) : t('common.never')
-            })}
-          </span>
-          <span>{t('sources.spotify.metadataOnly')}</span>
         </p>
       </div>
     </section>

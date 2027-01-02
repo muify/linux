@@ -13,6 +13,7 @@ import type {
 } from '../../../shared/account';
 import type { TelegramStatus } from '../../../shared/telegram';
 import type { ImportResult, ImportStatus } from '../../../shared/spotify-import';
+import type { ImportManagementState } from '../../../shared/import-management';
 import type { HistoryState } from '../../../shared/history';
 import type {
   AlbumTracklistResult,
@@ -97,6 +98,7 @@ interface LibraryContextValue {
   account: AccountStatus;
   telegram: TelegramStatus;
   imports: ImportStatus;
+  importManagement: ImportManagementState;
   history: HistoryState;
   enrichment: EnrichmentState;
   isTrackPlayable: (track: Track | null | undefined) => boolean;
@@ -186,6 +188,7 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
   const [account, setAccount] = useState<AccountStatus>(initial.account);
   const [telegram, setTelegram] = useState<TelegramStatus>(initial.telegram);
   const [imports, setImports] = useState<ImportStatus>(initial.imports);
+  const [importManagement, setImportManagement] = useState<ImportManagementState>(initial.importManagement);
   const [history, setHistory] = useState<HistoryState>(initial.history);
   const [enrichment, setEnrichment] = useState<EnrichmentState>(initial.enrichment);
   const [isAddingFolder, setIsAddingFolder] = useState(false);
@@ -219,6 +222,9 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
     const offImports = window.muify.onImportsState((status) => {
       setImports(status);
     });
+    const offImportHistory = window.muify.onImportHistoryState((state) => {
+      setImportManagement(state);
+    });
     const offHistory = window.muify.onHistoryState((state) => {
       setHistory(state);
     });
@@ -232,6 +238,7 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
       offAccount();
       offTelegram();
       offImports();
+      offImportHistory();
       offHistory();
       offEnrichment();
     };
@@ -1119,6 +1126,7 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
       account,
       telegram,
       imports,
+      importManagement,
       history,
       enrichment,
       isTrackPlayable,
@@ -1200,6 +1208,7 @@ export function LibraryProvider({ initial, children }: { initial: BootstrapData;
       account,
       telegram,
       imports,
+      importManagement,
       history,
       enrichment,
       isTrackPlayable,

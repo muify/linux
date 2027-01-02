@@ -22,7 +22,8 @@ import {
 } from '../components/Icons';
 import { useActivity } from '../state/activity';
 import { useLibrary } from '../state/library';
-import { CloudArchiveCard, SpotifyImportCard, TelegramCard } from '../components/SourceSettings';
+import { CloudArchiveCard, TelegramCard } from '../components/SourceSettings';
+import { ManageImportsCard } from '../components/ImportManagement';
 import {
   ArchiveDiscoverySettings,
   EnrichmentPanel,
@@ -159,6 +160,11 @@ export function SettingsScreen() {
     }
     return counts;
   }, [library.folders, tracks]);
+
+  const nonLocalTrackCount = useMemo(
+    () => tracks.filter((track) => track.source !== undefined && track.source !== 'local').length,
+    [tracks]
+  );
 
   const scrollTo = (target: { current: Element | null }) => {
     target.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -550,7 +556,7 @@ export function SettingsScreen() {
       <div className="settings-group" id="settings-sources" ref={sourcesRef}>
         <CloudArchiveCard />
         <TelegramCard />
-        <SpotifyImportCard />
+        <ManageImportsCard />
         <ArchiveDiscoverySettings />
         <TorrentSettingsCard />
       </div>
@@ -617,6 +623,28 @@ export function SettingsScreen() {
               })}
             </ul>
           )}
+
+          <div className="settings-callout settings-callout--inline settings-library-imports">
+            <span className="settings-callout__icon" aria-hidden="true">
+              <MusicNoteIcon size={22} />
+            </span>
+            <div>
+              <strong>{t('settings.library.importsTitle')}</strong>
+              <p>
+                {nonLocalTrackCount > 0
+                  ? t('settings.library.importsCount', { count: formatNumber(language, nonLocalTrackCount) })
+                  : t('settings.library.importsNone')}
+              </p>
+              <p>{t('settings.library.importsDescription')}</p>
+            </div>
+            <button
+              type="button"
+              className="btn btn--outline btn--sm"
+              onClick={() => scrollToId('settings-spotify-import')}
+            >
+              {t('settings.library.manageImports')}
+            </button>
+          </div>
 
           <div className="settings-actions">
             <button
