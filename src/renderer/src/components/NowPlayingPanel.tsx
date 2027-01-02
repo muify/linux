@@ -504,7 +504,7 @@ export function NowPlayingPanel({ tab, onTabChange, onClose }: NowPlayingPanelPr
   };
 
   return (
-    <aside className="now-panel panel" aria-label={t('now.aria')}>
+    <aside id="now-playing-panel" className="now-panel panel" aria-label={t('now.aria')}>
       <header className="now-panel__head">
         <span className="now-panel__eyebrow">{t('now.eyebrow')}</span>
         <button
