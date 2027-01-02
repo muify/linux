@@ -4,6 +4,7 @@ import type { CloudTrackLink, QueueSnapshot, QueueEntry, Track } from '../src/sh
 import {
   MAX_CLOUD_PREFETCH_LOOKAHEAD,
   effectivePlaybackEngineKind,
+  isCloudTrackCacheable,
   planNextPreload,
   planPlaybackTrack,
   queueNeedsUnifiedSeamlessEngine,
@@ -187,7 +188,7 @@ describe('planNextPreload', () => {
 });
 
 describe('unified local/cloud lossless medleys', () => {
-  it('detects multi-track queues with playable cloud tracks for unified seamless playback', () => {
+  it('detects mixed local and cloud queues for unified seamless playback while keeping cloud-only queues progressive', () => {
     const local = localTrack('t-local-mix');
     const stream = streamTrack('t-stream-mix');
     const stream2 = streamTrack('t-stream-mix-2');
@@ -203,20 +204,39 @@ describe('unified local/cloud lossless medleys', () => {
 
     expect(queueNeedsUnifiedSeamlessEngine(createQueue([local.id, stream.id], 0).queue, tracks, cloudOn)).toBe(true);
     expect(queueNeedsUnifiedSeamlessEngine(createQueue([stream.id, local.id], 0).queue, tracks, cloudOn)).toBe(true);
-    expect(queueNeedsUnifiedSeamlessEngine(createQueue([stream.id, stream2.id], 0).queue, tracks, cloudOn)).toBe(true);
+    expect(queueNeedsUnifiedSeamlessEngine(createQueue([stream.id, stream2.id], 0).queue, tracks, cloudOn)).toBe(false);
     expect(queueNeedsUnifiedSeamlessEngine(createQueue([local.id], 0).queue, tracks, cloudOn)).toBe(false);
     expect(queueNeedsUnifiedSeamlessEngine(createQueue([stream.id], 0).queue, tracks, cloudOn)).toBe(false);
     expect(queueNeedsUnifiedSeamlessEngine(createQueue([local.id, stream.id], 0).queue, tracks, cloudOff)).toBe(false);
     expect(queueNeedsUnifiedSeamlessEngine(createQueue([local.id, unavailable.id], 0).queue, tracks, cloudOn)).toBe(false);
   });
 
-  it('selects upcoming playable cloud entries in order with wrap, dedupe and lookahead cap', () => {
+  it('selects upcoming playable cacheable cloud entries in order with wrap, dedupe and lookahead cap', () => {
     const local = localTrack('t-loc');
-    const streams = Array.from({ length: MAX_CLOUD_PREFETCH_LOOKAHEAD + 2 }, (_, i) => streamTrack(`s-${i}`));
-    const tracks: Record<string, Track> = { [local.id]: local };
+    const cacheable = (id: string) =>
+      streamTrack(id, id, { cloud: cloudLink({ sha256: `sha-${id}`, sizeBytes: 12345 }) });
+    const uncacheableNoRev = streamTrack('s-norev', 'NoRev', {
+      cloud: cloudLink({ sha256: null, downloadedAt: null, sizeBytes: 12345 })
+    });
+    const uncacheableNoSize = streamTrack('s-nosize', 'NoSize', {
+      cloud: cloudLink({ sha256: 'sha-nosize', sizeBytes: 0 })
+    });
+    const streams = Array.from({ length: MAX_CLOUD_PREFETCH_LOOKAHEAD + 2 }, (_, i) => cacheable(`s-${i}`));
+    const tracks: Record<string, Track> = {
+      [local.id]: local,
+      [uncacheableNoRev.id]: uncacheableNoRev,
+      [uncacheableNoSize.id]: uncacheableNoSize
+    };
     for (const s of streams) tracks[s.id] = s;
 
-    const queue = createQueue([local.id, ...streams.map((s) => s.id), streams[0]!.id], 0).queue;
+    expect(isCloudTrackCacheable(streams[0])).toBe(true);
+    expect(isCloudTrackCacheable(uncacheableNoRev)).toBe(false);
+    expect(isCloudTrackCacheable(uncacheableNoSize)).toBe(false);
+
+    const queue = createQueue(
+      [local.id, uncacheableNoRev.id, uncacheableNoSize.id, ...streams.map((s) => s.id), streams[0]!.id],
+      0
+    ).queue;
     const selected = selectCloudPrefetchEntries(queue, 0, 'off', tracks, cloudOn);
     expect(selected.map((e) => e.trackId)).toEqual(
       streams.slice(0, MAX_CLOUD_PREFETCH_LOOKAHEAD).map((s) => s.id)

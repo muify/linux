@@ -54,35 +54,54 @@ export function playbackEngineKind(
 }
 
 /**
- * True when the queue contains at least one playable cloud-streamed track alongside at least one
- * other playable track (covers downloaded→cloud, cloud→downloaded, and cloud→cloud transitions).
- * Those queues run entirely on the decoded Web Audio engine so every track boundary shares one
- * sample-continuous timeline with edge-silence trimming instead of switching engines or waiting
- * on HTMLAudioElement `ended` events. A standalone single cloud stream stays progressive.
+ * True when the queue contains both downloaded/local tracks and playable cloud-streamed tracks.
+ * Those queues run on the decoded Web Audio engine so local↔cloud medley boundaries share one
+ * sample-continuous timeline instead of stopping/restarting between two engines. Cloud-only
+ * queues stay on progressive HTMLAudioElement streaming so large lossless FLACs are not decoded
+ * wholesale into renderer PCM RAM.
  */
 export function queueNeedsUnifiedSeamlessEngine(
   queue: readonly QueueEntry[],
   tracksById: Record<string, Track>,
   cloud: PlaybackCloudAvailability
 ): boolean {
-  let playableCount = 0;
+  let hasLocal = false;
   let hasStream = false;
   for (const entry of queue) {
     const kind = playbackEngineKind(tracksById[entry.trackId], cloud);
-    if (!kind) continue;
-    playableCount += 1;
-    if (kind === 'stream') hasStream = true;
-    if (hasStream && playableCount >= 2) return true;
+    if (kind === 'local') hasLocal = true;
+    else if (kind === 'stream') hasStream = true;
+    if (hasLocal && hasStream) return true;
   }
   return false;
 }
 
-export const MAX_CLOUD_PREFETCH_LOOKAHEAD = 6;
+export const MAX_CLOUD_PREFETCH_LOOKAHEAD = 2;
+
+const MAX_CACHE_REVISION_LENGTH = 512;
 
 /**
- * Selects upcoming playable cloud-streamed entries in playback order to warm into the device
- * stream cache beforehand (respecting shuffle order and repeat-all wrap, empty for repeat-one,
- * excluding the current track, and deduplicating by trackId).
+ * Mirrors `handleCloudAudioRequest` / `cloudRevisionFor` eligibility so the renderer only
+ * prefetches cloud tracks that can actually be written to the range-aware disk StreamCache.
+ * Tracks without a revision or valid `sizeBytes` fall back to uncached passthrough, so
+ * prefetching them only wastes bandwidth/CPU and discards every byte.
+ */
+export function isCloudTrackCacheable(track: Track | null | undefined): boolean {
+  const link = track?.cloud;
+  if (!link || typeof link !== 'object') return false;
+  if (!link.trackId || !link.trackId.trim()) return false;
+  if (!Number.isSafeInteger(link.sizeBytes) || (link.sizeBytes ?? 0) <= 0) return false;
+  const sha = typeof link.sha256 === 'string' ? link.sha256.trim() : '';
+  if (sha.length > 0) {
+    return sha.length <= MAX_CACHE_REVISION_LENGTH && !/[\u0000-\u001f\u007f]/.test(sha);
+  }
+  return typeof link.downloadedAt === 'number' && Number.isFinite(link.downloadedAt);
+}
+
+/**
+ * Selects upcoming playable, cacheable cloud-streamed entries in playback order to warm into
+ * the device stream cache beforehand (respecting shuffle order and repeat-all wrap, empty for
+ * repeat-one, excluding the current track, and deduplicating by trackId).
  */
 export function selectCloudPrefetchEntries(
   queue: readonly QueueEntry[],
@@ -107,6 +126,7 @@ export function selectCloudPrefetchEntries(
     if (seen.has(entry.trackId)) continue;
     const track = tracksById[entry.trackId];
     if (playbackEngineKind(track, cloud) !== 'stream') continue;
+    if (!isCloudTrackCacheable(track)) continue;
     seen.add(entry.trackId);
     result.push(entry);
     if (result.length >= maxLookahead) break;
